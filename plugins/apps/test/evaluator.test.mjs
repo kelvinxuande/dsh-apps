@@ -280,6 +280,7 @@ test('a run shows only the examples that have a journey of their own: one left t
   const written = { journeys: [{ example: 'e1', steps: step }, { example: 'e2', steps: step }, { example: 'e1', held: true, joins: ['e1', 'e2'], steps: step }] }
   assert.deepEqual(journeyed(written, { failures: [] }), ['e1', 'e2'])
   assert.deepEqual(journeyed(written, { failures: [{ example: 'e2' }] }), ['e1'])
+  assert.deepEqual(journeyed(written, { failures: [{ example: 'e1', held: true }] }), ['e1', 'e2'], 'the held-out journey failing takes nothing from the example it names first')
 })
 
 test('with the evaluator on, the gate lets an app of the plan in only on a passing evaluator run of it as it is, and the checklist asks for one', async () => {

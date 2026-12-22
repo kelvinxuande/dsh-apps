@@ -568,12 +568,13 @@ export function pastOf(earlier: readonly PastRun[], now: { plan: string; fingerp
 }
 
 /**
- * The examples a run showed: each with a journey of its own that did not fail. An example left to a
+ * The examples a run showed: each with a journey of its own that did not fail; the held-out one's
+ * failure is no example's, though it names the first it joins. An example left to a
  * question has no journey, and one whose journey was set aside has none that counts, so no run shows
  * either: it stays owed to a trial of the builder's own.
  */
 export const journeyed = (written: Pick<Written, 'journeys'>, run: Pick<EvaluatorRun, 'failures'>): string[] =>
-  [...new Set(written.journeys.filter(j => !j.held && !j.aside).map(j => j.example))].filter(id => !run.failures.some(f => f.example === id))
+  [...new Set(written.journeys.filter(j => !j.held && !j.aside).map(j => j.example))].filter(id => !run.failures.some(f => !f.held && f.example === id))
 
 /**
  * A run passes when every journey that counts ran and passed. The held-out journey's failure is the

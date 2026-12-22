@@ -294,6 +294,12 @@ export function keyNames(rows: unknown): string[] {
   return [...new Set([...text.matchAll(/"(?:apiKeyEnv|apiKeyRef)":"([A-Za-z_][A-Za-z0-9_]*)"/g)].map(m => m[1]!))]
 }
 
+/** Why a trial's profile has no model it can use, or undefined: none is set, or no key its rows name has a value. */
+export function noUsableModel(rows: readonly Record<string, unknown>[], named: readonly string[], keys: Readonly<Record<string, string | undefined>>): string | undefined {
+  if (named.length) return named.some(n => keys[n]) ? undefined : `no value was found for ${named.join(', ')}`
+  return rows.length ? undefined : 'the profile sets none'
+}
+
 const RATE_LIMIT_RETRIES = 3
 /** How long a mode trial waits for its task's turn to end. */
 const MODE_TASK_MS = 300_000
@@ -595,10 +601,12 @@ async function trialIn(options: TrialOptions, used: { box?: TrialSandbox }): Pro
     }
     await writeFile(join(home, 'profiles', 'trial', 'cordis.patch.yml'), stringify([...rows, ...(options.kind === 'mode' ? [] : TRIAL_TOOLS_OFF), ...otherRows, ...trialRows]))
     const keys: NodeJS.ProcessEnv = {}
-    for (const name of keyNames(rows)) {
+    const named = keyNames(rows)
+    for (const name of named) {
       const value = await options.resolveKey(name)
       if (value) { env[name] = keys[name] = value; secrets.push(value) }
     }
+    const noModel = noUsableModel(rows, named, keys)
     // From here on the trial's dsh runs the bundle. The profile above was made outside the sandbox: it is dsh's own work, and it needs the package store.
     let dsh = options.dsh
     let runEnv = env
@@ -642,7 +650,7 @@ async function trialIn(options: TrialOptions, used: { box?: TrialSandbox }): Pro
 
     if (session) {
       if (options.evidenceDir) await mkdir(options.evidenceDir, { recursive: true })
-      const result = await trialWeb({ ...options, dsh }, { home, work, env: runEnv, secrets, started, screenSteps, expose: used.box?.expose, appTile: viaApps ? packageName : undefined })
+      const result = await trialWeb({ ...options, dsh }, { home, work, env: runEnv, secrets, started, screenSteps, expose: used.box?.expose, appTile: viaApps ? packageName : undefined, noModel })
       if (options.evidenceDir) {
         await writeFile(join(options.evidenceDir, 'summary.json'), redact(`${JSON.stringify({ kind: options.kind ?? 'task', ...result }, null, 2)}\n`, secrets))
         result.evidence = options.evidenceDir
@@ -790,7 +798,7 @@ function credit(screen: ScreenResult, opened: number): { screenPassed: number; s
   return { screenPassed: Math.max(0, screen.passed - opened), screenTotal: Math.max(0, screen.total - opened) }
 }
 
-async function trialWeb(options: TrialOptions, t: { home: string; work: string; env: NodeJS.ProcessEnv; secrets: string[]; started: number; screenSteps: readonly ScreenStep[]; appTile?: string; expose?: (port: number) => Promise<void> }): Promise<TrialResult> {
+async function trialWeb(options: TrialOptions, t: { home: string; work: string; env: NodeJS.ProcessEnv; secrets: string[]; started: number; screenSteps: readonly ScreenStep[]; appTile?: string; /** Why the trial's dsh has no model it can use (noUsableModel). */ noModel?: string; expose?: (port: number) => Promise<void> }): Promise<TrialResult> {
   const { screenSteps } = t
   const viaApps = Boolean(t.appTile)
   const packageName = t.appTile ?? ''
@@ -882,7 +890,10 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
       else if (screen.setupError) part.setupError = `the screen could not be tried: ${redact(screen.setupError, t.secrets)}`
       else if (stopped && !part.setupError) {
         const noTile = viaApps && screen.steps.indexOf(stopped) === 1
-        part.setupError = noTile
+        // With no model it can use, dsh stays on a new session and never shows the Apps page: that is not the app's.
+        part.setupError = noTile && t.noModel
+          ? `the Apps page did not open, because this trial's dsh has no model it can use: ${t.noModel}. This says nothing about the app: change nothing in it. Tell the user to choose a model and save its key, then run this trial again`
+          : noTile
           ? `the Apps page shows no tile for this app, so its screen cannot be opened. The screen must register in the slot "dsh-apps.apps" with id '${packageName}' (the package's name) and the app's title as label, as apps_scaffold kind "app" writes it; a registration under another id, or one that throws, leaves no tile`
           : `the screen failed at "${stopped.step}": ${stopped.detail}`
       }

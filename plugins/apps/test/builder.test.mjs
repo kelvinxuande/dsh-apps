@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { lintSchema, scanDescription, declaredToolNames } from '../lib/lint.js'
-import { holdsText, judgeRun, modelRows, keyNames, readRequestHeader, sessionFacts, joinFacts, unbackedClaims } from '../lib/trial.js'
+import { holdsText, judgeRun, modelRows, keyNames, noUsableModel, readRequestHeader, sessionFacts, joinFacts, unbackedClaims } from '../lib/trial.js'
 import { applyEvent } from '../lib/recorder.js'
 import { emptyRecord, updateRecord, readRecord, nextEntry } from '../lib/runs.js'
 import { checkBundle, bareImports } from '../lib/check.js'
@@ -417,4 +417,12 @@ test('an app scaffold is a working panel, route and tool: its own tests pass and
     const { requiredTrialKind } = await import('../lib/gate.js')
     assert.equal(await requiredTrialKind(dir), 'app', 'its screen handles a submit, so only an app trial opens its install')
   } finally { await rm(dirname(dir), { recursive: true, force: true }) }
+})
+
+test('a trial knows when its dsh has no model it can use: none set, or no key its rows name has a value', () => {
+  const rows = [{ id: 'agent-default-model' }]
+  assert.match(noUsableModel([], [], {}), /sets none/)
+  assert.match(noUsableModel(rows, ['A_KEY', 'B_KEY'], {}), /no value was found for A_KEY, B_KEY/)
+  assert.equal(noUsableModel(rows, ['A_KEY', 'B_KEY'], { B_KEY: 'x' }), undefined)
+  assert.equal(noUsableModel(rows, [], {}), undefined, 'a route that names no key needs none')
 })

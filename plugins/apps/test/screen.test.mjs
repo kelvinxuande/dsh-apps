@@ -339,3 +339,31 @@ test('a screen trial checks the screen against the controls the plan names, and 
     assert.match(wrong.steps[0].detail, /the list "Size" does not offer "4:3"/)
   } finally { await site.close() }
 })
+
+test('expected text counts only as words of its own: not inside a longer word or number', async () => {
+  const { timesShown } = await import('../lib/screen.js')
+  const shown = (page, want) => timesShown(page, want)
+  assert.equal(shown('Refund Desk\n1 charges', '1 charge'), 0)
+  assert.equal(shown('Refund Desk\n1 charge\nOrder 1', '1 charge'), 1)
+  assert.equal(shown('12 notes', '2 notes'), 0)
+  assert.equal(shown('2 notes, then 12 notes and 2 Notes.', ' 2 notes '), 2, 'whatever its case, each time it is shown')
+  assert.equal(shown('Refunded', 'Refund'), 0)
+  assert.equal(shown('$1,045.00', '45.00'), 0)
+  assert.equal(shown('Uploaded sample.png, 463 bytes', 'Uploaded sample.png'), 1)
+  // A count set against its word by the layout alone, and a script written without spaces.
+  assert.equal(shown('3notes', '3'), 1)
+  assert.equal(shown('共12条记录', '条记'), 1)
+  assert.equal(shown('anything', '  '), 0)
+})
+
+test('a screen that shows the wanted text only inside a longer word fails, and the step says so', { skip: !findChrome() }, async () => {
+  const server = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end('<!doctype html><html><body><button onclick="out.textContent=\'1 charges\'">Load</button><p id="out"></p></body></html>') })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  try {
+    const run = text => driveScreen({ chrome: findChrome(), url: `http://127.0.0.1:${server.address().port}/`, stepMs: 1_000, steps: [{ action: 'click', text: 'Load' }, { action: 'expect', text }] })
+    const [wrong, right] = await Promise.all([run('1 charge'), run('1 charges')])
+    assert.equal(wrong.ok, false)
+    assert.match(wrong.steps[1].detail, /not shown within 1 s as words of its own: the page has it only as part of a longer word or number\. Shown instead: .*1 charges/)
+    assert.equal(right.ok, true, JSON.stringify(right.steps))
+  } finally { await new Promise(r => server.close(r)) }
+})

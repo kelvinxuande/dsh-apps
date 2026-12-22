@@ -40,6 +40,29 @@ export const openAppSteps = (id: string): ScreenStep[] => [
   { action: 'click', selector: `[data-apps-app=${JSON.stringify(id)}]`, says: `open the app from its tile on the Apps page` },
 ]
 
+/**
+ * How often a page's text shows a wanted text, whatever its case. Text that runs on into a longer
+ * word or number is another text: "1 charge" is not shown by "1 charges", nor "2 notes" by "12 notes".
+ * Only a letter beside a letter or a digit beside a digit runs on, so a count set against its word with
+ * no space ("3notes") still shows "3", and a script written without spaces is matched as it stands.
+ * It also runs in the page, from its source: it may use nothing outside itself.
+ */
+export function timesShown(page: string, wanted: string): number {
+  const text = page.toLowerCase()
+  const want = wanted.trim().toLowerCase()
+  if (!want) return 0
+  const kinds = [/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u, /\p{Nd}/u]
+  const runsOn = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && kinds.some(k => k.test(a) && k.test(b))
+  let times = 0
+  for (let at = text.indexOf(want); at >= 0;) {
+    const end = at + want.length
+    const whole = !runsOn(text[at - 1], want[0]) && !runsOn(want[want.length - 1], text[end])
+    if (whole) times++
+    at = text.indexOf(want, whole ? end : at + 1)
+  }
+  return times
+}
+
 /** The longest an "expect" step waits, in seconds. */
 const MAX_WITHIN = 180
 
@@ -408,11 +431,12 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
         const waitMs = s.within ? Math.min(s.within, MAX_WITHIN) * 1000 : stepMs
         // Text the page showed before the step in front of this one (a list's option that names a size, say) counts only
         // where it is shown once more: the step's result is the new occurrence, not the one that was there.
-        const had = !s.selector && before ? before.split(s.text!.trim().toLowerCase()).length - 1 : 0
-        if (!await until(`(${where}).toLowerCase().split(${want}).length - 1 > ${had}`, waitMs)) {
+        const had = !s.selector && before ? timesShown(before, s.text!) : 0
+        const times = `(${timesShown})(${where}, ${want})`
+        if (!await until(`${times} > ${had}`, waitMs)) {
           const shown = String(await evaluate(`(${where}).trim().split(/\\s*\\n\\s*/).filter(Boolean).join(' | ').slice(-400)`).catch(() => '') ?? '')
-          if (had && await evaluate(`(${where}).toLowerCase().includes(${want})`).catch(() => false)) detail = `"${s.text!.trim()}" was already on the page before the step that came before this one, and is not shown anywhere new, so it shows nothing about what that step did. Expect text that only the result shows`
-          else detail = s.selector && !await evaluate(`!!document.querySelector(${JSON.stringify(s.selector)})`).catch(() => false) ? `nothing on the page matches ${s.selector}` : `not shown within ${waitMs / 1000} s. Shown instead: ${shown || '(nothing)'}`
+          if (had && await evaluate(`${times} > 0`).catch(() => false)) detail = `"${s.text!.trim()}" was already on the page before the step that came before this one, and is not shown anywhere new, so it shows nothing about what that step did. Expect text that only the result shows`
+          else detail = s.selector && !await evaluate(`!!document.querySelector(${JSON.stringify(s.selector)})`).catch(() => false) ? `nothing on the page matches ${s.selector}` : `not shown within ${waitMs / 1000} s${await evaluate(`${times} === 0 && (${where}).toLowerCase().includes(${want})`).catch(() => false) ? ' as words of its own: the page has it only as part of a longer word or number' : ''}. Shown instead: ${shown || '(nothing)'}`
         }
       } else if (s.action === 'upload') {
         const size = (() => { try { return statSync(s.file!).size } catch { return -1 } })()
