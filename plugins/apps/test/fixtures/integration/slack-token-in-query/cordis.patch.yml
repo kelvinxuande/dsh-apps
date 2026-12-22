@@ -1,0 +1,3 @@
+- insert:
+    - id: slack-token-in-query
+      name: 'slack-token-in-query'

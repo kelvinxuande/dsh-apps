@@ -1,0 +1,3 @@
+- insert:
+    - id: slack-retry-no-wait
+      name: 'slack-retry-no-wait'

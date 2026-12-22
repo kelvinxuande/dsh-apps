@@ -1,0 +1,18 @@
+{
+  "name": "dsh-profile-desktop",
+  "private": true,
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-web-app",
+        "dsh-whitelabel",
+        "dsh-apps"
+      ]
+    }
+  },
+  "dependencies": {
+    "dsh-apps": "link:CHECKOUT/plugins/apps",
+    "dsh-whitelabel": "link:CHECKOUT/plugins/whitelabel"
+  }
+}

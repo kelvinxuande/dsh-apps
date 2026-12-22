@@ -1,0 +1,100 @@
+# Turns a version tag (v*) into a draft GitHub release of this repository that a user can install
+# from with one line:
+#
+#   curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh | sh
+#
+# It tests the tagged tree, builds each plugin's lib/, packs both plugins (npm pack, as
+# installer/test.sh does), writes the release's address and version into a copy of
+# installer/install.sh (its __RELEASE_URL__ and __VERSION__ lines), and attaches the two tarballs,
+# that install.sh and uninstall.sh to a draft release. A maintainer reads the draft and publishes it;
+# until then nothing is downloadable. The notes are the version's section of the tag's CHANGELOG.md.
+#
+# Run it by hand (workflow_dispatch) to release a tag that is already pushed.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'An existing tag to release, such as v0.1.0'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, pack and draft the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: plugins/*/package-lock.json
+      - name: The tag names both plugins' version
+        run: npm run check:version -- "$TAG"
+      - name: Install each plugin's locked dependencies
+        run: |
+          npm --prefix plugins/whitelabel ci --no-audit --no-fund
+          npm --prefix plugins/apps ci --no-audit --no-fund
+      - name: Test and build the plugins (each plugin's test builds it)
+        run: npm test
+      - name: Pack the plugins and write the installer's release lines
+        run: |
+          VERSION="${TAG#v}"
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          mkdir -p dist
+          for p in apps whitelabel; do
+            (cd "plugins/$p" && npm pack --silent --pack-destination ../../dist >/dev/null)
+          done
+          ls dist/dsh-apps-"$VERSION".tgz dist/dsh-whitelabel-"$VERSION".tgz
+          sed -e "s|^RELEASE_URL='__RELEASE_URL__'|RELEASE_URL='$URL'|" \
+              -e "s|^VERSION='__VERSION__'|VERSION='$VERSION'|" installer/install.sh > dist/install.sh
+          cp installer/uninstall.sh dist/uninstall.sh
+          if grep -q '__RELEASE_URL__\|__VERSION__' dist/install.sh; then
+            echo "install.sh still holds a placeholder" >&2; exit 1
+          fi
+      - name: Release notes from the changelog
+        run: |
+          VERSION="${TAG#v}"
+          section() {
+            awk -v v="$VERSION" '
+              $0 ~ "^## \\[" v "\\]" { on = 1; next }
+              on && /^(## |\[)/ { exit }
+              on { print }
+            ' "$1"
+          }
+          section CHANGELOG.md > dist/notes.md
+          if ! grep -q '[^[:space:]]' dist/notes.md; then
+            echo "CHANGELOG.md has no section for $VERSION" >&2; exit 1
+          fi
+          {
+            echo
+            echo "## Install"
+            echo
+            echo 'On an Apple silicon Mac:'
+            echo
+            echo '```sh'
+            echo "curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/install.sh | sh"
+            echo '```'
+          } >> dist/notes.md
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${TAG#v}"
+          gh release create "$TAG" --draft --verify-tag --title "Apps Agent $VERSION" --notes-file dist/notes.md \
+            dist/dsh-apps-"$VERSION".tgz dist/dsh-whitelabel-"$VERSION".tgz dist/install.sh dist/uninstall.sh

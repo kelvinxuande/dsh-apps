@@ -1,0 +1,18 @@
+# Privacy patch. Applies to every dsh profile (Desktop, web, CLI).
+# Rows a profile does not have are skipped with a warning.
+
+# Desktop product analytics: on by default, no settings toggle
+- id: product-analytics
+  config:
+    enabled: false
+- id: desktop-product-telemetry
+  disabled: true
+
+# Session-log upload when you click Dislike / run /feedback
+- id: session-telemetry-otel
+  disabled: true
+
+# npm / npmmirror ping when opening the plugin install dialog
+- id: ui-plugin-manager
+  config:
+    registryProbeEnabled: false

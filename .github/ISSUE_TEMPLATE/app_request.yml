@@ -1,0 +1,35 @@
+name: App request
+description: An app or connector you would like Apps Agent to be able to build
+labels: [apps-agent, apps]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the app as you would ask Apps Agent for it. A request is not a promise of a build: the
+        maintainer has Apps Agent try the ones that would show something new about it, and a build that
+        passes goes into the maintainer's bundle library, dsh-apps-library.
+        Leave out API keys, tokens and private data.
+  - type: textarea
+    id: ask
+    attributes:
+      label: What you would ask Apps Agent
+      description: In your own words, as you would type it in the Apps Agent mode.
+      placeholder: Read the total off a receipt photo and add it to my expenses sheet.
+    validations:
+      required: true
+  - type: input
+    id: services
+    attributes:
+      label: Outside services it needs
+      description: The services or APIs it would talk to, if you know them.
+      placeholder: Google Sheets
+  - type: textarea
+    id: examples
+    attributes:
+      label: Two or three examples
+      description: An input and the result you would expect. Apps Agent turns these into the trial that proves the app.
+  - type: textarea
+    id: tried
+    attributes:
+      label: What happened if you tried it
+      description: If you asked Apps Agent (or Creator) already, what it built and where it fell short.

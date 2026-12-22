@@ -1,0 +1,22 @@
+{
+  "name": "dsh-apps-repo",
+  "private": true,
+  "description": "Two dsh plugins (plugins/whitelabel, plugins/apps) and the dsh settings that load them",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "install:all": "npm --prefix plugins/whitelabel ci && npm --prefix plugins/apps ci",
+    "build": "npm --prefix plugins/whitelabel run build && npm --prefix plugins/apps run build",
+    "test": "npm --prefix plugins/whitelabel test && npm --prefix plugins/apps test && node --test scripts/*.test.mjs",
+    "watch": "npm --prefix plugins/whitelabel run watch & npm --prefix plugins/apps run watch & wait",
+    "profile:pull": "node scripts/profile-sync.mjs pull",
+    "profile:push": "node scripts/profile-sync.mjs push",
+    "doctor": "node scripts/doctor.mjs",
+    "test:installer": "sh installer/test.sh",
+    "check:public": "node scripts/check-public.mjs",
+    "check:docs": "node scripts/check-docs.mjs",
+    "check:version": "node scripts/check-version.mjs"
+  }
+}

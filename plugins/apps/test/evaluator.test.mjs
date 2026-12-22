@@ -1,0 +1,527 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { readFile } from 'node:fs/promises'
+import { checkFault, describesScreen, ensureWritten, writeAhead, quotedSpans, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorPrompt, evaluatorText, journeyProblem, journeyed, parseWritten, planKey, planWords, readWritten, rewriteJourney, runJourneys, ungrounded } from '../lib/evaluator.js'
+
+const plan = {
+  at: '2026-12-10T09:00:00.000Z',
+  summary: 'A notes app: a panel with a field "New note" and a button "Add note", the notes listed under it with how many there are.',
+  examples: [
+    { id: 'e1', input: 'the user types "buy oat milk" and presses Add note', expect: 'the note is listed and the screen says 1 note' },
+    { id: 'e2', input: 'the user adds a second note "call the bank"', expect: 'both notes are listed and the screen says 2 notes' },
+  ],
+  next: 3,
+}
+
+const bundle = { name: 'notes', role: 'app', build: true }
+
+const answer = (more = {}) => JSON.stringify({
+  journeys: [
+    { example: 'e1', steps: [{ action: 'type', label: 'New note', text: 'buy oat milk' }, { action: 'click', text: 'Add note' }, { action: 'expect', text: '1 note' }] },
+    { example: 'e2', steps: [{ action: 'type', label: 'New note', text: 'call the bank' }, { action: 'click', text: 'Add note' }, { action: 'expect', text: '2 notes' }] },
+    {
+      example: 'e1', held: true, joins: ['e1', 'e2'], steps: [
+        { action: 'type', label: 'New note', text: 'buy oat milk' }, { action: 'click', text: 'Add note' },
+        { action: 'type', label: 'New note', text: 'call the bank' }, { action: 'click', text: 'Add note' },
+        { action: 'expect', text: '2 notes' },
+      ],
+    },
+  ],
+  ...more,
+})
+
+test('the prompt shows the app and the examples, and never the workspace', () => {
+  const { system, user } = evaluatorPrompt(bundle, plan)
+  assert.match(user, /The app: notes/)
+  assert.match(user, /e1: given the user types/)
+  assert.match(user, /e2: /)
+  assert.match(system, /You never see the app's code/)
+  // What a person does, and nothing a model is asked to grade.
+  assert.match(system, /"action": "expect"/)
+  assert.doesNotMatch(system, /screenshot|judge|picture/i)
+})
+
+test('a usable answer is one journey per example and one held-out journey that joins two', () => {
+  const parsed = parseWritten(answer({ questions: ['the plan does not say what an empty note does'] }), plan)
+  assert.ok(!('problem' in parsed), JSON.stringify(parsed))
+  assert.equal(parsed.written.journeys.length, 3)
+  assert.equal(parsed.written.plan, planKey(plan))
+  const held = parsed.written.journeys.at(-1)
+  assert.equal(held.held, true)
+  assert.deepEqual(held.joins, ['e1', 'e2'])
+  assert.equal(held.steps.length, 5)
+  assert.deepEqual(parsed.questions, ['the plan does not say what an empty note does'])
+})
+
+test('an answer is refused when an example has no journey, the held-out one is missing, or a journey does not end in what the screen shows', () => {
+  const one = JSON.parse(answer())
+  assert.match(parseWritten(JSON.stringify({ journeys: one.journeys.filter(j => j.example !== 'e2' || j.held) }), plan).problem, /no usable journey for example e2/)
+  assert.match(parseWritten(JSON.stringify({ journeys: one.journeys.filter(j => !j.held) }), plan).problem, /no held-out journey/)
+  const noEnd = structuredClone(one)
+  noEnd.journeys[0].steps = noEnd.journeys[0].steps.slice(0, 2)
+  assert.match(parseWritten(JSON.stringify(noEnd), plan).problem, /no usable journey for example e1/)
+  // An example the panel does not show is left out only when a question names it.
+  const dropped = { journeys: JSON.parse(answer()).journeys.filter(j => j.example !== 'e2' || j.held) }
+  assert.match(parseWritten(JSON.stringify(dropped), plan).problem, /no usable journey for example e2/)
+  // Named there, the example is let go, and what is then refused is the held-out journey: it joins
+  // two examples, and only one of these two is left for it to join.
+  const askedAbout = parseWritten(JSON.stringify({ ...dropped, questions: ['e2 is the user asking the agent in the chat, which the panel does not show'] }), plan)
+  assert.match(askedAbout.problem, /no held-out journey/)
+  // With another example left to join, the same answer is usable and the question comes back with it.
+  const three = { ...plan, examples: [...plan.examples, { id: 'e3', input: 'the user asks the agent "what are my notes?" in the chat', expect: 'the agent lists both notes' }], next: 4 }
+  const chat = parseWritten(JSON.stringify({ ...JSON.parse(answer()), questions: ['e3 is the user asking the agent in the chat, which the panel does not show'] }), three)
+  assert.ok(!('problem' in chat), JSON.stringify(chat))
+  assert.deepEqual(chat.written.journeys.map(j => j.example), ['e1', 'e2', 'e1'])
+  assert.equal(chat.questions.length, 1)
+  // Two left to questions is refused: a gate the evaluator can empty by asking is no gate.
+  const four = { ...three, examples: [...three.examples, { id: 'e4', input: 'the user presses Add note with the field empty', expect: 'the screen says a note cannot be empty' }], next: 5 }
+  const two = parseWritten(JSON.stringify({ ...JSON.parse(answer()), questions: ['e3 is asked in the chat', 'e4 has no wording in the plan'] }), four)
+  assert.match(two.problem, /no journey for examples e3, e4. Only one example may be left to a question/)
+  // Unless the panel cannot reach the setup: a plan may put two examples behind a key the service
+  // refuses and a second spreadsheet, and one allowance between them forces a journey for the other
+  // that cannot pass whatever the app does, asking for a refused key beside a working one.
+  const far = { ...JSON.parse(answer()), questions: ['e3 starts from a key the service refuses, set outside the panel', 'e4 starts from a second spreadsheet, set outside the panel'], outside: ['e3', 'e4'] }
+  const spared = parseWritten(JSON.stringify(far), four)
+  assert.ok(!('problem' in spared), JSON.stringify(spared))
+  assert.deepEqual(spared.written.journeys.map(j => j.example), ['e1', 'e2', 'e1'], 'the examples the panel does reach still carry journeys, the held-out one among them')
+  // Naming it there is not enough on its own: a question must say what it needs set, so the user hears it.
+  assert.match(parseWritten(JSON.stringify({ ...far, questions: ['e3 starts from a key the service refuses, set outside the panel'] }), four).problem, /no usable journey for example e4/)
+  // The allowance of one stands beside it, and no more: of three left out with one named in
+  // "outside", the panel could have shown two, which is one more than asking may let go.
+  const five = { ...four, examples: [...four.examples, { id: 'e5', input: 'the user presses Add note twice', expect: 'the screen shows both notes' }], next: 6 }
+  const mixed = { ...JSON.parse(answer()), questions: ['e3 starts from a key the service refuses, set outside the panel', 'e4 has no wording in the plan', 'e5 has no wording in the plan'], outside: ['e3'] }
+  assert.match(parseWritten(JSON.stringify(mixed), five).problem, /no journey for examples e4, e5. Only one example may be left to a question/)
+  // A step missing its parts cannot run: asked again, rather than left out of the journey.
+  const typeless = structuredClone(one)
+  delete typeless.journeys[0].steps.find(s => s.action === 'type').text
+  assert.match(parseWritten(JSON.stringify(typeless), plan).problem, /this step of its answer is missing its parts/)
+  assert.match(parseWritten(JSON.stringify(typeless), plan).problem, /"action":"type"/, 'the step is quoted, so an answer asked again can find it')
+  // A "type" of no text is the step that clears the field, and the screen does that (screen.ts).
+  const cleared = structuredClone(one)
+  cleared.journeys[0].steps.find(s => s.action === 'type').text = ''
+  const kept = parseWritten(JSON.stringify(cleared), plan)
+  assert.ok(!('problem' in kept), kept.problem)
+  assert.equal(kept.written.journeys[0].steps.find(s => s.action === 'type').text, '', 'the empty text is kept, not dropped')
+  // Nothing but a step a person takes: no CSS selector, and no action of its own invention.
+  const odd = structuredClone(one)
+  odd.journeys[0].steps = [{ action: 'evaluate', selector: '#count', text: 'x' }, ...odd.journeys[0].steps]
+  const ok = parseWritten(JSON.stringify(odd), plan)
+  assert.ok(!('problem' in ok))
+  assert.deepEqual(ok.written.journeys[0].steps.map(s => s.action), ['type', 'click', 'expect'])
+  assert.equal(ok.written.journeys[0].steps.some(s => s.selector), false)
+  assert.match(parseWritten('not json', plan).problem, /not one JSON object/)
+})
+
+test('a journey may name only what the plan says: a label, a button or a message it does not name is refused', () => {
+  const words = planWords(plan)
+  assert.deepEqual(ungrounded({ action: 'click', text: 'Add note' }, words), [])
+  assert.deepEqual(ungrounded({ action: 'click', text: 'Export CSV' }, words), ['Export CSV'])
+  // What the user types is theirs to choose: only the field's label must come from the plan.
+  assert.deepEqual(ungrounded({ action: 'type', label: 'New note', text: 'anything at all' }, words), [])
+  assert.deepEqual(ungrounded({ action: 'type', label: 'Due date', text: 'buy oat milk' }, words), ['Due date'])
+  const invented = JSON.parse(answer())
+  invented.journeys[1].steps.push({ action: 'expect', text: 'Saved to the cloud' })
+  assert.match(parseWritten(JSON.stringify(invented), plan).problem, /"Saved to the cloud", which the plan does not say/)
+})
+
+test('what a failed journey\'s earlier steps could not tell apart is in the report', async () => {
+  const written = { plan: 'p', journeys: [{ example: 'E3', steps: [{ action: 'click', text: 'Retry' }, { action: 'expect', text: 'Summary saved' }] }] }
+  const run = await runJourneys(written, async () => ({ ok: false, steps: [{ step: 'click "Retry"', ok: true, note: '2 controls on the screen read "Retry", and the first of them in the page\'s order was pressed' }, { step: 'expect "Summary saved"', ok: false, detail: 'not shown within 10 s' }] }))
+  assert.deepEqual(run.failures[0].notes, ['2 controls on the screen read "Retry", and the first of them in the page\'s order was pressed'])
+  assert.match(evaluatorText(run), /✗ E3\n  the screen stopped at: expect "Summary saved"\n  not shown within 10 s\n  before it: 2 controls on the screen read "Retry"/)
+  // The picture of the screen where a journey stopped is named, so it is looked at before the app is changed.
+  const pictured = await runJourneys(written, async () => ({ ok: false, picture: '/runs/s/trials/2/journey-1/screen.png', steps: [{ step: 'expect "Summary saved"', ok: false, detail: 'not shown' }] }))
+  assert.match(evaluatorText(pictured), /a picture of the screen where it stopped: \/runs\/s\/trials\/2\/journey-1\/screen\.png \(look at it with read_image/)
+})
+
+test('a run after a failed one tries the journeys that failed first, and stops when one fails again', async () => {
+  const j = (example, held) => ({ example, ...(held ? { held: true, joins: ['E1', 'E3'] } : {}), steps: [{ action: 'click', text: 'Go' }, { action: 'expect', text: 'Done' }] })
+  const written = { plan: 'p', journeys: [j('E1'), j('E2'), j('E3'), j('E1', true)] }
+  const ran = []
+  const failing = new Set(['E3'])
+  const trial = async journey => { ran.push(journey.held ? 'held' : journey.example); const ok = !failing.has(journey.example) || journey.held; return { ok, steps: [{ step: 'expect "Done"', ok, ...(ok ? {} : { detail: 'not shown' }) }] } }
+  const again = await runJourneys(written, trial, { failedBefore: ['E3', 'held'] })
+  assert.deepEqual(ran, ['E3'], 'E3 failed again first, so nothing else ran')
+  assert.equal(again.journeys, 1)
+  assert.equal(again.notRun, 3)
+  assert.equal(evaluatorPassed(again), false)
+  assert.match(evaluatorText(again), /3 other journeys were not run: the journeys that failed last time ran first, and one failed again/)
+  assert.deepEqual(again.written.journeys.map(x => x.held ? 'held' : x.example), ['E1', 'E2', 'E3', 'held'], 'kept in the order written')
+  // Fixed, the ones that failed go first and then every other runs: a pass is a pass of all of them.
+  failing.clear(); ran.length = 0
+  const fixed = await runJourneys(written, trial, { failedBefore: ['E3', 'held'] })
+  assert.deepEqual(ran, ['E3', 'held', 'E1', 'E2'])
+  assert.equal(fixed.notRun, undefined)
+  assert.equal(evaluatorPassed(fixed), true)
+  assert.equal(fixed.journeys, 4)
+})
+
+test('journeys written ahead at agreement are what the evaluator trial reads, and a trial that comes while they are written waits for them', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'apps-eval-'))
+  let asked = 0
+  let release
+  const gate = new Promise(r => { release = r })
+  const ask = async () => { asked += 1; await gate; return answer() }
+  writeAhead({ dir, bundle, plan, ask })
+  const trial = ensureWritten({ dir, bundle, plan, ask })
+  release()
+  const got = await trial
+  assert.ok(!('problem' in got))
+  assert.equal(asked, 1, 'the model is asked once, by the writing ahead')
+  assert.deepEqual(await readWritten(dir), got.written)
+  // The model's questions are kept with the journeys, so the plan shown again still asks them.
+  const qdir = await mkdtemp(join(tmpdir(), 'apps-eval-'))
+  await ensureWritten({ dir: qdir, bundle, plan, ask: async () => answer({ questions: ['what does an empty note do?'] }) })
+  const read = await ensureWritten({ dir: qdir, bundle, plan, ask: async () => { throw new Error('asked again') } })
+  assert.deepEqual(read.questions, ['what does an empty note do?'])
+  // A plan changed after the writing ahead began gets journeys of its own.
+  const changed = { ...plan, summary: `${plan.summary} Notes are kept between visits.` }
+  let late
+  const slow = new Promise(r => { late = r })
+  const dir2 = await mkdtemp(join(tmpdir(), 'apps-eval-'))
+  writeAhead({ dir: dir2, bundle, plan, ask: async () => { await slow; return answer() } })
+  const next = ensureWritten({ dir: dir2, bundle, plan: changed, ask: async () => answer() })
+  late()
+  assert.equal((await next).written.plan, planKey(changed))
+})
+
+test('the checks are written once for a plan, kept where the builder cannot read them, and written again when the plan changes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'apps-eval-'))
+  let asked = 0
+  const ask = async () => { asked += 1; return answer() }
+  const first = await ensureWritten({ dir, bundle, plan, ask })
+  assert.ok(!('problem' in first))
+  assert.equal(asked, 1)
+  assert.equal((await ensureWritten({ dir, bundle, plan, ask })).written.journeys.length, 3)
+  assert.equal(asked, 1, 'the same plan is not written again')
+  assert.deepEqual(await readWritten(dir), first.written)
+  // Recorded again with the same words, it is the same plan: nothing is written again.
+  await ensureWritten({ dir, bundle, plan: { ...plan, at: '2026-12-10T11:00:00.000Z', changedAt: '2026-12-10T11:00:00.000Z' }, ask })
+  assert.equal(asked, 1)
+  const changed = { ...plan, summary: `${plan.summary} Notes are kept between visits.` }
+  assert.equal((await ensureWritten({ dir, bundle, plan: changed, ask })).written.plan, planKey(changed))
+  assert.equal(asked, 2)
+  assert.notEqual(planKey(changed), planKey(plan))
+  // What the model was asked and answered is kept beside the journeys, and each set by its plan.
+  const asks = (await readFile(join(dir, 'asks.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l))
+  assert.match(asks[0].system, /You write the checks/)
+  assert.equal(asks.length, 3)
+  assert.equal(asks[1].plan, planKey(plan))
+  assert.match(asks[1].answer, /"journeys"/)
+  assert.deepEqual(JSON.parse(await readFile(join(dir, `journeys-${planKey(plan)}.json`), 'utf8')), first.written)
+  // Under the apps home, which gate.ts keeps the agent out of.
+  assert.match(evaluatorDir('s1', 'notes', { HOME: '/h', DSH_HOME: '/h/.dsh' }), /dsh-apps\/evaluator\/s1\/notes$/)
+})
+
+test('an answer that cannot be used is asked for once more, with what was wrong', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'apps-eval-'))
+  const seen = []
+  const ask = async (_system, user) => { seen.push(user); return seen.length === 1 ? JSON.stringify({ journeys: [] }) : answer() }
+  const out = await ensureWritten({ dir, bundle, plan, ask })
+  assert.ok(!('problem' in out))
+  assert.equal(seen.length, 2)
+  assert.match(seen[1], /Your last answer could not be used: it wrote no usable journey/)
+  const bad = await ensureWritten({ dir: await mkdtemp(join(tmpdir(), 'apps-eval-')), bundle, plan, ask: async () => 'no' })
+  assert.match(bad.problem, /not one JSON object/)
+  const dead = await ensureWritten({ dir, bundle, plan: { ...plan, summary: 'Another app.' }, ask: async () => { throw new Error('no model') } })
+  assert.match(dead.problem, /the model could not be asked: no model/)
+})
+
+test('a run is the journeys the screen answered; the builder is told the step that stopped one, and of the held-out one where it stopped and never its words', async () => {
+  const { written } = parseWritten(answer(), plan)
+  const pass = await runJourneys(written, async () => ({ ok: true, steps: [{ step: 'click "Add note"', ok: true }] }))
+  assert.equal(evaluatorPassed(pass), true)
+  assert.equal(pass.passed, 3)
+  assert.match(evaluatorText(pass), /^Evaluator passed: 3\/3 journeys/)
+
+  const run = await runJourneys(written, async j => j.example === 'e2' || j.held
+    ? { ok: false, steps: [{ step: 'type "call the bank" into the field "New note"', ok: true }, { step: 'expect "2 notes"', ok: false, detail: 'not shown within 10 s. Shown instead: 1 note | buy oat milk' }] }
+    : { ok: true, steps: [{ step: 'expect "1 note"', ok: true }] })
+  assert.equal(evaluatorPassed(run), false)
+  assert.equal(run.passed, 1)
+  const text = evaluatorText(run)
+  assert.match(text, /Evaluator FAILED: 1\/3/)
+  assert.match(text, /✗ e2\n  the screen stopped at: expect "2 notes"\n  not shown within 10 s/)
+  assert.match(text, /the held-out journey failed\. It does what examples e1 and e2 do in one run/)
+  // Where it stopped and what the screen showed: enough to act on, without the text it expects.
+  assert.match(text, /Where it stopped: the result of the last thing done was not shown\. The screen showed: 1 note \| buy oat milk/)
+  assert.doesNotMatch(text.split('held-out journey failed')[1].split('✗ e2')[0], /2 notes/)
+  // Nothing of the held-out journey's own steps or words.
+  assert.doesNotMatch(text.split('held-out journey failed')[1], /call the bank/)
+  assert.match(text, /Do not fit the screen to the words above/)
+  // A trace two runs can be compared by (mutants.ts), and not for the builder.
+  assert.match(run.trace, /e1: ✓ expect "1 note"/)
+  assert.match(run.trace, /\(held\)/)
+
+  const dead = await runJourneys(written, async () => ({ ok: false, unloadable: true, steps: [], why: 'the app did not load' }), { stopAtFailure: true })
+  assert.equal(dead.unloadable, true)
+  assert.equal(dead.failures.length, 1, 'it stops at the first failure')
+  assert.match(evaluatorText(dead), /the app did not load/)
+})
+
+test('a run shows only the examples that have a journey of their own: one left to a question stays owed', async () => {
+  const step = [{ action: 'click', text: 'Add' }, { action: 'expect', text: '1 note' }]
+  // e3 was left to a question: it has no journey, and the held-out one is no example's own.
+  const written = { journeys: [{ example: 'e1', steps: step }, { example: 'e2', steps: step }, { example: 'e1', held: true, joins: ['e1', 'e2'], steps: step }] }
+  assert.deepEqual(journeyed(written, { failures: [] }), ['e1', 'e2'])
+  assert.deepEqual(journeyed(written, { failures: [{ example: 'e2' }] }), ['e1'])
+})
+
+test('with the evaluator on, the gate lets an app of the plan in only on a passing evaluator run of it as it is, and the checklist asks for one', async () => {
+  const { installGate } = await import('../lib/gate.js')
+  const { checklist } = await import('../lib/plan.js')
+  const { emptyRecord } = await import('../lib/runs.js')
+  const root = await mkdtemp(join(tmpdir(), 'apps-evaluator-gate-'))
+  const dir = join(root, 'notes')
+  await mkdir(dir)
+  await writeFile(join(dir, 'package.json'), '{"name":"notes"}')
+  const approved = { ...plan, approved: true, changedAt: plan.at, bundles: [{ ...screened, kind: 'app' }] }
+  const record = { ...emptyRecord('s1', 'apps'), plan: approved, cwd: root }
+  // The builder's own app trial passed.
+  record.trials.push({ at: '2026-12-10T09:30:00.000Z', dir, ok: true, folder: '/r/s1/trials/1', kind: 'app', fingerprint: 'aaaa', toolsReturned: ['list_notes'], examples: ['e1', 'e2'] })
+  const gate = evaluator => installGate({ tool: 'plugin_manager', args: { action: 'install_bundle', target: dir }, cwd: root, record, fingerprint: async () => 'aaaa', requiredKind: async () => 'app', declaredTools: async () => ['list_notes'], usesModel: async () => false, evaluator })
+  assert.equal((await gate(false)).kind, 'allow', 'off: the builder\'s own passing trial is enough')
+  const refused = await gate(true)
+  assert.equal(refused.kind, 'deny')
+  assert.match(refused.reason, /only once the evaluator's journeys pass on its screen as it is now.*Run apps_trial with `evaluator: true`/s)
+  record.trials.push({ at: '2026-12-10T09:40:00.000Z', dir, ok: false, folder: '/r/s1/trials/2', kind: 'app', fingerprint: 'aaaa', evaluator: { journeys: 3, passed: 1 } })
+  assert.match((await gate(true)).reason, /its last evaluator run failed/)
+  // The journeys are written from the plan and its screen, so the gate asks for a run keyed to both.
+  record.trials.push({ at: '2026-12-10T09:50:00.000Z', dir, ok: true, folder: '/r/s1/trials/3', kind: 'app', fingerprint: 'aaaa', evaluator: { journeys: 3, passed: 3, plan: planKey(approved) }, toolsReturned: ['list_notes'], examples: ['e1', 'e2'] })
+  assert.match((await gate(true)).reason, /changed after its last passing evaluator run/, 'a run keyed without the screen is not a run of this plan')
+  record.trials.push({ at: '2026-12-10T09:55:00.000Z', dir, ok: true, folder: '/r/s1/trials/4', kind: 'app', fingerprint: 'aaaa', evaluator: { journeys: 3, passed: 3, plan: planKey(approved, screened.screen) }, toolsReturned: ['list_notes'], examples: ['e1', 'e2'] })
+  assert.equal((await gate(true)).kind, 'allow')
+  const item = async (evaluator, fp = 'aaaa') => (await checklist(approved, record, { fingerprint: async () => fp, installedByName: async () => false, evaluator })).find(i => /evaluator's journeys passed/.test(i.text))
+  assert.equal(await item(false), undefined, 'off: the checklist does not ask for it')
+  assert.equal((await item(true)).done, true)
+  assert.equal((await item(true, 'bbbb')).done, false, 'changed since')
+  // A run counts for the plan it was written from: once the plan says something else, the app needs a run of that plan.
+  record.plan = { ...approved, examples: [...approved.examples, { id: 'e3', input: 'the user presses Add note with the field empty', expect: 'the screen says a note cannot be empty' }] }
+  const stale = await gate(true)
+  assert.equal(stale.kind, 'deny')
+  assert.match(stale.reason, /the plan's summary, examples or screen changed after its last passing evaluator run/)
+  assert.equal((await checklist(record.plan, record, { fingerprint: async () => 'aaaa', installedByName: async () => false, evaluator: true })).find(i => /evaluator's journeys passed/.test(i.text)).done, false)
+  assert.equal(evaluatedPlan({ evaluator: { journeys: 3, passed: 3 } }, record.plan), true, 'a run noted before runs named their plan counts')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('a journey of an app already open: it may be "expect" steps alone, and may not open the app itself', () => {
+  const shows = { ...plan, summary: 'HN Hiring Radar: a panel that lists this month\'s jobs, with a "Keyword filter" field and how many jobs there are.', examples: [
+    { id: 'e1', input: 'the user opens the app', expect: 'the jobs are listed, Acme Corp among them, and the screen says 5 jobs' },
+    { id: 'e2', input: 'the user types "React" in Keyword filter', expect: 'the screen says 1 job' },
+  ] }
+  const j = more => JSON.stringify({ journeys: [
+    { example: 'e1', steps: [...(more ?? []), { action: 'expect', text: 'Acme Corp' }] },
+    { example: 'e2', steps: [{ action: 'type', label: 'Keyword filter', text: 'React' }, { action: 'expect', text: '1 job' }] },
+    { example: 'e1', held: true, joins: ['e1', 'e2'], steps: [{ action: 'expect', text: '5 jobs' }, { action: 'type', label: 'Keyword filter', text: 'React' }, { action: 'expect', text: '1 job' }] },
+  ] })
+  const ok = parseWritten(j(), shows, 'hn-hiring-radar')
+  assert.ok(!('problem' in ok), JSON.stringify(ok))
+  assert.deepEqual(ok.written.journeys[0].steps, [{ action: 'expect', text: 'Acme Corp' }])
+  // The click a model makes up to have "done something" either matches nothing or makes the result "already there".
+  assert.match(parseWritten(j([{ action: 'click', text: 'HN Hiring Radar' }]), shows, 'hn-hiring-radar').problem, /journey for e1 cannot run: a step clicks "HN Hiring Radar" to open the app\. The app is already open/)
+  assert.match(journeyProblem([{ action: 'click', text: 'Open Show HN Digest.' }, { action: 'expect', text: '20 summaries' }], 'show-hn-digest'), /already open/)
+  // The same text twice is refused before any screen is opened: the second is on the page already.
+  assert.match(journeyProblem([{ action: 'expect', text: '20 summaries' }, { action: 'click', text: 'Refresh' }, { action: 'expect', text: '20 summaries' }], 'show-hn-digest'), /expect "20 summaries" twice/)
+  // A file is chosen, not typed.
+  assert.match(journeyProblem([{ action: 'type', label: 'Reference images', text: 'test/sample1.png, test/sample2.png' }, { action: 'click', text: 'Generate' }, { action: 'expect', text: 'Download' }], 'image-studio'), /types a file's name into a field/)
+})
+
+test('a journey may choose a sample file the plan names and wait longer for a slow result', () => {
+  const studio = { ...plan, summary: 'Image Studio: a "Prompt" field, a "Reference images" file field, a "Size" list and a Generate button; the result shows its size and a Download button. A sample image is kept at test/sample.png.', examples: [
+    { id: 'e1', input: 'the user types a prompt and presses Generate', expect: 'the result shows 2048×2048 and Download' },
+    { id: 'e2', input: 'the user adds test/sample.png under Reference images, chooses 16:9 in Size and presses Generate', expect: 'the result shows 2816×1584' },
+  ] }
+  const text = JSON.stringify({ journeys: [
+    { example: 'e1', steps: [{ action: 'type', label: 'Prompt', text: 'A red fox' }, { action: 'click', text: 'Generate' }, { action: 'expect', text: '2048×2048', within: 60 }] },
+    { example: 'e2', steps: [{ action: 'upload', label: 'Reference images', file: 'test/sample.png' }, { action: 'type', label: 'Size', text: '16:9' }, { action: 'click', text: 'Generate' }, { action: 'expect', text: '2816×1584', within: 500 }] },
+    { example: 'e1', held: true, joins: ['e1', 'e2'], steps: [{ action: 'type', label: 'Prompt', text: 'A red fox' }, { action: 'click', text: 'Generate' }, { action: 'expect', text: '2048×2048' }, { action: 'type', label: 'Size', text: '16:9' }, { action: 'click', text: 'Generate' }, { action: 'expect', text: '2816×1584' }] },
+  ] })
+  const ok = parseWritten(text, studio, 'image-studio')
+  assert.ok(!('problem' in ok), JSON.stringify(ok))
+  assert.deepEqual(ok.written.journeys[1].steps[0], { action: 'upload', label: 'Reference images', file: 'test/sample.png' })
+  assert.equal(ok.written.journeys[0].steps.at(-1).within, 60)
+  assert.equal(ok.written.journeys[1].steps.at(-1).within, undefined, 'a wait past the limit is left at the default')
+  // A file the plan does not name is an invention like any other.
+  assert.match(parseWritten(text.replaceAll('test/sample.png', 'photos/cat.png'), studio, 'image-studio').problem, /"photos\/cat.png", which the plan does not say/)
+  assert.match(parseWritten(text.replace('"file":"test/sample.png"', '"file":""'), studio, 'image-studio').problem, /this step of its answer is missing its parts/)
+})
+
+test('a journey that fails for a reason of its own is written again once, then set aside: never counted against the app', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'apps-eval-'))
+  const { written } = parseWritten(answer(), plan)
+  const already = { ok: false, steps: [{ step: 'click "Add note"', ok: true }, { step: 'expect "2 notes"', ok: false, detail: '"2 notes" was already on the page before the step that came before this one, so it shows nothing about what that step did. Expect text that only the result shows' }] }
+  const fine = { ok: true, steps: [{ step: 'expect "1 note"', ok: true }] }
+  assert.match(checkFault(already.steps[1]), /already showed/)
+  assert.equal(checkFault({ detail: 'not shown within 10 s. Shown instead: 1 note' }), undefined, 'a result that never shows is the app\'s')
+  // Written again, the held-out journey passes: the run passes, and the journeys kept are the new ones.
+  const seen = []
+  const again = [{ action: 'type', label: 'New note', text: 'call the bank' }, { action: 'click', text: 'Add note' }, { action: 'type', label: 'New note', text: 'buy oat milk' }, { action: 'click', text: 'Add note' }, { action: 'expect', text: 'both notes are listed' }]
+  const ask = async (_s, user) => { seen.push(user); return JSON.stringify({ journeys: [{ example: 'e2', held: true, joins: ['e2', 'e1'], steps: again }] }) }
+  const repair = (journey, stopped) => rewriteJourney({ dir, bundle, plan, ask, journey, ...stopped })
+  const mended = await runJourneys(written, async j => j.held && j.steps.at(-1).text === '2 notes' ? already : fine, { repair })
+  assert.equal(evaluatorPassed(mended), true)
+  assert.equal(mended.journeys, 3)
+  assert.deepEqual(mended.faults.map(f => f.outcome), ['rewritten'])
+  assert.deepEqual(mended.written.journeys.at(-1).steps, again)
+  assert.match(seen[0], /It failed on a screen for a reason of its own, at the step "expect "2 notes"": it expects text the screen already showed/)
+  // Failing the same way again, it is set aside: the run goes by the rest, and says whose fault it was.
+  const aside = await runJourneys(written, async j => j.held ? already : fine, { repair })
+  assert.equal(evaluatorPassed(aside), true)
+  assert.equal(aside.journeys, 2)
+  assert.deepEqual(aside.faults.map(f => f.outcome), ['rewritten', 'set aside'])
+  assert.match(aside.written.journeys.at(-1).aside, /already showed/)
+  assert.match(evaluatorText(aside), /Evaluator passed: 2\/2 journeys[\s\S]*the held-out journey was set aside: .*That is the journey's fault, not the app's: change nothing in the app for it/)
+  // One set aside is not run again, and an example whose own journey was set aside is owed to the builder's trial.
+  let ran = 0
+  const later = await runJourneys(aside.written, async () => { ran += 1; return fine })
+  assert.equal(ran, 2)
+  assert.equal(later.journeys, 2)
+  const own = await runJourneys(written, async j => !j.held && j.example === 'e2' ? already : fine, { repair: async () => undefined })
+  assert.deepEqual(journeyed(own.written, own), ['e1'])
+  assert.match(evaluatorText(own), /the journey for e2 was set aside.*e2 is owed to a trial of your own/)
+  // With no one to write it again (a broken copy's run), such a failure stays a failure: it is how a broken copy is caught.
+  const plain = await runJourneys(written, async j => !j.held ? already : fine)
+  assert.equal(evaluatorPassed(plain), false)
+  // An answer that cannot be used leaves the journey to be set aside.
+  assert.equal(await rewriteJourney({ dir, bundle, plan, ask: async () => JSON.stringify({ journeys: [{ example: 'e1', steps: [{ action: 'click', text: 'Export CSV' }, { action: 'expect', text: '1 note' }] }] }), journey: written.journeys[0], fault: 'x' }), undefined)
+  await rm(dir, { recursive: true, force: true })
+})
+
+const screened = {
+  ...bundle,
+  screen: {
+    controls: [
+      { label: 'New note', kind: 'field' },
+      { label: 'Add note', kind: 'button' },
+      { label: 'Keep for', kind: 'list', options: ['a day', 'a week'] },
+      { label: 'Pin it', kind: 'checkbox' },
+    ],
+    shows: ['1 note', '2 notes', 'Notes'],
+  },
+}
+
+test('the prompt names the screen the user agreed to, with each control and how it is worked', () => {
+  const { user } = evaluatorPrompt(screened, plan)
+  assert.match(user, /only controls it has/)
+  assert.match(user, /New note: a field, worked with "type"/)
+  assert.match(user, /Add note: a button/)
+  assert.match(user, /Keep for: a list.*a day, a week/)
+  assert.match(user, /Pin it: a box/)
+  assert.match(user, /The wording the screen itself puts on the page: 1 note; 2 notes; Notes/)
+})
+
+test('a step that names a control the screen does not have, or works one the wrong way, is refused', () => {
+  const steps = (...s) => JSON.stringify({ journeys: [
+    { example: 'e1', steps: [...s, { action: 'expect', text: '1 note' }] },
+    { example: 'e2', steps: [{ action: 'type', label: 'New note', text: 'call the bank' }, { action: 'click', text: 'Add note' }, { action: 'expect', text: '2 notes' }] },
+    { example: 'e1', held: true, joins: ['e1', 'e2'], steps: [{ action: 'type', label: 'New note', text: 'buy oat milk' }, { action: 'click', text: 'Add note' }, { action: 'type', label: 'New note', text: 'call the bank' }, { action: 'click', text: 'Add note' }, { action: 'expect', text: '2 notes' }] },
+  ] })
+  // A control the plan never named: the plan's own words would let "Notes" through as text, the contract does not.
+  const invented = parseWritten(steps({ action: 'click', text: 'note' }), plan, 'notes', screened.screen)
+  assert.match(invented.problem, /no button or box whose words are "note"/)
+  // Worked the wrong way: typed into a button, pressed a field, a list's option the plan does not offer.
+  assert.match(parseWritten(steps({ action: 'type', label: 'Add note', text: 'x' }), plan, 'notes', screened.screen).problem, /"Add note" is a button: press it with a "click"/)
+  assert.match(parseWritten(steps({ action: 'click', text: 'New note' }), plan, 'notes', screened.screen).problem, /"New note" is a field, not something to press/)
+  assert.match(parseWritten(steps({ action: 'type', label: 'Keep for', text: 'a year' }), plan, 'notes', screened.screen).problem, /does not offer "a year": it offers "a day", "a week"/)
+  // The same journeys against the contract they were written for: accepted, and the key covers the screen.
+  const ok = parseWritten(answer(), plan, 'notes', screened.screen)
+  assert.ok(!('problem' in ok), JSON.stringify(ok))
+  assert.equal(ok.written.plan, planKey(plan, screened.screen))
+  assert.notEqual(planKey(plan, screened.screen), planKey(plan))
+  // The words an example quotes, and a file control that takes several, are part of the key too: the evaluator is shown both.
+  const quoting = { ...plan, examples: plan.examples.map((e, i) => i ? e : { ...e, from: 'notes I can add and see' }) }
+  assert.notEqual(planKey(quoting, screened.screen), planKey(plan, screened.screen))
+  const files = { controls: [{ label: 'Photos', kind: 'file' }], shows: [] }
+  assert.notEqual(planKey(plan, { ...files, controls: [{ ...files.controls[0], multiple: true }] }), planKey(plan, files))
+})
+
+test('a control of the screen is a word a journey may name, and a run of the old screen does not count for the new one', () => {
+  assert.deepEqual(ungrounded({ action: 'type', label: 'Keep for', text: 'a day' }, planWords(plan, screened.screen)), [])
+  assert.deepEqual(ungrounded({ action: 'click', text: 'Share' }, planWords(plan, screened.screen)), ['Share'])
+  const ran = { evaluator: { plan: planKey(plan, screened.screen) } }
+  assert.equal(evaluatedPlan(ran, plan, screened.screen), true)
+  const changed = { ...screened.screen, controls: [...screened.screen.controls, { label: 'Share', kind: 'button' }] }
+  assert.equal(evaluatedPlan(ran, plan, changed), false, 'a control added after the run is a plan the run never checked')
+})
+
+test('an evaluator trial is an app trial: apps_trial runs one as an app when no kind is given', async () => {
+  const { trialKind } = await import('../lib/tools.js')
+  assert.equal(trialKind({ evaluator: true }), 'app')
+  assert.equal(trialKind({ evaluator: true, kind: 'app' }), 'app')
+  // A kind named is the kind run, so the evaluator's own refusal of one that is not an app still speaks.
+  assert.equal(trialKind({ evaluator: true, kind: 'task' }), 'task')
+  assert.equal(trialKind({}), 'task')
+  assert.equal(trialKind({ kind: 'mode' }), 'mode')
+})
+
+test('an "expect" that describes the screen in a sentence of the plan, rather than quoting its wording, is refused when written', () => {
+  // Every word of an example's own sentence is the plan's, so grounding lets it through; no screen prints it.
+  const described = JSON.stringify({ journeys: [
+    { example: 'e1', steps: [{ action: 'type', label: 'New note', text: 'buy oat milk' }, { action: 'click', text: 'Add note' }, { action: 'expect', text: 'the note is listed and the screen says 1 note' }] },
+    { example: 'e2', steps: [{ action: 'type', label: 'New note', text: 'call the bank' }, { action: 'click', text: 'Add note' }, { action: 'expect', text: '2 notes' }] },
+    { example: 'e1', held: true, joins: ['e1', 'e2'], steps: [{ action: 'type', label: 'New note', text: 'buy oat milk' }, { action: 'click', text: 'Add note' }, { action: 'type', label: 'New note', text: 'call the bank' }, { action: 'click', text: 'Add note' }, { action: 'expect', text: '2 notes' }] },
+  ] })
+  assert.match(parseWritten(described, plan, 'notes', screened.screen).problem, /journey for e1 expects "the note is listed and the screen says 1 note", which says what the screen does/)
+  // A value is a few words, whatever the plan calls it; a sentence the screen shows is its own wording.
+  const shown = { ...screened.screen, shows: [...screened.screen.shows, 'Nothing here yet. Type a note, then press Add note.'] }
+  assert.equal(describesScreen({ action: 'expect', text: '2 notes' }, screened.screen), undefined)
+  assert.equal(describesScreen({ action: 'expect', text: 'Nothing here yet. Type a note, then press Add note.' }, shown), undefined)
+  assert.equal(describesScreen({ action: 'expect', text: 'nothing here yet. type a note, then press' }, shown), undefined)
+  assert.ok(describesScreen({ action: 'expect', text: 'The generated image appears with 2048x2048 under it.' }, shown))
+  // Only "expect" steps, and only against a screen the plan names.
+  assert.equal(describesScreen({ action: 'click', text: 'the note is listed and the screen says 1 note' }, screened.screen), undefined)
+  assert.equal(describesScreen({ action: 'expect', text: 'the note is listed and the screen says 1 note' }), undefined)
+})
+
+test('text an example quotes is a value the screen shows, so a journey may expect it however long it is', () => {
+  // Both from benchmark builds, where the evaluator's journeys were refused for expecting them.
+  const quoting = { examples: [
+    { id: 'E1', input: 'List today\'s top 20 Show HN posts, best first.', expect: "20 posts, best first: 'Show HN: Launchy (launch your ideas)' is first (highest score)" },
+    { id: 'E2', input: 'Open HN Hiring Radar with no filter', expect: 'the post without a pipe line shows its first line "Small team in Berlin hiring generalists across the stack" as it is', from: 'show its first line as it is' },
+    { id: 'E3', input: 'Open it', expect: 'the image appears with its size under it, and it doesn\'t ask again' },
+  ] }
+  const quoted = quotedSpans(quoting)
+  assert.deepEqual(quoted, ['Show HN: Launchy (launch your ideas)', 'Small team in Berlin hiring generalists across the stack'], 'an apostrophe inside a word opens no quote')
+  const screen = { controls: [{ label: 'Refresh', kind: 'button' }], shows: ['20 posts'] }
+  assert.equal(describesScreen({ action: 'expect', text: 'Show HN: Launchy (launch your ideas)' }, screen, quoted), undefined)
+  assert.equal(describesScreen({ action: 'expect', text: 'Small team in Berlin hiring generalists across the stack.' }, screen, quoted), undefined)
+  // An example's own sentence is still refused: no example quotes it.
+  assert.ok(describesScreen({ action: 'expect', text: 'the image appears with its size under it' }, screen, quoted))
+})
+
+test('the held-out journey\'s failure is told, not a stop; a journey that stops at the same step twice is set aside', async () => {
+  const j = (example, held) => ({ example, ...(held ? { held: true, joins: ['E1', 'E2'] } : {}), steps: [{ action: 'click', text: 'Go' }, { action: 'expect', text: 'Done' }] })
+  const written = { plan: 'p', journeys: [j('E1'), j('E2'), j('E1', true)] }
+  const fails = which => async journey => { const ok = !which(journey); return { ok, steps: [{ step: 'click "Go"', ok: true }, { step: 'expect "Done"', ok, ...(ok ? {} : { detail: 'not shown within 10 s' }) }] } }
+  // The held-out journey failing alone: the run passes, and the builder is told to say so in its report.
+  const held = await runJourneys(written, fails(x => x.held))
+  assert.equal(evaluatorPassed(held), true)
+  assert.match(evaluatorText(held), /^Evaluator passed: 2\/3 journeys on the app's screen, every one that counts\./)
+  assert.match(evaluatorText(held), /It does not stop the install\..*say in your report that the check of E1 and E2 done one after the other did not pass/)
+  assert.doesNotMatch(evaluatorText(held), /what to do:/)
+  // Run first after a failure, it does not stop the rest: only a journey that counts does.
+  const ran = []
+  await runJourneys(written, async x => { ran.push(x.held ? 'held' : x.example); return fails(y => y.held)(x) }, { failedBefore: ['E2'] })
+  assert.deepEqual(ran, ['E2', 'E1', 'held'])
+  // Stopping where it stopped last time, on a changed folder: set aside as disputed, owed to the builder's own trial.
+  const twice = await runJourneys(written, fails(x => x.example === 'E2' && !x.held), { stoppedBefore: { E2: 'expect "Done"' } })
+  assert.equal(evaluatorPassed(twice), true)
+  assert.deepEqual(twice.faults.map(f => [f.example, f.outcome]), [['E2', 'disputed']])
+  assert.match(twice.written.journeys[1].aside, /stopped at expect "Done" in two runs in a row/)
+  assert.deepEqual(journeyed(twice.written, twice), ['E1'])
+  assert.match(evaluatorText(twice), /the journey for E2 was set aside.*E2 is owed to a trial of your own.*Say in your report that the evaluator's check of E2 never passed/)
+  // A different step is a new failure, not the same one.
+  const moved = await runJourneys(written, fails(x => x.example === 'E2' && !x.held), { stoppedBefore: { E2: 'click "Go"' } })
+  assert.equal(evaluatorPassed(moved), false)
+  assert.match(evaluatorText(moved), /do not change the plan to get past them/)
+  // Every journey set aside: nothing is left for a run to show, so it passes and each example is owed to the builder.
+  const none = await runJourneys({ plan: 'p', journeys: written.journeys.map(x => ({ ...x, aside: 'x' })) }, fails(() => true))
+  assert.equal(none.journeys, 0)
+  assert.equal(evaluatorPassed(none), true)
+  assert.deepEqual(journeyed(none.written, none), [])
+})

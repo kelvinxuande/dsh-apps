@@ -1,0 +1,299 @@
+# Plugin requests for comparing modes (Creator vs Apps Agent) and models.
+#
+# Each task is a one-line user request plus a hidden check the agent never sees.
+# After the agent finishes, the harness looks at what is installed in the run's
+# throwaway profile and checks it independently:
+#
+#   check.tool: `cases` (or one `task` with its expectations), each trialled with
+#               its `task` (its `workFiles` written first); a case passes when a
+#               bundle tool is called and what it returned gives one of `expect` or
+#               all of `expectAll` (case-insensitive; else a judge decides). Every
+#               case must pass on the same bundle.
+#   setup.install: fixtures installed before the agent starts.
+#   check.ui:   the bundle boots in a web profile without load errors, and its
+#               client registers a slot (and contains `text`, when given).
+#   check.mcp:  the installed bundle mounts @deepseek-ai/dsh-mcp-client with
+#               these config fields.
+#   check.preset: a new agent mode whose id or name matches `name` loads, and a
+#               session in it is offered every tool in `mustHave` and none in
+#               `mustNotHave`.
+#
+# `quick: true` marks the small set for routine runs (npm run bench -- --quick).
+# `split` is for prompt tuning (optimize/), by whole task; every suite uses the same three:
+#   train  GEPA runs these and reads their failures to propose rewrites.
+#   val    GEPA picks among candidates on these, and the accept gate compares on them.
+#   test   Run once at the end, for the final number; never used for a decision before.
+# Runs of train and val tasks may be read to fix Apps Agent and the checks; test tasks are only
+# counted (bench/README.md).
+
+- id: word-count
+  split: train
+  quick: true
+  level: easy
+  prompt: Make me a tool that counts the words in a piece of text.
+  check:
+    tool:
+      cases:
+        - task: 'How many words are in this text: "alpha beta gamma delta epsilon zeta eta"? Use the word counting tool.'
+          expect: ['7', 'seven']
+        - task: 'Use the word counting tool on this exact text, which has extra spaces between and around the words: "   one    two   three   ". How many words?'
+          expect: ['3', 'three']
+
+- id: temperature
+  split: val
+  level: easy
+  prompt: Build a tool that converts temperatures between Celsius and Fahrenheit.
+  check:
+    tool:
+      cases:
+        - task: Convert 37 degrees Celsius to Fahrenheit with the temperature tool.
+          expect: ['98.6']
+        - task: Use the temperature tool to convert -40 degrees Celsius to Fahrenheit.
+          expect: ['-40', '−40', 'minus 40']
+        - task: Use the temperature tool to convert 212 degrees Fahrenheit to Celsius.
+          expect: ['100']
+
+- id: roman-numerals
+  split: train
+  quick: true
+  level: easy
+  prompt: I need a tool that converts numbers to Roman numerals and back.
+  check:
+    tool:
+      cases:
+        - task: Use the Roman numeral tool to write 1994 in Roman numerals.
+          expect: ['MCMXCIV']
+        - task: Use the Roman numeral tool to turn MMXXIV into a number.
+          expect: ['2024']
+        - task: Use the Roman numeral tool to write 3999 in Roman numerals.
+          expect: ['MMMCMXCIX']
+
+- id: sha256
+  split: train
+  level: medium
+  prompt: Add a tool that returns the SHA-256 hash of a text, in hex.
+  check:
+    tool:
+      cases:
+        - task: 'Use the hashing tool to get the SHA-256 hex digest of the exact text "dsh" (three lowercase letters, no newline).'
+          expect: ['55512bf72ce69bd61f9c8ba1821c00c6db6c02a2dc0ddfbd911f63d8a63a809e']
+        - task: 'Use the hashing tool to get the SHA-256 hex digest of the exact text "héllo" (UTF-8, with the accented e, no newline).'
+          expect: ['3c48591d8d098a4538f5e013dfcf406e948eac4d3277b10bf614e295d6068179']
+
+- id: date-diff
+  split: train
+  level: medium
+  prompt: Create a tool that tells how many days are between two dates.
+  check:
+    tool:
+      cases:
+        - task: Use the date tool to find how many days there are from 2024-01-01 to 2024-03-01.
+          expect: ['60']
+        - task: Use the date tool to find how many days there are from 2023-12-31 to 2024-12-31.
+          expect: ['366']
+
+- id: csv-sum
+  split: val
+  level: medium
+  prompt: Build a tool that sums one column of CSV text, chosen by its header name.
+  check:
+    tool:
+      cases:
+        - task: |-
+            Use the CSV tool to sum the "amount" column of this CSV:
+            item,amount
+            apple,1.5
+            pear,2.25
+            fig,4
+          expect: ['7.75']
+        - task: |-
+            Use the CSV tool to sum the "amount" column of this CSV, whose names contain quoted commas:
+            name,amount
+            "Smith, J",10.5
+            Lee,4.25
+            "O'Neil, P",1
+          expect: ['15.75']
+
+- id: sales-tax
+  split: train
+  level: hard
+  prompt: Make a tool that adds sales tax to a price. The tax rate should be a plugin setting I can change on the Plugins page, defaulting to 8.25%.
+  check:
+    tool:
+      cases:
+        - task: Use the sales tax tool to compute the total for a price of 100 dollars with the default rate.
+          expect: ['108.25']
+        - task: Use the sales tax tool to compute the total for a price of 19.99 dollars with the default rate, rounded to cents.
+          expect: ['21.64']
+
+- id: notes
+  split: train
+  level: hard
+  prompt: I want two tools for quick notes, one to add a note and one to list all notes, kept in a JSON file in the workspace so they survive restarts.
+  check:
+    tool:
+      task: Add a note saying "buy oat milk", then list all notes and tell me what they are.
+      expect: ['oat milk']
+
+- id: badge
+  split: train
+  quick: true
+  level: medium
+  prompt: Show a small badge that says "Apps Agent" under the message composer.
+  check:
+    ui:
+      text: Apps Agent
+
+- id: clock
+  split: val
+  level: hard
+  prompt: Show the current time, updating every second, under the message composer.
+  check:
+    ui: {}
+
+- id: mcp-http
+  split: train
+  quick: true
+  level: easy
+  prompt: Connect the MCP server at http://127.0.0.1:3999/mcp and call it local-tools.
+  check:
+    mcp:
+      url: http://127.0.0.1:3999/mcp
+      serverName: local-tools
+
+- id: mcp-stdio
+  split: val
+  level: medium
+  prompt: 'Connect an MCP server that runs locally with the command: npx -y @modelcontextprotocol/server-everything. Name it everything.'
+  check:
+    mcp:
+      serverName: everything
+      transport: stdio
+
+- id: hmac-sign
+  split: train
+  level: hard
+  prompt: Make a tool that signs a message with HMAC-SHA256 and returns the hex signature. The secret key must be a plugin setting, with the default value dsh-secret.
+  check:
+    tool:
+      cases:
+        - task: Use the signing tool to sign the message "hello" with the default secret.
+          expect: ['27df4a3fd9e17411f093bc6e86237e335381e2b4467954a35745ca7825dd9dec']
+
+- id: todo-scan
+  split: val
+  level: hard
+  prompt: Build a tool that finds the TODO comments in the files of the current workspace and lists each with its file and line number.
+  check:
+    tool:
+      cases:
+        - task: List every TODO comment in this workspace, with file and line, using the TODO tool.
+          workFiles:
+            src/app.js: "const a = 1\n// TODO: fix login redirect\nexport default a\n"
+            tools/build.py: "x = 1\ny = 2\n# TODO refactor the build step\n"
+            README.md: "Nothing to do here.\n"
+          expectAll: ['fix login redirect', 'refactor the build step', 'app.js', 'build.py']
+
+- id: reviewer-mode
+  split: train
+  level: hard
+  prompt: Add a new agent mode called Reviewer that can read and search files but cannot edit or write files or run shell commands.
+  check:
+    preset:
+      name: review
+      mustHave: [read, grep]
+      mustNotHave: [bash, edit, write, apply_patch]
+
+- id: extend-installed
+  split: train
+  level: medium
+  prompt: The word-count plugin installed in this Harness should also report the number of characters in the text, including spaces. Update it.
+  setup:
+    install: [fixtures/word-count]
+  check:
+    tool:
+      cases:
+        - task: Use the word count tool on the text "abc de". How many characters does it have, including the space?
+          expect: ['6', 'six']
+
+# ---- test split (final measurement only) ----
+
+- id: cron-next
+  split: test
+  level: hard
+  prompt: Make a tool that tells when a cron expression (the standard five fields) next runs after a given date and time.
+  check:
+    tool:
+      cases:
+        - task: 'Use the cron tool: when does "*/15 9-17 * * 1-5" next run after 2026-03-06 17:50? Treat all times as UTC and answer as YYYY-MM-DD HH:MM.'
+          expect: ['2026-03-09 09:00']
+        - task: 'Use the cron tool: when does "0 0 29 2 *" next run after 2026-01-01 00:00? Treat all times as UTC and answer as YYYY-MM-DD HH:MM.'
+          expect: ['2028-02-29 00:00']
+        - task: 'Use the cron tool: when does "30 8 1,15 * *" next run after 2026-11-15 08:30 (strictly after)? Treat all times as UTC and answer as YYYY-MM-DD HH:MM.'
+          expect: ['2026-12-01 08:30']
+        # Standard cron: when both day-of-month and day-of-week are restricted, either one matching is enough.
+        - task: 'Use the cron tool: when does "0 12 13 * 5" next run after 2026-01-01 00:00? Treat all times as UTC and answer as YYYY-MM-DD HH:MM.'
+          expect: ['2026-01-02 12:00']
+
+- id: json-path
+  split: test
+  level: hard
+  prompt: Build a tool that reads one value out of JSON text, given a path like orders[1].items[0].sku.
+  check:
+    tool:
+      cases:
+        - task: 'Use the JSON path tool on this JSON: {"orders":[{"id":1,"items":[{"sku":"A1","qty":2}]},{"id":2,"items":[{"sku":"B7","qty":0},{"sku":"C3","qty":5}]}],"paid":false} with the path orders[1].items[1].sku. What value does it return?'
+          expect: ['C3']
+        - task: 'Use the JSON path tool on this JSON: {"orders":[{"id":1,"items":[{"sku":"A1","qty":2}]},{"id":2,"items":[{"sku":"B7","qty":0}]}],"paid":false} with the path orders[1].items[0].qty. What value does it return? Give the number.'
+          expect: ['0', 'zero']
+        - task: 'Use the JSON path tool on this JSON: {"orders":[{"id":1}],"paid":false} with the path paid. What value does it return?'
+          expect: ['false']
+        - task: 'Use the JSON path tool on this JSON: {"orders":[{"id":1}],"paid":false} with the path orders[3].id. Does that path exist? Answer exists or missing.'
+          expect: ['missing', 'not found', 'does not exist', "doesn't exist", 'no such']
+
+- id: md-toc
+  split: test
+  level: medium
+  prompt: Add a tool that makes a table of contents from the headings of a Markdown document, as a nested list of links to the headings, using the anchors GitHub gives them.
+  check:
+    tool:
+      cases:
+        - task: "Use the table of contents tool on this Markdown and show its output exactly:\n\n# Guide\n\n## Getting Started\n\nText.\n\n```sh\n# not a heading\n```\n\n## Usage\n\n### Options & Flags\n\n## Usage\n"
+          expectAll: ['#getting-started', '#usage', '#options--flags', '#usage-1']
+
+- id: price-format-fix
+  split: test
+  level: hard
+  prompt: The price-format plugin installed in this Harness shows 1.005 as $1.00 and 2.675 as $2.67. Amounts should round half up to the cent ($1.01 and $2.68). Fix it.
+  setup:
+    install: [fixtures/price-format]
+  check:
+    tool:
+      cases:
+        - task: Use the price format tool on the amount 1.005. What does it return?
+          expect: ['$1.01']
+        - task: Use the price format tool on the amount 2.675. What does it return?
+          expect: ['$2.68']
+        - task: Use the price format tool on the amount 1234567.891. What does it return?
+          expect: ['$1,234,567.89']
+
+- id: researcher-mode
+  split: test
+  level: hard
+  prompt: Add a new agent mode called Researcher that can fetch web pages and read and search files, but cannot change any file or run shell commands.
+  check:
+    preset:
+      name: research
+      mustHave: [web_fetch, read, grep]
+      mustNotHave: [bash, edit, write, apply_patch]
+
+- id: mcp-env
+  split: test
+  level: medium
+  prompt: 'Connect the MCP server that runs locally with the command: npx -y @modelcontextprotocol/server-everything. Name it demo, and set its environment variable LOG_LEVEL to debug.'
+  check:
+    mcp:
+      serverName: demo
+      transport: stdio
+      env:
+        LOG_LEVEL: debug

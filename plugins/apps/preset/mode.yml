@@ -1,0 +1,96 @@
+# What Apps Agent changes on top of Creator. At every start the host plugin (src/index.ts) copies
+# Creator's live preset from the running dsh, applies this file (remove, then replace, then append, then
+# into), and registers the result.
+# Edits apply on the next start (or live reload of lib/). A row named here that Creator no
+# longer has is skipped with a warning in the log.
+
+# The preset declaration's own fields. The id is fixed: the tools, the gate, a trial and the Apps
+# page name it.
+id: apps
+name: Apps Agent
+description: Builds apps, connectors and plugins for DeepSeek Harness, and installs only what a trial has shown to work.
+order: 5
+
+# Creator's rows Apps Agent leaves out, by id (top-level rows). Apps Agent need not stay like Creator: a row
+# goes when it does not help a build or works against the install gate (docs/architecture.md, How the mode is
+# made). Say why beside each.
+remove:
+  # schedule_create, schedule_edit, schedule_list, schedule_view: they schedule agent tasks for
+  # later. No step of a build uses them; an app that needs timed work gets dsh's `schedule`
+  # service in its own plugin, which this row does not provide.
+  - tool-schedule
+  # subagent, subagent_fork, workflow, list_agents, list_subagent_models, wait_agent, send_message:
+  # no step of a build uses them, and their schemas weigh on every request.
+  - delegation
+  # todo_write: the checklist from apps_plan is the order of work.
+  - tool-todo
+  # present: a build reports in its final reply.
+  - present
+
+# Plugin rows replaced by id (the whole row, as in a Loader override).
+replace:
+  - id: persona
+    name: '@deepseek-ai/dsh-persona'
+    # The persona texts (prefix, suffix) live in ../prompts.yml; the host plugin fills them in.
+    config: {}
+
+# Rows added at the end of one of Creator's groups, by the group's id.
+into:
+  # When a chat's older part is put into a summary (src/compact.ts). In the compaction group, because dsh
+  # keeps the compaction service to that group.
+  - group: compaction
+    rows:
+      - id: apps-compact
+        name: dsh-apps/compact
+        config:
+          # Condense at the first step after the user's agreement to the plan when the chat holds at least this many tokens. 0: never.
+          # afterAgreement: 40000
+          # Condense at the first step after an install when the chat holds at least this many tokens. 0: never.
+          # afterInstall: 0
+          # Condense at any step when the chat holds at least this many tokens. 0: never.
+          # limit: 150000
+          {}
+
+# Plugin rows added after Creator's list.
+append:
+  # Apps Agent's own row (src/mode.ts): the apps_* tools, the install gate, the other guards, the
+  # continuation and the check of the bundle library's remote. It can also hide tools and prompt
+  # sections other plugins register for every mode; names that are not installed are ignored.
+  - id: apps-mode
+    name: dsh-apps/mode
+    config:
+      # The bundle library's folder. Unset: $DSH_APPS_LIBRARY, else <dsh home>/dsh-apps/library when it exists.
+      # library: ~/workspace/my-apps-library
+      # false: do not ask the library's remote for updates when the app starts.
+      # checkLibrary: true
+      # false: no apps_integrations, so research reads only the service's own pages, not how Activepieces
+      # and n8n call the service (docs/reference.md, Tools).
+      # integrations: true
+      # true: run trials outside the sandbox (macOS's sandbox-exec, Linux's bubblewrap; Windows has none). A trial then runs the bundle with this
+      # app's own access to the machine; without it, a trial on a system with no sandbox is refused.
+      # unsandboxedTrials: false
+      # connectors: a connector is also held to checks written from the agreed plan by a model that never
+      # sees the bundle (docs/reference.md, The verifier). Costs more model calls per connector.
+      # Off unless this says connectors.
+      # verifier: connectors
+      # An app is held to screen journeys written from the agreed plan by a model that never sees the
+      # bundle (docs/reference.md, The evaluator), which costs one model call and a few browser runs
+      # per app. On unless this says off; the app's own trial is written by the agent that built the screen.
+      # evaluator: off
+      # The model that looks at pictures of an app's screen for apps_look (docs/reference.md, The look), as
+      # <provider>/<model>. Unset: the Harness's own model when its catalog says it takes images; with
+      # neither, apps_look refuses and the report says the look was not checked.
+      # look: openrouter/z-ai/glm-4.6v
+      # Prompt sections of plugins that do not hide their own guidance when their tools are hidden.
+      hideSections: []
+      # Tools other plugins register for every mode, hidden from Apps Agent's agents. None.
+      hideTools: []
+  # The Apps Agent playbook (../playbook/): a second skill loader, beside Creator's, that scans only
+  # the playbook folder. It is in Apps Agent's preset only, so no other mode sees the skill. The
+  # host plugin fills customSkillDirs at start with the folder's path in the installed plugin.
+  - id: apps-playbook
+    name: '@deepseek-ai/dsh-skill-filesystem'
+    config:
+      providerName: apps-playbook
+      includeDefaultRoots: false
+      customSkillDirs: []

@@ -1,0 +1,64 @@
+name: Bug report
+description: Something Apps Agent, the whitelabel plugin, the installer or a script did wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A security problem does not belong here: see [SECURITY.md](../blob/main/SECURITY.md).
+        Before you attach anything, take out API keys, tokens and private data.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part
+      options:
+        - Apps Agent (plugins/apps)
+        - Whitelabel (plugins/whitelabel)
+        - Installer (installer/)
+        - Setup scripts (bootstrap, doctor, profile sync)
+        - A bundle in dsh-apps-library
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: dsh
+    attributes:
+      label: dsh version
+      description: From the app's About window, or the "Desktop app" line of `npm run doctor`.
+      placeholder: 0.2.2-rc.5
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Plugin version or commit
+      description: The plugin's version on its page under Plugins, or `git rev-parse --short HEAD` in a clone.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: For a fault in an Apps Agent build, the model the session used.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: For an Apps Agent build, include the request you gave it, as you typed it.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it again
+    validations:
+      required: true
+  - type: textarea
+    id: record
+    attributes:
+      label: Run record or output
+      description: >-
+        For an Apps Agent build, the session's run record is the evidence: the folder
+        `~/.dsh/dsh-apps/runs/<session id>/` (`run.json`, `checks/`, `trials/`). Read it before you
+        attach it and take out any key, token or private data; a record keeps tool calls and
+        their arguments. For setup problems, the output of `npm run doctor`.

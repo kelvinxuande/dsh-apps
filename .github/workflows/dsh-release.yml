@@ -1,0 +1,138 @@
+# Once a day: is DeepSeek's stable feed at a dsh version the plugins are not pinned to? If so,
+# move each plugin's @deepseek-ai packages to that version (scripts/dsh-release.mjs), run the
+# tests, compare Creator's preset with plugins/apps/upstream/, and open an issue when the tests
+# fail or the preset changed. Nothing is committed: raising the pin is a maintainer's change.
+#
+# A version and a commit are tried together once (the cache step remembers the pair), so a quiet
+# day costs a few seconds. One issue is opened for a dsh version, never a second one, also after
+# that issue is closed: reopen it, or run the workflow by hand and read the run's summary.
+# GitHub switches a scheduled workflow off after 60 days with no activity in a public repository.
+#
+# Run it by hand (Actions -> dsh release -> Run workflow) with a version to try one the feed is
+# not at yet, for example an alpha.
+name: dsh release
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A dsh version to try in place of the stable feed's (optional)
+        required: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: dsh-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Plugins against the new dsh
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Which dsh version
+        id: dsh
+        env:
+          ASKED: ${{ inputs.version }}
+        run: |
+          set -o pipefail
+          node scripts/dsh-release.mjs version | tee version.txt
+          feed=$(sed -n 's/^feed=//p' version.txt); pinned=$(sed -n 's/^pinned=//p' version.txt)
+          version=${ASKED:-$feed}
+          case "$version" in *[!0-9A-Za-z.-]*|'') echo "not a version: $version" >&2; exit 1 ;; esac
+          { echo "version=$version"; echo "pinned=$pinned"; [ "$version" = "$pinned" ] && echo "new=false" || echo "new=true"; } >> "$GITHUB_OUTPUT"
+
+      - name: Tried before?
+        id: tried
+        if: steps.dsh.outputs.new == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .dsh-release-tried
+          key: dsh-release-${{ steps.dsh.outputs.version }}-${{ github.sha }}
+
+      - name: Move the plugins to it and install
+        id: install
+        if: steps.dsh.outputs.new == 'true' && steps.tried.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          {
+            node scripts/dsh-release.mjs move "${{ steps.dsh.outputs.version }}"
+            npm --prefix plugins/whitelabel install --no-audit --no-fund
+            npm --prefix plugins/apps install --no-audit --no-fund
+          } 2>&1 | tee install.log
+
+      - name: Test the plugins
+        id: test
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee test.log
+
+      - name: Creator's preset
+        id: preset
+        if: steps.dsh.outputs.new == 'true' && steps.tried.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          node scripts/dsh-release.mjs preset "${{ steps.dsh.outputs.version }}" | tee preset.log
+
+      - name: Report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.dsh.outputs.version }}
+          PINNED: ${{ steps.dsh.outputs.pinned }}
+          NEW: ${{ steps.dsh.outputs.new }}
+          TRIED: ${{ steps.tried.outputs.cache-hit }}
+          INSTALL: ${{ steps.install.outcome }}
+          TEST: ${{ steps.test.outcome }}
+          PRESET: ${{ steps.preset.outcome }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          if [ -z "$VERSION" ]; then say "The dsh version could not be read (see the first step)."; exit 1; fi
+          if [ "$NEW" != true ]; then say "dsh $VERSION is the version the plugins are pinned to. Nothing to try."; exit 0; fi
+          if [ "$TRIED" = true ]; then say "dsh $VERSION was already tried with this commit."; exit 0; fi
+          mkdir -p .dsh-release-tried && date -u > .dsh-release-tried/at
+
+          problems=''
+          [ "$INSTALL" = success ] || problems="$problems
+          - **The plugins do not install with dsh $VERSION's packages.** The end of the output:
+          \`\`\`
+          $(tail -n 25 install.log 2>/dev/null)
+          \`\`\`"
+          if [ "$INSTALL" = success ] && [ "$TEST" != success ]; then problems="$problems
+          - **The plugins' tests fail on dsh $VERSION.** The failing tests, or the end of the output when none ran:
+          \`\`\`
+          $(grep -E '^(not ok|✖) ' test.log 2>/dev/null | sort -u | head -n 40 | grep . || tail -n 25 test.log 2>/dev/null || true)
+          \`\`\`"; fi
+          [ "$PRESET" = success ] || problems="$problems
+          - **Creator's preset changed, or could not be read.** $(tail -n 3 preset.log 2>/dev/null)"
+
+          if [ -z "$problems" ]; then
+            say "dsh $VERSION (the plugins are pinned to $PINNED): the plugins install, their tests pass and Creator's preset is unchanged."
+            exit 0
+          fi
+          body="The plugins are pinned to dsh $PINNED and were tried on dsh $VERSION by [this run]($RUN), at commit $GITHUB_SHA.
+          $problems
+
+          To see it in a clone you can throw away: \`node scripts/dsh-release.mjs move $VERSION\`, \`npm install\` in each plugin, \`npm test\`."
+          printf '%s\n' "$body" >> "$GITHUB_STEP_SUMMARY"
+          title="dsh $VERSION: the plugins need a look"
+          if [ -n "$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --search "\"$title\" in:title" --json number --jq '.[].number')" ]; then
+            echo "An issue for dsh $VERSION exists already; none opened."
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

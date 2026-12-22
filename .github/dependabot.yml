@@ -1,0 +1,49 @@
+# Dependency updates, once a week, as pull requests that test.yml then tests.
+#
+# Each plugin is a package of its own with its own lockfile, so each is listed. Minor and patch
+# updates of a plugin come as one pull request; a major update comes alone.
+#
+# The @deepseek-ai packages are left out on purpose: they move with dsh, not one by one. Both
+# plugins' are pinned to the dsh version they were tried on (workflows/dsh-release.yml tries
+# each new dsh release; scripts/dsh-release.mjs move raises the pin).
+#
+# Two type packages follow what the plugins run on, not their own latest major, so their major
+# updates are left out too: @types/node describes the lowest Node the plugins support
+# (engines.node in each package.json), and @types/react the React that dsh's renderer ships.
+# Raise each by hand when that Node or that React moves.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /plugins/apps
+    schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "@deepseek-ai/*"
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+    groups:
+      apps-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /plugins/whitelabel
+    schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "@deepseek-ai/*"
+      - dependency-name: "@types/react"
+        update-types: ["version-update:semver-major"]
+    groups:
+      whitelabel-minor-and-patch:
+        update-types: [minor, patch]
+
+  # The prompt tuner (plugins/apps/optimize, Python, locked with uv).
+  - package-ecosystem: uv
+    directory: /plugins/apps/optimize
+    schedule: { interval: weekly }
+    groups:
+      optimize-minor-and-patch:
+        update-types: [minor, patch]
+
+  # The actions the workflows use, pinned by commit.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

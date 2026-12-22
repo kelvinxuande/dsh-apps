@@ -1,0 +1,12 @@
+[project]
+name = "dsh-apps-optimize"
+version = "0.1.0"
+description = "Prompt tuning (GEPA) for Apps Agent's prompts.yml, scored by real benchmark runs (bench/)"
+requires-python = ">=3.11"
+dependencies = [
+    "gepa==0.1.4",
+    "pyyaml",
+]
+
+[tool.uv]
+package = false

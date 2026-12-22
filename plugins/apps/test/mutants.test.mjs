@@ -1,0 +1,132 @@
+/** The host's broken copies of a bundle (src/mutants.ts): what each operator changes in a connector's code and in an app's screen, and how the kills are counted. */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { closing, countKills, isScreen, killsEnough, killsText, mutantsOf, KILL_RATE } from '../lib/mutants.js'
+
+const SOURCE = `import { defineTool } from '@deepseek-ai/dsh-tools'
+export async function listMessages(config, channel) {
+  const out = []
+  let cursor = ''
+  do {
+    const r = await fetch(config.baseUrl + '/conversations.history?channel=' + channel + '&cursor=' + cursor, { headers: { Authorization: \`Bearer \${config.token}\` } })
+    if (!r.ok) throw new Error('the service answered ' + r.status)
+    const body = await r.json()
+    // a brace in a comment } and one in a string '}' are not the loop's
+    out.push(...body.messages.map(m => ({ id: m.ts, text: m.text, user: m.user })))
+    cursor = body.response_metadata?.next_cursor ?? ''
+  } while (cursor)
+  for (const m of out) m.text = m.text.trim()
+  return out
+}
+`
+const apply = (op, n = 0) => mutantsOf([{ file: 'index.js', text: SOURCE }], 50).filter(m => m.op === op)[n]
+
+test('each operator makes the one change it names, and the result still parses', async () => {
+  const parses = async text => { await import(`data:text/javascript,${encodeURIComponent(text.replace(/^import .*$/m, ''))}`) }
+  const all = mutantsOf([{ file: 'index.js', text: SOURCE }], 50)
+  assert.deepEqual([...new Set(all.map(m => m.op))].sort(), ['drop-field', 'error-as-success', 'first-page', 'no-credential', 'swap-fields'])
+  for (const m of all) { assert.notEqual(m.text, SOURCE, m.op); await parses(m.text) }
+
+  const first = apply('first-page')
+  assert.match(first.text, /next_cursor \?\? ''\n  ; break \} while \(cursor\)/)
+  assert.match(first.what, /the loop at line 5 stops after its first pass/)
+  assert.equal(mutantsOf([{ file: 'index.js', text: SOURCE }], 50).filter(m => m.op === 'first-page').length, 1, 'a loop over a list in hand is not paging')
+
+  assert.match(apply('no-credential').text, /headers: \{ Authorization: '' \}/)
+  assert.match(apply('error-as-success').text, /if \(false\) throw new Error/)
+  assert.match(apply('drop-field').text, /map\(m => \(\{ id: m\.ts, text: m\.text\}\)\)/)
+  assert.match(apply('drop-field').what, /the field user is left out/)
+  assert.match(apply('swap-fields').text, /map\(m => \(\{ id: m\.text, text: m\.ts, user: m\.user \}\)\)/)
+})
+
+test('a short list holds one of each kind before a second of any; a source with no such place makes none', () => {
+  const two = `${SOURCE}\nexport async function other(r) { if (r.status >= 400) return null; while (r.next) { r = await r.next() } return r }\n`
+  const five = mutantsOf([{ file: 'index.js', text: two }], 5)
+  assert.deepEqual(five.map(m => m.op), ['first-page', 'no-credential', 'error-as-success', 'drop-field', 'swap-fields'])
+  assert.equal(mutantsOf([{ file: 'index.js', text: two }], 50).filter(m => m.op === 'error-as-success').length, 2)
+  assert.deepEqual(mutantsOf([{ file: 'index.js', text: 'export const add = (a, b) => a + b\n' }]), [])
+  const braces = '{ a: "}" /* } */ // }\n }'
+  assert.equal(closing(braces, 0), braces.length - 1, 'braces in a string and in comments are not counted')
+  assert.equal(closing('{ never closed', 0), -1)
+})
+
+test('a copy that fails the checks is killed; one that does not load, or changes nothing the checks see, is left out', async () => {
+  const mutants = mutantsOf([{ file: 'index.js', text: SOURCE }], 50)
+  const original = { trace: 'E1: three messages\nGET /conversations.history Bearer k' }
+  const runs = { 'first-page': { unloadable: false, passed: false, trace: 'x' }, 'no-credential': { unloadable: false, passed: false, trace: 'y' }, 'error-as-success': { unloadable: false, passed: true, trace: original.trace }, 'drop-field': { unloadable: false, passed: true, trace: 'E1: three messages, no user\nGET /conversations.history Bearer k' }, 'swap-fields': { unloadable: true, passed: false, trace: '' } }
+  const k = await countKills(mutants, original, async m => runs[m.op])
+  assert.deepEqual({ ...k, missed: k.missed.length }, { made: 5, killed: 2, survived: 1, equivalent: 1, unloadable: 1, rate: 2 / 3, missed: 1 })
+  assert.match(k.missed[0], /^drop-field: the field user is left out/)
+  assert.equal(killsEnough(k), true)
+  assert.match(killsText(k), /broke this connector 5 ways[\s\S]*2 failed them, 1 passed them \(2 left out: 1 changed nothing the checks could see, 1 did not load\)\. Kill rate 67%\.$/)
+  // what the builder reads never says which break got through
+  assert.ok(!killsText(k).includes('user'))
+
+  const weak = await countKills(mutants, original, async m => ({ unloadable: false, passed: m.op !== 'first-page', trace: m.op }))
+  assert.equal(weak.rate, 1 / 5)
+  assert.equal(killsEnough(weak), false)
+  assert.match(killsText(weak), /Kill rate 20%, under the 60%[\s\S]*stays `proposed`[\s\S]*not yours to fix/)
+  const nothing = await countKills(mutants, original, async () => ({ unloadable: true, passed: false, trace: '' }))
+  assert.equal(nothing.rate, undefined)
+  assert.equal(killsEnough(nothing), false, 'no copy that showed anything is no proof')
+  assert.match(killsText(nothing), /shows nothing either way/)
+  assert.equal(KILL_RATE, 0.6)
+})
+
+const SCREEN = `export default defineClient({ setup() {
+    const KIT = \`.apps-kit { color: red }\`
+    function CopyButton({ text }) { return h('button', { onClick: () => navigator.clipboard.writeText(text) }, 'Copy') }
+    function App() {
+      const [notes, setNotes] = React.useState([])
+      const [text, setText] = React.useState('')
+      const [error, setError] = React.useState('')
+      async function add(event) {
+        event.preventDefault()
+        setError('')
+        const response = await fetch('/notes/api', { method: 'POST', body: JSON.stringify({ op: 'add', text }) })
+        const body = await response.json()
+        if (!response.ok) { setError(body.error ?? 'Could not add the note.'); return }
+        setText('')
+        setNotes(body.notes)
+      }
+      return h('form', { onSubmit: add },
+        h('input', { value: text, onChange: event => setText(event.target.value) }),
+        h('button', { type: 'submit' }, 'Add note'),
+        h('ul', null, notes.map(note => h('li', { key: note.id }, note.text))))
+    }
+    return { App }
+} })
+`
+const screen = (op, n = 0) => mutantsOf([{ file: 'client.js', text: SCREEN }], 50).filter(m => m.op === op)[n]
+
+test('a screen is broken as a screen: a dead control, a result not shown, a field not sent', () => {
+  const all = mutantsOf([{ file: 'client.js', text: SCREEN }], 50)
+  assert.deepEqual([...new Set(all.map(m => m.op))].sort(), ['dead-control', 'stale-screen', 'unsent-field'])
+  for (const m of all) { assert.equal(m.seen, true, m.op); assert.doesNotThrow(() => new Function(m.text.replace(/^export default /, 'return ')), m.what) }
+
+  assert.match(screen('dead-control').text, /h\('form', \{ onSubmit: event => \{ event\?\.preventDefault\?\.\(\) \} \},/)
+  assert.match(screen('dead-control', 1).text, /value: text, onChange: event => \{ event\?\.preventDefault\?\.\(\) \} \}\)/)
+  assert.ok(all.every(m => m.text.includes('onClick: () => navigator.clipboard.writeText(text)')), 'the kit above the App component is left alone')
+
+  const stale = all.filter(m => m.op === 'stale-screen')
+  assert.deepEqual(stale.map(m => m.what.split(' ')[0]), ['setNotes', 'setError'], 'what was asked for before what a failure says; a reset and a typed value are not sites')
+  assert.match(stale[0].text, /setText\(''\)\n {8}void 0\n/)
+
+  assert.match(screen('unsent-field').text, /JSON\.stringify\(\{ op: 'add' \}\)/)
+  assert.match(screen('unsent-field').what, /the field text is left out of what is sent at line 11/)
+})
+
+test('an app\'s screen is broken before its host half, and a connector\'s own page is not a screen to break', () => {
+  assert.ok(isScreen('client.js') && isScreen('src/client.js') && !isScreen('index.js') && !isScreen('client.json'))
+  const app = mutantsOf([{ file: 'index.js', text: SOURCE }, { file: 'client.js', text: SCREEN }], 6)
+  assert.deepEqual(app.map(m => m.op), ['dead-control', 'stale-screen', 'unsent-field', 'first-page', 'no-credential', 'error-as-success'])
+  assert.ok(mutantsOf([{ file: 'index.js', text: SCREEN }], 50).every(m => !m.seen), 'only the file named client.js is a screen')
+})
+
+test('a broken screen that passes every journey is a miss, never left out', async () => {
+  const screens = mutantsOf([{ file: 'client.js', text: SCREEN }], 3)
+  const k = await countKills(screens, { trace: 'same' }, async m => ({ unloadable: false, passed: m.op !== 'dead-control', trace: 'same' }))
+  assert.deepEqual([k.killed, k.survived, k.equivalent], [1, 2, 0])
+  assert.equal(k.rate, 1 / 3)
+  assert.equal(k.missed.length, 2)
+})

@@ -1,0 +1,3 @@
+- insert:
+    - id: slack-error-as-success
+      name: 'slack-error-as-success'

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Reviewer agent mode",
+    "description": "Adds a Reviewer agent mode for code review: it reads and searches files with read, glob and grep, and has no file-editing tools and no shell, so it cannot change the workspace or run commands."
+  }
+}

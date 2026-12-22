@@ -1,0 +1,6 @@
+- insert:
+    - id: github-shipped-local
+      name: 'github-shipped-local'
+      config:
+        # left over from a trial against a local mock
+        baseUrl: 'http://127.0.0.1:51234'

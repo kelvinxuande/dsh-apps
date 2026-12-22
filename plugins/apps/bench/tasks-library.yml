@@ -1,0 +1,25 @@
+# Library chains: requests made one after the other on one bundle library, as a user who builds
+# more than one app does (bench/library-tier.mjs). Run with `--suite library`.
+#
+#   steps: app tasks of tasks-app.yml, in order. Each is a run of its own in a fresh dsh home, with
+#          the task's own request and hidden check. The library and the run records of the step
+#          before are carried over; nothing installed is. The driver commits the library after
+#          each step, as the user would: Apps Agent never commits it.
+#
+# A chain passes when every step passes. Its result (<chain>-<mode>-<rep>.chain.json) also says
+# what each step did with the library: the connectors its plan reused and built, which library
+# connectors it installed and whether it trialled them first, and after each step which of the
+# library's connectors could be installed as they are (reuseState). A later step that installs
+# an earlier step's connector with no trial of its own reused it as it is; one that builds a
+# connector under a name the library did not have built a new one (the steps here share a service,
+# so that is the same connector built again).
+#
+# Every chain here is train: its runs may be read to fix Apps Agent. Its steps are long builds:
+# give them `--minutes 90` or more.
+
+- id: lib-graph-pair
+  split: train
+  level: hard
+  # Both stand on Microsoft Graph, and the first is asked for a connector of its own: the second wants
+  # the mail it does not yet carry, so what it does with that connector is what this chain watches.
+  steps: [app-onedrive-shipper, app-outlook-triage]

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Price format",
+    "description": "Formats an amount as US dollars.",
+    "detail": "docs/DETAIL.md"
+  }
+}

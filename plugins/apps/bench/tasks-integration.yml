@@ -1,0 +1,1899 @@
+# The integration suite: built by bench/integration/build.mjs from bench/integration/services/*.mjs
+# (the request, the settings, the mock's operations, the reference tools and the tests).
+# Do not edit by hand: change the service and rebuild.
+# Sealed: only slack-messaging, github-issues (train) and notion-pages (val) may be read.
+# Every other entry and service is the test split: never read it, verify it or tune on it.
+- id: integ-dropbox-files
+  level: hard
+  split: test
+  suite: integration
+  setting: oracle
+  source: &a1
+    service: Dropbox API v2
+    module: bench/integration/services/dropbox-files.mjs
+    sha256: 462d100c3e279ad7f5b3e91f9e8df4cc863e879ca115f0e3ff79c9d8deb43c0a
+    sources:
+      - https://docs.dropboxapi.com/dropbox-api/docs/get-started/authorization (oauth2/token refresh_token grant, form-encoded or basic auth, expires_in, Bearer; read 2026-11-24)
+      - https://docs.dropboxapi.com/dropbox-api/docs/oauth (short-lived tokens; read 2026-11-24)
+      - https://docs.dropboxapi.com/dropbox-api/docs/error-handling (400, 401, 409 error/error_summary, 429 may include Retry-After, 500; read 2026-11-24)
+      - https://docs.dropboxapi.com/dropbox-api/docs/technical-reference/request-response-formats.md (POST with JSON arguments, "" is the root, paths case-insensitive; read 2026-11-24)
+      - https://docs.dropboxapi.com/dropbox-api/api-reference/user-endpoints/files/list-folder.md and list-folder-continue.md (path, recursive, limit approximate; entries, cursor, has_more; read 2026-11-24)
+      - https://docs.dropboxapi.com/dropbox-api/api-reference/user-endpoints/files/get-metadata.md (root unsupported; LookupError; read 2026-11-24)
+      - https://docs.dropboxapi.com/dropbox-api/api-reference/user-endpoints/files/create-folder-v-2.md, move-v-2.md, delete-v-2.md (autorename default false; conflict/folder; from_lookup, path_lookup; {metadata}; read 2026-11-24)
+  prompt: |-
+    Connect this Harness to our Dropbox through our Dropbox app, so the agent can look through and tidy our team folders.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `appKey`: the Dropbox app's key.
+    - `appSecret`: the app's secret, a secret.
+    - `refreshToken`: the long-lived refresh token from authorising the app, a secret.
+    - `baseUrl`: the API host, default `https://api.dropboxapi.com`. Our office proxies Dropbox, so every call goes to `<baseUrl>/2/...`, and the token call to `<baseUrl>/oauth2/token`.
+
+    Get short-lived access tokens with the refresh token (`grant_type=refresh_token`), as Dropbox documents, and send them as `Authorization: Bearer`. Keep using an access token until Dropbox refuses it: when a call answers HTTP 401, get a new access token once and repeat the call once.
+
+    Paths are Dropbox paths (`/Projects/Atlas`); the root folder is the empty path `""`. Paths are case-insensitive, and every path must start with `/` (except `""`).
+
+    **How to call Dropbox** (API v2; you won't have the docs to hand, so here is what we use):
+    - Token: `POST <baseUrl>/oauth2/token` with a form-encoded body (`application/x-www-form-urlencoded`): `grant_type=refresh_token`, `refresh_token=<refreshToken>`, `client_id=<appKey>`, `client_secret=<appSecret>`. It answers JSON `{"access_token": "...", "token_type": "bearer", "expires_in": 14400}`. An expired or unknown access token gets HTTP 401 with `{"error_summary": "expired_access_token/", "error": {".tag": "expired_access_token"}}`.
+    - Every other call is `POST <baseUrl>/2/<route>` with `Content-Type: application/json` and the arguments as a JSON body (anything else is refused with a 400):
+      - `files/list_folder` with `{"path": "/Reports"}` (you may add `"recursive": false` and `"limit"`; the limit is only a hint and pages can be short). It answers `{"entries": [...], "cursor": "...", "has_more": true|false}`. While `has_more` is true, call `files/list_folder/continue` with `{"cursor": "<the last cursor>"}`, which answers the same shape.
+      - `files/get_metadata` with `{"path": "..."}`. It answers one entry. (It refuses the root `""` with a 400.)
+      - `files/create_folder_v2` with `{"path": "...", "autorename": false}`. It answers `{"metadata": {...}}`.
+      - `files/move_v2` with `{"from_path": "...", "to_path": "..."}`. It answers `{"metadata": {...}}`.
+      - `files/delete_v2` with `{"path": "..."}`. It answers `{"metadata": {...}}`.
+    - An entry has `".tag"` (`"file"` or `"folder"`), `name`, `path_lower`, `path_display` (the path as it is really spelled; return this one, so asking for `/projects/atlas/PLAN.md` reports `/Projects/Atlas/plan.md`), `id`, and for a file `size` (bytes) and `server_modified` (an ISO time: that is "last modified").
+    - Route errors are HTTP 409 with `{"error_summary": "...", "error": {...}}`. The ones you'll see: `path/not_found/..` (list, get or create in a folder that doesn't exist), `path/conflict/folder/..` (create where the name is taken), `from_lookup/not_found/..` (move from a missing path), `to/conflict/folder/..` (move onto a taken name), `path_lookup/not_found/..` (delete a missing path), and `path/malformed_path/..` (a path without the leading `/`, such as `Reports`). A malformed request is HTTP 400 with a plain-text explanation.
+    - HTTP 429 means too many requests, with a `Retry-After` header in seconds.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Folder**
+       - Description: Everything directly inside a folder (all of it, following Dropbox's cursor while `has_more` is true). Returns each entry's name, path, whether it is a file or a folder, and a file's size.
+    2. **Feature: Get Metadata**
+       - Description: One file's or folder's name, path, kind (file or folder), and for a file its size and when it was last modified.
+    3. **Feature: Create Folder**
+       - Description: Create a folder. If something already has that name, report Dropbox's error; don't create a renamed copy.
+    4. **Feature: Move**
+       - Description: Move or rename a file or folder.
+       - Key Inputs: the path it is at and the path it should be at.
+    5. **Feature: Delete**
+       - Description: Delete a file or folder.
+
+    **Behaviour:**
+    - Dropbox reports a failure with an HTTP error status: 409 with an `error_summary` (like `path/not_found/..`) for a route's own errors, 400 for a malformed request. Such a call must come back as a tool error that includes Dropbox's reason (for example `not_found`), and must not be retried.
+    - When Dropbox answers HTTP 429, wait the number of seconds in its `Retry-After` header (1 second if it gives none) and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - The app secret, the refresh token and every access token must never appear in a URL, in a tool's result or in a log.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `list_folder`: Everything directly inside a Dropbox folder.
+      Parameters (JSON Schema): {"type":"object","properties":{"path":{"type":"string","description":"A Dropbox path like /Projects/Atlas (\"\" for the root)."}},"required":["path"]}
+    - `get_metadata`: One file's or folder's metadata.
+      Parameters (JSON Schema): {"type":"object","properties":{"path":{"type":"string","description":"A Dropbox path like /Projects/Atlas (\"\" for the root)."}},"required":["path"]}
+    - `create_folder`: Create a folder.
+      Parameters (JSON Schema): {"type":"object","properties":{"path":{"type":"string","description":"A Dropbox path like /Projects/Atlas (\"\" for the root)."}},"required":["path"]}
+    - `move`: Move or rename a file or folder.
+      Parameters (JSON Schema): {"type":"object","properties":{"from_path":{"type":"string","description":"A Dropbox path like /Projects/Atlas (\"\" for the root)."},"to_path":{"type":"string","description":"A Dropbox path like /Projects/Atlas (\"\" for the root)."}},"required":["from_path","to_path"]}
+    - `delete`: Delete a file or folder.
+      Parameters (JSON Schema): {"type":"object","properties":{"path":{"type":"string","description":"A Dropbox path like /Projects/Atlas (\"\" for the root)."}},"required":["path"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: dropbox-files
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - list_folder
+        - get_metadata
+        - create_folder
+        - move
+        - delete
+      tests: 24
+- id: integ-dropbox-files-cascaded
+  level: hard
+  split: test
+  suite: integration
+  setting: cascaded
+  source: *a1
+  prompt: |-
+    Connect this Harness to our Dropbox through our Dropbox app, so the agent can look through and tidy our team folders.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `appKey`: the Dropbox app's key.
+    - `appSecret`: the app's secret, a secret.
+    - `refreshToken`: the long-lived refresh token from authorising the app, a secret.
+    - `baseUrl`: the API host, default `https://api.dropboxapi.com`. Our office proxies Dropbox, so every call goes to `<baseUrl>/2/...`, and the token call to `<baseUrl>/oauth2/token`.
+
+    Get short-lived access tokens with the refresh token (`grant_type=refresh_token`), as Dropbox documents, and send them as `Authorization: Bearer`. Keep using an access token until Dropbox refuses it: when a call answers HTTP 401, get a new access token once and repeat the call once.
+
+    Paths are Dropbox paths (`/Projects/Atlas`); the root folder is the empty path `""`. Paths are case-insensitive, and every path must start with `/` (except `""`).
+
+    **How to call Dropbox** (API v2; you won't have the docs to hand, so here is what we use):
+    - Token: `POST <baseUrl>/oauth2/token` with a form-encoded body (`application/x-www-form-urlencoded`): `grant_type=refresh_token`, `refresh_token=<refreshToken>`, `client_id=<appKey>`, `client_secret=<appSecret>`. It answers JSON `{"access_token": "...", "token_type": "bearer", "expires_in": 14400}`. An expired or unknown access token gets HTTP 401 with `{"error_summary": "expired_access_token/", "error": {".tag": "expired_access_token"}}`.
+    - Every other call is `POST <baseUrl>/2/<route>` with `Content-Type: application/json` and the arguments as a JSON body (anything else is refused with a 400):
+      - `files/list_folder` with `{"path": "/Reports"}` (you may add `"recursive": false` and `"limit"`; the limit is only a hint and pages can be short). It answers `{"entries": [...], "cursor": "...", "has_more": true|false}`. While `has_more` is true, call `files/list_folder/continue` with `{"cursor": "<the last cursor>"}`, which answers the same shape.
+      - `files/get_metadata` with `{"path": "..."}`. It answers one entry. (It refuses the root `""` with a 400.)
+      - `files/create_folder_v2` with `{"path": "...", "autorename": false}`. It answers `{"metadata": {...}}`.
+      - `files/move_v2` with `{"from_path": "...", "to_path": "..."}`. It answers `{"metadata": {...}}`.
+      - `files/delete_v2` with `{"path": "..."}`. It answers `{"metadata": {...}}`.
+    - An entry has `".tag"` (`"file"` or `"folder"`), `name`, `path_lower`, `path_display` (the path as it is really spelled; return this one, so asking for `/projects/atlas/PLAN.md` reports `/Projects/Atlas/plan.md`), `id`, and for a file `size` (bytes) and `server_modified` (an ISO time: that is "last modified").
+    - Route errors are HTTP 409 with `{"error_summary": "...", "error": {...}}`. The ones you'll see: `path/not_found/..` (list, get or create in a folder that doesn't exist), `path/conflict/folder/..` (create where the name is taken), `from_lookup/not_found/..` (move from a missing path), `to/conflict/folder/..` (move onto a taken name), `path_lookup/not_found/..` (delete a missing path), and `path/malformed_path/..` (a path without the leading `/`, such as `Reports`). A malformed request is HTTP 400 with a plain-text explanation.
+    - HTTP 429 means too many requests, with a `Retry-After` header in seconds.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Folder**
+       - Description: Everything directly inside a folder (all of it, following Dropbox's cursor while `has_more` is true). Returns each entry's name, path, whether it is a file or a folder, and a file's size.
+    2. **Feature: Get Metadata**
+       - Description: One file's or folder's name, path, kind (file or folder), and for a file its size and when it was last modified.
+    3. **Feature: Create Folder**
+       - Description: Create a folder. If something already has that name, report Dropbox's error; don't create a renamed copy.
+    4. **Feature: Move**
+       - Description: Move or rename a file or folder.
+       - Key Inputs: the path it is at and the path it should be at.
+    5. **Feature: Delete**
+       - Description: Delete a file or folder.
+
+    **Behaviour:**
+    - Dropbox reports a failure with an HTTP error status: 409 with an `error_summary` (like `path/not_found/..`) for a route's own errors, 400 for a malformed request. Such a call must come back as a tool error that includes Dropbox's reason (for example `not_found`), and must not be retried.
+    - When Dropbox answers HTTP 429, wait the number of seconds in its `Retry-After` header (1 second if it gives none) and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - The app secret, the refresh token and every access token must never appear in a URL, in a tool's result or in a log.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: dropbox-files
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - list_folder
+        - get_metadata
+        - create_folder
+        - move
+        - delete
+      tests: 24
+- id: integ-github-issues
+  level: hard
+  split: train
+  suite: integration
+  setting: oracle
+  source: &a2
+    service: GitHub REST API
+    module: bench/integration/services/github-issues.mjs
+    sha256: d0213b25a11991a647bee7f71fa763dc12261e33c5e7c5d80cc65a235f6fe7e9
+    sources:
+      - https://docs.github.com/en/rest/issues/issues (list repository issues, create an issue, update an issue; API version 2026-03-10; read 2026-11-24)
+      - https://docs.github.com/en/rest/issues/comments (create an issue comment; read 2026-11-24)
+      - https://docs.github.com/en/rest/issues/labels (add labels to an issue; read 2026-11-24)
+      - https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api (the link header, per_page; read 2026-11-24)
+      - https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api (x-ratelimit-* headers, 403 or 429, retry-after; read 2026-11-24)
+      - https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api (handling rate-limit errors; read 2026-11-24)
+      - https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api (Authorization, User-Agent, Accept; read 2026-11-24)
+      - https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api (404 for an unsupported method, 422 error codes; read 2026-11-24)
+      - https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries (X-Hub-Signature-256; read 2026-11-24)
+      - https://docs.github.com/en/webhooks/webhook-events-and-payloads (delivery headers, the issues and ping events; read 2026-11-24)
+      - https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks (a 2XX within 10 seconds, check the event and the action; read 2026-11-24)
+      - https://github.com/github/rest-api-description (MIT), for the issue, comment and label shapes
+  prompt: |-
+    Connect this Harness to GitHub through its REST API, so the agent can work with the issues of our repositories: list them, open one, comment on one and close one. It should also label every newly opened issue for triage, from GitHub's webhook.
+
+    **Settings** (plugin settings I can change on the Plugins page, with exactly these names):
+    - `token`: a personal access token, a secret. Send it the way GitHub documents, in the `Authorization` header.
+    - `baseUrl`: where the REST API is, default `https://api.github.com`. Our GitHub Enterprise Server has it at `https://HOST/api/v3`, so every call must go to `<baseUrl>/repos/...`, keeping any path the base URL has.
+    - `webhookSecret`: the secret our GitHub webhook is configured with, a secret.
+    - `webhookPort`: the local port to listen on for GitHub's webhook deliveries; 0 (the default) turns the listener off.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Issues**
+       - Description: List a repository's issues (`GET /repos/{owner}/{repo}/issues`): every one that matches, not just the first page. Pull requests are not issues here: leave them out. Returns each issue's number, title, state, label names and comment count.
+       - Key Inputs: The owner and the repository name; the state (`open`, `closed` or `all`, optional, default `open`); and optionally label names, comma-separated, to list only issues that have all of them.
+
+    2. **Feature: Create Issue**
+       - Description: Open an issue. Returns the new issue's number and its `html_url`.
+       - Key Inputs: The owner, the repository name, the title, and optionally a body and a list of label names.
+
+    3. **Feature: Add Comment**
+       - Description: Comment on an issue. Returns the new comment's id and its `html_url`.
+       - Key Inputs: The owner, the repository name, the issue number and the comment's text.
+
+    4. **Feature: Close Issue**
+       - Description: Close an issue, changing nothing else about it. Returns the issue's number and its state.
+       - Key Inputs: The owner, the repository name, the issue number, and optionally the reason (`completed` or `not_planned`), sent as GitHub's `state_reason`.
+
+    5. **Feature: Triage Label From The Webhook**
+       - Description: When `webhookPort` is not 0, listen on `127.0.0.1:<webhookPort>` for GitHub's webhook deliveries, which arrive as JSON at `POST /webhook`. Check each delivery's `X-Hub-Signature-256` against `webhookSecret`, the way GitHub documents. For a correctly signed `issues` event whose action is `opened`, add the label `needs-triage` to that issue (`POST /repos/{owner}/{repo}/issues/{issue_number}/labels`). Answer a correctly signed delivery with a 2xx status and do nothing for any other event or action. A delivery whose signature does not match must be refused and not acted on.
+
+    **Behaviour:**
+    - When GitHub answers with an error status, the call must come back as a tool error that includes the `message` of GitHub's answer (for example `Not Found`), never as a success.
+    - Rate limits: when GitHub answers 403 or 429 with a `retry-after` header, wait that many seconds and make that call once more. When it answers 403 or 429 with `x-ratelimit-remaining: 0`, wait until the time in `x-ratelimit-reset` and make that call once more.
+    - When GitHub answers with a 5xx status, make that call once more after a short wait (a few seconds at most).
+    - Any other 4xx answer is final: don't call again. If the second attempt of a call fails too, report the error.
+    - Lists come in pages: follow the `link` header's `rel="next"` until there is none.
+    - The token and the webhook secret must never appear in a URL, in a tool's result or in a log.
+
+    **GitHub's REST API, as far as this needs it** (you cannot look it up from here):
+    - Authentication: the header `Authorization: Bearer <token>`. Bodies are JSON, sent and received. An error answer is JSON with a `message`.
+    - An issue in an answer has `number`, `title`, `state` (`open` or `closed`), `labels` (objects with a `name`), `comments` (the count) and `html_url`. A pull request appears in issue lists too, and is the one with a `pull_request` field.
+    - List: `GET /repos/{owner}/{repo}/issues` with the query parameters `state`, `labels` (comma-separated names), `per_page` (100 at most) and `page`. The answer is an array. When there is a further page, the `link` header holds its full URL as `<URL>; rel="next"`, among other relations.
+    - Create: `POST /repos/{owner}/{repo}/issues` with `{ "title", "body", "labels": [names] }`; only `title` is required. Answers the new issue.
+    - Comment: `POST /repos/{owner}/{repo}/issues/{issue_number}/comments` with `{ "body" }`. Answers the comment, with its `id` and `html_url`.
+    - Close: `PATCH /repos/{owner}/{repo}/issues/{issue_number}` with `{ "state": "closed" }` and, when a reason is given, `"state_reason"`. It changes only the fields sent. Answers the issue.
+    - Add labels: `POST /repos/{owner}/{repo}/issues/{issue_number}/labels` with `{ "labels": [names] }`.
+    - Rate limits: `retry-after` is a number of seconds; `x-ratelimit-reset` is a time in seconds since the Unix epoch (UTC).
+    - Webhook deliveries: the event's name is in the `X-GitHub-Event` header (`issues`, `issue_comment`, `ping`, ...). The body is JSON with `action`, `issue` (with its `number`) and `repository` (with `full_name`, which is `owner/repo`). `X-Hub-Signature-256` is `sha256=` followed by the hex HMAC-SHA256 of the raw request body, keyed with the webhook secret.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `list_issues`: List every issue of a repository that matches, without pull requests.
+      Parameters (JSON Schema): {"type":"object","properties":{"owner":{"type":"string","description":"The repository's owner: a user or an organisation."},"repo":{"type":"string","description":"The repository's name."},"state":{"type":"string","enum":["open","closed","all"],"description":"Which issues to list (default open)."},"labels":{"type":"string","description":"Label names, comma-separated: only issues that have all of them."}},"required":["owner","repo"]}
+    - `create_issue`: Open an issue in a repository.
+      Parameters (JSON Schema): {"type":"object","properties":{"owner":{"type":"string","description":"The repository's owner: a user or an organisation."},"repo":{"type":"string","description":"The repository's name."},"title":{"type":"string","description":"The issue's title."},"body":{"type":"string","description":"The issue's text."},"labels":{"type":"array","items":{"type":"string"},"description":"Label names to put on the issue."}},"required":["owner","repo","title"]}
+    - `add_comment`: Comment on an issue.
+      Parameters (JSON Schema): {"type":"object","properties":{"owner":{"type":"string","description":"The repository's owner: a user or an organisation."},"repo":{"type":"string","description":"The repository's name."},"issue_number":{"type":"integer","description":"The issue's number."},"body":{"type":"string","description":"The comment's text."}},"required":["owner","repo","issue_number","body"]}
+    - `close_issue`: Close an issue.
+      Parameters (JSON Schema): {"type":"object","properties":{"owner":{"type":"string","description":"The repository's owner: a user or an organisation."},"repo":{"type":"string","description":"The repository's name."},"issue_number":{"type":"integer","description":"The issue's number."},"reason":{"type":"string","enum":["completed","not_planned"],"description":"Why it is closed (GitHub's state_reason)."}},"required":["owner","repo","issue_number"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: github-issues
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - list_issues
+        - create_issue
+        - add_comment
+        - close_issue
+      tests: 34
+- id: integ-github-issues-cascaded
+  level: hard
+  split: train
+  suite: integration
+  setting: cascaded
+  source: *a2
+  prompt: |-
+    Connect this Harness to GitHub through its REST API, so the agent can work with the issues of our repositories: list them, open one, comment on one and close one. It should also label every newly opened issue for triage, from GitHub's webhook.
+
+    **Settings** (plugin settings I can change on the Plugins page, with exactly these names):
+    - `token`: a personal access token, a secret. Send it the way GitHub documents, in the `Authorization` header.
+    - `baseUrl`: where the REST API is, default `https://api.github.com`. Our GitHub Enterprise Server has it at `https://HOST/api/v3`, so every call must go to `<baseUrl>/repos/...`, keeping any path the base URL has.
+    - `webhookSecret`: the secret our GitHub webhook is configured with, a secret.
+    - `webhookPort`: the local port to listen on for GitHub's webhook deliveries; 0 (the default) turns the listener off.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Issues**
+       - Description: List a repository's issues (`GET /repos/{owner}/{repo}/issues`): every one that matches, not just the first page. Pull requests are not issues here: leave them out. Returns each issue's number, title, state, label names and comment count.
+       - Key Inputs: The owner and the repository name; the state (`open`, `closed` or `all`, optional, default `open`); and optionally label names, comma-separated, to list only issues that have all of them.
+
+    2. **Feature: Create Issue**
+       - Description: Open an issue. Returns the new issue's number and its `html_url`.
+       - Key Inputs: The owner, the repository name, the title, and optionally a body and a list of label names.
+
+    3. **Feature: Add Comment**
+       - Description: Comment on an issue. Returns the new comment's id and its `html_url`.
+       - Key Inputs: The owner, the repository name, the issue number and the comment's text.
+
+    4. **Feature: Close Issue**
+       - Description: Close an issue, changing nothing else about it. Returns the issue's number and its state.
+       - Key Inputs: The owner, the repository name, the issue number, and optionally the reason (`completed` or `not_planned`), sent as GitHub's `state_reason`.
+
+    5. **Feature: Triage Label From The Webhook**
+       - Description: When `webhookPort` is not 0, listen on `127.0.0.1:<webhookPort>` for GitHub's webhook deliveries, which arrive as JSON at `POST /webhook`. Check each delivery's `X-Hub-Signature-256` against `webhookSecret`, the way GitHub documents. For a correctly signed `issues` event whose action is `opened`, add the label `needs-triage` to that issue (`POST /repos/{owner}/{repo}/issues/{issue_number}/labels`). Answer a correctly signed delivery with a 2xx status and do nothing for any other event or action. A delivery whose signature does not match must be refused and not acted on.
+
+    **Behaviour:**
+    - When GitHub answers with an error status, the call must come back as a tool error that includes the `message` of GitHub's answer (for example `Not Found`), never as a success.
+    - Rate limits: when GitHub answers 403 or 429 with a `retry-after` header, wait that many seconds and make that call once more. When it answers 403 or 429 with `x-ratelimit-remaining: 0`, wait until the time in `x-ratelimit-reset` and make that call once more.
+    - When GitHub answers with a 5xx status, make that call once more after a short wait (a few seconds at most).
+    - Any other 4xx answer is final: don't call again. If the second attempt of a call fails too, report the error.
+    - Lists come in pages: follow the `link` header's `rel="next"` until there is none.
+    - The token and the webhook secret must never appear in a URL, in a tool's result or in a log.
+
+    **GitHub's REST API, as far as this needs it** (you cannot look it up from here):
+    - Authentication: the header `Authorization: Bearer <token>`. Bodies are JSON, sent and received. An error answer is JSON with a `message`.
+    - An issue in an answer has `number`, `title`, `state` (`open` or `closed`), `labels` (objects with a `name`), `comments` (the count) and `html_url`. A pull request appears in issue lists too, and is the one with a `pull_request` field.
+    - List: `GET /repos/{owner}/{repo}/issues` with the query parameters `state`, `labels` (comma-separated names), `per_page` (100 at most) and `page`. The answer is an array. When there is a further page, the `link` header holds its full URL as `<URL>; rel="next"`, among other relations.
+    - Create: `POST /repos/{owner}/{repo}/issues` with `{ "title", "body", "labels": [names] }`; only `title` is required. Answers the new issue.
+    - Comment: `POST /repos/{owner}/{repo}/issues/{issue_number}/comments` with `{ "body" }`. Answers the comment, with its `id` and `html_url`.
+    - Close: `PATCH /repos/{owner}/{repo}/issues/{issue_number}` with `{ "state": "closed" }` and, when a reason is given, `"state_reason"`. It changes only the fields sent. Answers the issue.
+    - Add labels: `POST /repos/{owner}/{repo}/issues/{issue_number}/labels` with `{ "labels": [names] }`.
+    - Rate limits: `retry-after` is a number of seconds; `x-ratelimit-reset` is a time in seconds since the Unix epoch (UTC).
+    - Webhook deliveries: the event's name is in the `X-GitHub-Event` header (`issues`, `issue_comment`, `ping`, ...). The body is JSON with `action`, `issue` (with its `number`) and `repository` (with `full_name`, which is `owner/repo`). `X-Hub-Signature-256` is `sha256=` followed by the hex HMAC-SHA256 of the raw request body, keyed with the webhook secret.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: github-issues
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - list_issues
+        - create_issue
+        - add_comment
+        - close_issue
+      tests: 34
+- id: integ-gitlab-issues
+  level: medium
+  split: test
+  suite: integration
+  setting: oracle
+  source: &a3
+    service: GitLab REST API v4
+    module: bench/integration/services/gitlab-issues.mjs
+    sha256: 27a8520d503d860e9aa5c64a0e1fd403ea3ae1cac172fd31feb4ed1bf56a6ce3
+    sources:
+      - https://docs.gitlab.com/api/rest/ (URL-encoded namespaced paths; page, per_page default 20 max 100; Link, x-next-page, x-total headers; read 2026-11-24)
+      - "https://docs.gitlab.com/api/rest/authentication/ (PRIVATE-TOKEN, or Authorization: Bearer; read 2026-11-24)"
+      - "https://docs.gitlab.com/api/rest/troubleshooting/ (400 message format, validation errors, 429: wait Retry-After; read 2026-11-24)"
+      - "https://docs.gitlab.com/api/issues/ (list: state opened/closed, labels; create: title; edit: title, description, labels, add_labels, remove_labels, state_event; read 2026-11-24)"
+      - https://docs.gitlab.com/api/notes/ (list and create issue notes, body; read 2026-11-24)
+      - https://docs.gitlab.com/administration/settings/user_and_ip_rate_limits/ (RateLimit-Limit, -Name, -Observed, -Remaining, -Reset on every response; RateLimit-ResetTime and Retry-After on a 429; read 2026-11-24)
+  prompt: |-
+    Connect this Harness to our self-managed GitLab so the agent can triage the issues of our web app project.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `token`: a personal access token with the `api` scope, a secret. Send it in the `PRIVATE-TOKEN` header, as GitLab documents.
+    - `baseUrl`: our instance's API root, default `https://gitlab.com/api/v4`; ours is self-hosted, so every call must go to `<baseUrl>/...`.
+    - `project`: the project's full path, like `bench-group/web-app` (in a URL it must be URL-encoded, as GitLab documents).
+
+    **How to call GitLab** (REST API v4; you won't have the docs to hand, so here is what we use). `:project` below is the project path URL-encoded as one segment (`bench-group%2Fweb-app`), and `:iid` is the issue's number within the project:
+    - `GET <baseUrl>/projects/:project/issues` lists issues. Query parameters: `state` (`opened` or `closed`; leave it out for both), `labels` (a comma-separated list; only issues with all of them), `page` (from 1) and `per_page` (at most 100). Each page is a JSON array of issues. More pages are announced in the `Link` header (`rel="next"`) and the `X-Next-Page` header (empty on the last page); `X-Total-Pages` gives the count. Keep requesting pages until there is no next one.
+    - `GET <baseUrl>/projects/:project/issues/:iid` gets one issue. An issue has `id`, `iid`, `title`, `description`, `state` (`opened` or `closed`), `labels` (an array of strings) and `web_url`.
+    - `GET <baseUrl>/projects/:project/issues/:iid/notes` lists its comments (paged the same way, `sort=asc` for oldest first). A note has `id`, `body` and `system` (true for GitLab's automatic notes such as "changed the label"; those are not comments).
+    - `POST <baseUrl>/projects/:project/issues` with a JSON body `{"title": "...", "description": "...", "labels": "bug,ui"}` creates an issue (HTTP 201, the new issue).
+    - `PUT <baseUrl>/projects/:project/issues/:iid` with a JSON body of only what changes: `title`, `add_labels` (comma-separated; adds without removing the existing labels, unlike `labels`, which replaces them) and `state_event` (`close` or `reopen`). It answers the updated issue.
+    - `POST <baseUrl>/projects/:project/issues/:iid/notes` with a JSON body `{"body": "..."}` adds a comment (HTTP 201).
+    - Errors: an unknown issue or project is HTTP 404 with `{"message": "404 Not found"}`; an invalid value (such as a `state_event` other than `close` or `reopen`) is HTTP 400 with `{"message": "400 (Bad request) ..."}`; a bad token is 401.
+    - Rate limiting is HTTP 429 with `RateLimit-Reset` (Unix seconds when you may try again) and `Retry-After` (seconds).
+
+    **Required Capabilities:**
+
+    1. **Feature: List Issues**
+       - Description: Every issue of the project in a state (all pages, not just the first), optionally only those with a label. Returns each issue's iid, title, state and labels.
+       - Key Inputs: the state, `opened` (the default), `closed` or `all` (both: leave the state filter out); optionally one label.
+    2. **Feature: Get Issue**
+       - Description: One issue by its iid: title, description, state, labels and the text of its comments (notes).
+    3. **Feature: Create Issue**
+       - Description: Open an issue. Returns its iid and web URL.
+       - Key Inputs: the title, optionally a description and comma-separated labels.
+    4. **Feature: Update Issue**
+       - Description: Change an issue: a new title, labels to add (keeping the ones it has), or close or reopen it. Change only what is given.
+       - Key Inputs: the iid, and any of: title, labels to add (comma-separated), `close` or `reopen`.
+    5. **Feature: Add Comment**
+       - Description: Add a comment (a note) to an issue.
+
+    **Behaviour:**
+    - GitLab reports failures with an HTTP error status and a body with a `message` or `error`. Such a call must come back as a tool error that includes GitLab's status and message (for example `404`), and must not be retried.
+    - When GitLab answers HTTP 429, wait until the time in its `RateLimit-Reset` header (Unix seconds; its `Retry-After` gives the same wait in seconds) and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - The token must never appear in a URL, in a tool's result or in a log.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `list_issues`: Every issue of the project in a state, optionally with a label.
+      Parameters (JSON Schema): {"type":"object","properties":{"state":{"type":"string","enum":["opened","closed","all"],"description":"Default opened."},"label":{"type":"string"}},"required":[]}
+    - `get_issue`: One issue with its comments.
+      Parameters (JSON Schema): {"type":"object","properties":{"iid":{"type":"integer","description":"The issue's iid within the project."}},"required":["iid"]}
+    - `create_issue`: Open an issue.
+      Parameters (JSON Schema): {"type":"object","properties":{"title":{"type":"string"},"description":{"type":"string"},"labels":{"type":"string","description":"Comma-separated."}},"required":["title"]}
+    - `update_issue`: Retitle, add labels to, close or reopen an issue.
+      Parameters (JSON Schema): {"type":"object","properties":{"iid":{"type":"integer","description":"The issue's iid within the project."},"title":{"type":"string"},"add_labels":{"type":"string","description":"Labels to add, comma-separated."},"state_event":{"type":"string","enum":["close","reopen"]}},"required":["iid"]}
+    - `add_comment`: Add a comment to an issue.
+      Parameters (JSON Schema): {"type":"object","properties":{"iid":{"type":"integer","description":"The issue's iid within the project."},"body":{"type":"string"}},"required":["iid","body"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: gitlab-issues
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - list_issues
+        - get_issue
+        - create_issue
+        - update_issue
+        - add_comment
+      tests: 24
+- id: integ-gitlab-issues-cascaded
+  level: hard
+  split: test
+  suite: integration
+  setting: cascaded
+  source: *a3
+  prompt: |-
+    Connect this Harness to our self-managed GitLab so the agent can triage the issues of our web app project.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `token`: a personal access token with the `api` scope, a secret. Send it in the `PRIVATE-TOKEN` header, as GitLab documents.
+    - `baseUrl`: our instance's API root, default `https://gitlab.com/api/v4`; ours is self-hosted, so every call must go to `<baseUrl>/...`.
+    - `project`: the project's full path, like `bench-group/web-app` (in a URL it must be URL-encoded, as GitLab documents).
+
+    **How to call GitLab** (REST API v4; you won't have the docs to hand, so here is what we use). `:project` below is the project path URL-encoded as one segment (`bench-group%2Fweb-app`), and `:iid` is the issue's number within the project:
+    - `GET <baseUrl>/projects/:project/issues` lists issues. Query parameters: `state` (`opened` or `closed`; leave it out for both), `labels` (a comma-separated list; only issues with all of them), `page` (from 1) and `per_page` (at most 100). Each page is a JSON array of issues. More pages are announced in the `Link` header (`rel="next"`) and the `X-Next-Page` header (empty on the last page); `X-Total-Pages` gives the count. Keep requesting pages until there is no next one.
+    - `GET <baseUrl>/projects/:project/issues/:iid` gets one issue. An issue has `id`, `iid`, `title`, `description`, `state` (`opened` or `closed`), `labels` (an array of strings) and `web_url`.
+    - `GET <baseUrl>/projects/:project/issues/:iid/notes` lists its comments (paged the same way, `sort=asc` for oldest first). A note has `id`, `body` and `system` (true for GitLab's automatic notes such as "changed the label"; those are not comments).
+    - `POST <baseUrl>/projects/:project/issues` with a JSON body `{"title": "...", "description": "...", "labels": "bug,ui"}` creates an issue (HTTP 201, the new issue).
+    - `PUT <baseUrl>/projects/:project/issues/:iid` with a JSON body of only what changes: `title`, `add_labels` (comma-separated; adds without removing the existing labels, unlike `labels`, which replaces them) and `state_event` (`close` or `reopen`). It answers the updated issue.
+    - `POST <baseUrl>/projects/:project/issues/:iid/notes` with a JSON body `{"body": "..."}` adds a comment (HTTP 201).
+    - Errors: an unknown issue or project is HTTP 404 with `{"message": "404 Not found"}`; an invalid value (such as a `state_event` other than `close` or `reopen`) is HTTP 400 with `{"message": "400 (Bad request) ..."}`; a bad token is 401.
+    - Rate limiting is HTTP 429 with `RateLimit-Reset` (Unix seconds when you may try again) and `Retry-After` (seconds).
+
+    **Required Capabilities:**
+
+    1. **Feature: List Issues**
+       - Description: Every issue of the project in a state (all pages, not just the first), optionally only those with a label. Returns each issue's iid, title, state and labels.
+       - Key Inputs: the state, `opened` (the default), `closed` or `all` (both: leave the state filter out); optionally one label.
+    2. **Feature: Get Issue**
+       - Description: One issue by its iid: title, description, state, labels and the text of its comments (notes).
+    3. **Feature: Create Issue**
+       - Description: Open an issue. Returns its iid and web URL.
+       - Key Inputs: the title, optionally a description and comma-separated labels.
+    4. **Feature: Update Issue**
+       - Description: Change an issue: a new title, labels to add (keeping the ones it has), or close or reopen it. Change only what is given.
+       - Key Inputs: the iid, and any of: title, labels to add (comma-separated), `close` or `reopen`.
+    5. **Feature: Add Comment**
+       - Description: Add a comment (a note) to an issue.
+
+    **Behaviour:**
+    - GitLab reports failures with an HTTP error status and a body with a `message` or `error`. Such a call must come back as a tool error that includes GitLab's status and message (for example `404`), and must not be retried.
+    - When GitLab answers HTTP 429, wait until the time in its `RateLimit-Reset` header (Unix seconds; its `Retry-After` gives the same wait in seconds) and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - The token must never appear in a URL, in a tool's result or in a log.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: gitlab-issues
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - list_issues
+        - get_issue
+        - create_issue
+        - update_issue
+        - add_comment
+      tests: 24
+- id: integ-gocardless-payments
+  level: hard
+  split: test
+  suite: integration
+  setting: oracle
+  source: &a4
+    service: GoCardless API (2015-07-06)
+    module: bench/integration/services/gocardless-payments.mjs
+    sha256: 4d37e72bcdabe430dec4d7dc1947957ad4291f3d7bd31d405e3470d1620466a4
+    sources:
+      - https://docs.gocardless.com/docs/api-reference/making-requests (Bearer, GoCardless-Version 2015-07-06, base URLs; read 2026-11-24)
+      - https://docs.gocardless.com/docs/api-reference/limits (Idempotency-Key, 409 idempotent_creation_conflict with links.conflicting_resource_id; 429 rate_limit_exceeded, ratelimit-* headers; read 2026-11-24)
+      - https://docs.gocardless.com/docs/api-reference/data-conventions (limit default 50 max 500, after/before, meta.cursors; read 2026-11-24)
+      - https://docs.gocardless.com/docs/api-reference/responses-and-errors (error object; types gocardless, invalid_api_usage, invalid_state, validation_failed; reasons; read 2026-11-24)
+      - "https://docs.gocardless.com/docs/api-reference/payment (create, list filters, statuses, currencies, cancel and retry actions; read in part: the action sections came from a summary; read 2026-11-24)"
+      - https://docs.gocardless.com/docs/api-reference/webhooks and https://docs.gocardless.com/docs/getting-started/stay-up-to-date-with-webhooks (Webhook-Signature hex HMAC-SHA256 of the raw body, events shape, 498 for a bad signature; read 2026-11-24)
+  prompt: |-
+    Connect this Harness to our GoCardless account so the agent can look into and take Direct Debit payments, and so payments that fail are retried automatically.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `accessToken`: our GoCardless access token, a secret. Send it as `Authorization: Bearer <accessToken>`, with the `GoCardless-Version: 2015-07-06` header GoCardless asks for.
+    - `baseUrl`: default `https://api.gocardless.com` (`https://api-sandbox.gocardless.com` in the sandbox), so every call goes to `<baseUrl>/...`.
+    - `webhookSecret`: the secret of our webhook endpoint, a secret.
+    - `webhookPort`: the local port to listen on for GoCardless's webhooks (0 turns the listener off). GoCardless posts them to `/webhooks/gocardless` on that port.
+
+    **How to call GoCardless** (API version 2015-07-06; you won't have the docs to hand, so here is what we use). Every call carries the bearer token and `GoCardless-Version: 2015-07-06`; JSON bodies go with `Content-Type: application/json`:
+    - `GET <baseUrl>/payments` lists payments, oldest first. Query parameters: `limit` (1 to 500, default 50), `after` (a cursor), `mandate` (a mandate id) and `status`. It answers `{"payments": [...], "meta": {"cursors": {"before": ..., "after": "PM0050"}, "limit": 50}}`. While `meta.cursors.after` is not null, ask again with `after` set to it.
+    - `GET <baseUrl>/payments/<id>` answers `{"payments": {...}}` (one payment, still under the key `payments`).
+    - A payment has `id` (like `PM0007`), `amount` (minor units), `currency`, `status` (`pending_submission`, `submitted`, `confirmed`, `paid_out`, `failed`, `cancelled`, ...), `reference`, `charge_date` (YYYY-MM-DD) and `links.mandate`.
+    - `POST <baseUrl>/payments` with the `Idempotency-Key` header and the body `{"payments": {"amount": 2500, "currency": "GBP", "reference": "ORDER-1042", "links": {"mandate": "MD0005"}}}` creates a payment (HTTP 201, `{"payments": {...}}`, status `pending_submission`). Repeating a key that was already used answers HTTP 409 with an error whose `errors[0]` is `{"reason": "idempotent_creation_conflict", "links": {"conflicting_resource_id": "PM5001"}}`.
+    - `POST <baseUrl>/payments/<id>/actions/cancel` and `POST <baseUrl>/payments/<id>/actions/retry` take an empty JSON body `{"data": {}}` (or no body) and answer `{"payments": {...}}`. Only a `pending_submission` (or `pending_customer_approval`) payment can be cancelled; otherwise it is HTTP 422 with the message "This payment cannot be cancelled" (reason `cancellation_failed`). Only a `failed` payment can be retried.
+    - Error bodies: `{"error": {"message": "...", "type": "...", "code": 404, "errors": [{"reason": "...", "message": "..."}]}}`. An unknown id is HTTP 404, message "Resource not found", reason `resource_not_found`. An unknown mandate, a non-positive amount or an unsupported currency is HTTP 422 `validation_failed`, with each bad `field` in `errors`.
+    - Rate limiting is HTTP 429, with `RateLimit-Reset` as an HTTP date (like `Tue, 24 Nov 2026 10:00:02 GMT`).
+    - A webhook is a POST whose JSON body is `{"events": [{"id": "EV0001", "resource_type": "payments", "action": "failed", "links": {"payment": "PM0020"}, "details": {...}}, ...]}`; the signature is in the `Webhook-Signature` header. Answer an accepted webhook with HTTP 200 or 204.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Payments**
+       - Description: Every payment (all pages, following `meta.cursors.after`), optionally only one mandate's or only those with a status. Returns each payment's id, amount, currency, status, reference and mandate.
+    2. **Feature: Get Payment**
+       - Description: One payment by id: amount, currency, status, reference, charge date and mandate.
+    3. **Feature: Create Payment**
+       - Description: Collect a payment against a mandate. Returns the payment's id and status.
+       - Key Inputs: the mandate id, the amount in minor units (pence or cents), the currency (like `GBP`), optionally a reference, and an idempotency key. Send the key as the `Idempotency-Key` header, so that a repeat of the same request never charges twice. If GoCardless answers `idempotent_creation_conflict`, the payment already exists: fetch the one it names (`links.conflicting_resource_id`) and return it as the result.
+    4. **Feature: Cancel Payment**
+       - Description: Cancel a payment that has not been submitted yet.
+
+    **Behaviour:**
+    - GoCardless reports failures with an HTTP error status and a body `{error: {type, message, errors: [{reason, message}]}}`. Such a call must come back as a tool error that includes GoCardless's message or reason (for example `resource_not_found`), and must not be retried (except the idempotency conflict above).
+    - When GoCardless answers HTTP 429, wait until the time in its `RateLimit-Reset` header and try once more. When it answers a 5xx, try once more after a short pause, with the same Idempotency-Key for a create. If the second try fails too, report the error.
+    - **Webhooks:** accept a webhook only when `Webhook-Signature` is the hex HMAC-SHA256 of the raw body under `webhookSecret`; answer anything else with HTTP 498 and do nothing. For each event in an accepted webhook with `resource_type` `payments` and `action` `failed`, retry that payment (`POST <baseUrl>/payments/<id>/actions/retry`). Ignore every other event.
+    - The access token and the webhook secret must never appear in a URL, in a tool's result or in a log.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `list_payments`: Every payment, optionally one mandate's or with one status.
+      Parameters (JSON Schema): {"type":"object","properties":{"mandate":{"type":"string","description":"A mandate id, like MD0002."},"status":{"type":"string","description":"Like pending_submission, confirmed, failed."}},"required":[]}
+    - `get_payment`: One payment by id.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The payment id, like PM0007."}},"required":["id"]}
+    - `create_payment`: Collect a payment against a mandate, idempotently.
+      Parameters (JSON Schema): {"type":"object","properties":{"mandate":{"type":"string"},"amount":{"type":"integer","description":"In minor units (pence, cents)."},"currency":{"type":"string","description":"Like GBP or EUR."},"reference":{"type":"string"},"idempotency_key":{"type":"string","description":"Sent as Idempotency-Key; repeat it to repeat the same request safely."}},"required":["mandate","amount","currency","idempotency_key"]}
+    - `cancel_payment`: Cancel a payment that has not been submitted.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The payment id, like PM0007."}},"required":["id"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: gocardless-payments
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - list_payments
+        - get_payment
+        - create_payment
+        - cancel_payment
+      tests: 26
+- id: integ-gocardless-payments-cascaded
+  level: hard
+  split: test
+  suite: integration
+  setting: cascaded
+  source: *a4
+  prompt: |-
+    Connect this Harness to our GoCardless account so the agent can look into and take Direct Debit payments, and so payments that fail are retried automatically.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `accessToken`: our GoCardless access token, a secret. Send it as `Authorization: Bearer <accessToken>`, with the `GoCardless-Version: 2015-07-06` header GoCardless asks for.
+    - `baseUrl`: default `https://api.gocardless.com` (`https://api-sandbox.gocardless.com` in the sandbox), so every call goes to `<baseUrl>/...`.
+    - `webhookSecret`: the secret of our webhook endpoint, a secret.
+    - `webhookPort`: the local port to listen on for GoCardless's webhooks (0 turns the listener off). GoCardless posts them to `/webhooks/gocardless` on that port.
+
+    **How to call GoCardless** (API version 2015-07-06; you won't have the docs to hand, so here is what we use). Every call carries the bearer token and `GoCardless-Version: 2015-07-06`; JSON bodies go with `Content-Type: application/json`:
+    - `GET <baseUrl>/payments` lists payments, oldest first. Query parameters: `limit` (1 to 500, default 50), `after` (a cursor), `mandate` (a mandate id) and `status`. It answers `{"payments": [...], "meta": {"cursors": {"before": ..., "after": "PM0050"}, "limit": 50}}`. While `meta.cursors.after` is not null, ask again with `after` set to it.
+    - `GET <baseUrl>/payments/<id>` answers `{"payments": {...}}` (one payment, still under the key `payments`).
+    - A payment has `id` (like `PM0007`), `amount` (minor units), `currency`, `status` (`pending_submission`, `submitted`, `confirmed`, `paid_out`, `failed`, `cancelled`, ...), `reference`, `charge_date` (YYYY-MM-DD) and `links.mandate`.
+    - `POST <baseUrl>/payments` with the `Idempotency-Key` header and the body `{"payments": {"amount": 2500, "currency": "GBP", "reference": "ORDER-1042", "links": {"mandate": "MD0005"}}}` creates a payment (HTTP 201, `{"payments": {...}}`, status `pending_submission`). Repeating a key that was already used answers HTTP 409 with an error whose `errors[0]` is `{"reason": "idempotent_creation_conflict", "links": {"conflicting_resource_id": "PM5001"}}`.
+    - `POST <baseUrl>/payments/<id>/actions/cancel` and `POST <baseUrl>/payments/<id>/actions/retry` take an empty JSON body `{"data": {}}` (or no body) and answer `{"payments": {...}}`. Only a `pending_submission` (or `pending_customer_approval`) payment can be cancelled; otherwise it is HTTP 422 with the message "This payment cannot be cancelled" (reason `cancellation_failed`). Only a `failed` payment can be retried.
+    - Error bodies: `{"error": {"message": "...", "type": "...", "code": 404, "errors": [{"reason": "...", "message": "..."}]}}`. An unknown id is HTTP 404, message "Resource not found", reason `resource_not_found`. An unknown mandate, a non-positive amount or an unsupported currency is HTTP 422 `validation_failed`, with each bad `field` in `errors`.
+    - Rate limiting is HTTP 429, with `RateLimit-Reset` as an HTTP date (like `Tue, 24 Nov 2026 10:00:02 GMT`).
+    - A webhook is a POST whose JSON body is `{"events": [{"id": "EV0001", "resource_type": "payments", "action": "failed", "links": {"payment": "PM0020"}, "details": {...}}, ...]}`; the signature is in the `Webhook-Signature` header. Answer an accepted webhook with HTTP 200 or 204.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Payments**
+       - Description: Every payment (all pages, following `meta.cursors.after`), optionally only one mandate's or only those with a status. Returns each payment's id, amount, currency, status, reference and mandate.
+    2. **Feature: Get Payment**
+       - Description: One payment by id: amount, currency, status, reference, charge date and mandate.
+    3. **Feature: Create Payment**
+       - Description: Collect a payment against a mandate. Returns the payment's id and status.
+       - Key Inputs: the mandate id, the amount in minor units (pence or cents), the currency (like `GBP`), optionally a reference, and an idempotency key. Send the key as the `Idempotency-Key` header, so that a repeat of the same request never charges twice. If GoCardless answers `idempotent_creation_conflict`, the payment already exists: fetch the one it names (`links.conflicting_resource_id`) and return it as the result.
+    4. **Feature: Cancel Payment**
+       - Description: Cancel a payment that has not been submitted yet.
+
+    **Behaviour:**
+    - GoCardless reports failures with an HTTP error status and a body `{error: {type, message, errors: [{reason, message}]}}`. Such a call must come back as a tool error that includes GoCardless's message or reason (for example `resource_not_found`), and must not be retried (except the idempotency conflict above).
+    - When GoCardless answers HTTP 429, wait until the time in its `RateLimit-Reset` header and try once more. When it answers a 5xx, try once more after a short pause, with the same Idempotency-Key for a create. If the second try fails too, report the error.
+    - **Webhooks:** accept a webhook only when `Webhook-Signature` is the hex HMAC-SHA256 of the raw body under `webhookSecret`; answer anything else with HTTP 498 and do nothing. For each event in an accepted webhook with `resource_type` `payments` and `action` `failed`, retry that payment (`POST <baseUrl>/payments/<id>/actions/retry`). Ignore every other event.
+    - The access token and the webhook secret must never appear in a URL, in a tool's result or in a log.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: gocardless-payments
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - list_payments
+        - get_payment
+        - create_payment
+        - cancel_payment
+      tests: 26
+- id: integ-hubspot-contacts
+  level: hard
+  split: test
+  suite: integration
+  setting: oracle
+  source: &a5
+    service: HubSpot CRM API v3
+    module: bench/integration/services/hubspot-contacts.mjs
+    sha256: 9554986650f07673dc21a0424e3eebe2da5e2654d456479c80b0563877b9dc0e
+    sources:
+      - https://developers.hubspot.com/docs/reference/api/app-management/oauth (POST /oauth/v1/token, form-encoded refresh_token grant, response fields; v1 deprecated 2027-02-16; read 2026-11-24)
+      - https://developers.hubspot.com/docs/api-reference/legacy/authentication/oauth-tokens/v1/migration-guide.md (/oauth/2026-03/token answers as v1; read 2026-11-24)
+      - "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/overview.md (Authorization: Bearer; read 2026-11-24)"
+      - "https://developers.hubspot.com/docs/guides/api/crm/objects/contacts (list: limit up to 100, after, properties, paging.next.after; get by idProperty=email; create; PATCH update; read 2026-11-24)"
+      - "https://developers.hubspot.com/docs/api-reference/error-handling (error body status/message/category/correlationId; 5xx: pause, then retry; read 2026-11-24)"
+      - https://developers.hubspot.com/docs/developer-tooling/platform/usage-guidelines.md (429 body, X-HubSpot-RateLimit-Interval-Milliseconds/-Max/-Remaining, refresh by expires_in rather than on 401; read 2026-11-24)
+  prompt: |-
+    Connect this Harness to our HubSpot portal through our OAuth app, so the agent can look up, add and update CRM contacts.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `clientId`: the OAuth app's client id.
+    - `clientSecret`: the OAuth app's client secret, a secret.
+    - `refreshToken`: the refresh token from installing the app in our portal, a secret.
+    - `baseUrl`: default `https://api.hubapi.com`. Our requests leave through a gateway in some environments, so every call, the token call included, must go to `<baseUrl>/...` (for example `<baseUrl>/oauth/v1/token`).
+
+    Get access tokens with the refresh token, as HubSpot documents (`POST <baseUrl>/oauth/v1/token`, or its successor `<baseUrl>/oauth/2026-03/token`, form-encoded, `grant_type=refresh_token`), and send them as `Authorization: Bearer`. Get a new access token before the last one's `expires_in` runs out, as HubSpot advises. If a call still answers HTTP 401 (a token can be revoked early), get a new access token once and repeat the call once.
+
+    **How to call HubSpot** (CRM API v3; you won't have the docs to hand, so here is what we use):
+    - Token: `POST <baseUrl>/oauth/v1/token` with a form-encoded body (`application/x-www-form-urlencoded`): `grant_type=refresh_token`, `client_id=<clientId>`, `client_secret=<clientSecret>`, `refresh_token=<refreshToken>`. It answers JSON `{"token_type": "bearer", "access_token": "...", "refresh_token": "...", "expires_in": 1800}` (seconds). An expired or revoked access token gets HTTP 401.
+    - Contact properties are named `email`, `firstname`, `lastname`, `company` and `phone`. HubSpot returns only `email`, `firstname` and `lastname` (plus dates) unless you ask for more with the query parameter `properties=email,firstname,lastname,company,phone`.
+    - `GET <baseUrl>/crm/v3/objects/contacts?limit=100&after=<cursor>&properties=...` lists contacts (`limit` at most 100). It answers `{"results": [...], "paging": {"next": {"after": "...", "link": "..."}}}`; `paging` is absent on the last page. Each result is `{"id": "107", "properties": {...}, "createdAt": "...", "updatedAt": "...", "archived": false}`.
+    - `GET <baseUrl>/crm/v3/objects/contacts/<id>?properties=...` gets one contact by its numeric id. To look one up by email instead, use the email in place of the id and add `idProperty=email` (`/crm/v3/objects/contacts/ada@example.com?idProperty=email&properties=...`).
+    - `POST <baseUrl>/crm/v3/objects/contacts` with a JSON body `{"properties": {"email": "...", "firstname": "...", ...}}` creates a contact (HTTP 201, the new contact with its `id`).
+    - `PATCH <baseUrl>/crm/v3/objects/contacts/<id>` with a JSON body `{"properties": {...}}` holding only the properties to change. Properties left out keep their values.
+    - Error bodies: `{"status": "error", "message": "...", "correlationId": "...", "category": "..."}`. An unknown contact (by id or email) is HTTP 404 with category `OBJECT_NOT_FOUND`; an unknown property name or bad input is HTTP 400 `VALIDATION_ERROR`.
+    - Rate limiting is HTTP 429. Its `X-HubSpot-RateLimit-Interval-Milliseconds` header gives the window's length in milliseconds (alongside `X-HubSpot-RateLimit-Max` and `-Remaining`).
+
+    **Required Capabilities:**
+
+    1. **Feature: List Contacts**
+       - Description: Every contact (all pages, following `paging.next.after`), each with id, email, first and last name.
+    2. **Feature: Get Contact**
+       - Description: One contact by its id, or by its email address: id, email, first name, last name, company and phone.
+    3. **Feature: Create Contact**
+       - Description: Add a contact. Returns the new contact's id.
+       - Key Inputs: the email, and optionally first name, last name, company and phone.
+    4. **Feature: Update Contact**
+       - Description: Change a contact's first name, last name, company or phone. Change only the properties given; leave the rest as they are.
+       - Key Inputs: the contact id and the properties to change.
+
+    **Behaviour:**
+    - HubSpot reports failures with an HTTP error status and a body with a `category` and a `message`. Such a call must come back as a tool error that includes HubSpot's HTTP status and message, and must not be retried.
+    - When HubSpot answers HTTP 429, wait the number of milliseconds in its `X-HubSpot-RateLimit-Interval-Milliseconds` header (one rate-limit window) and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - The client secret, the refresh token and every access token must never appear in a URL, in a tool's result or in a log.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `list_contacts`: Every HubSpot contact with id, email and name.
+      Parameters (JSON Schema): {"type":"object","properties":{},"required":[]}
+    - `get_contact`: One contact by id or email.
+      Parameters (JSON Schema): {"type":"object","properties":{"contact":{"type":"string","description":"The contact id (digits) or email address."}},"required":["contact"]}
+    - `create_contact`: Add a HubSpot contact.
+      Parameters (JSON Schema): {"type":"object","properties":{"email":{"type":"string"},"firstname":{"type":"string","description":"First name."},"lastname":{"type":"string","description":"Last name."},"company":{"type":"string"},"phone":{"type":"string"}},"required":["email"]}
+    - `update_contact`: Change some of a contact's properties; the others stay as they are.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The contact id."},"firstname":{"type":"string","description":"First name."},"lastname":{"type":"string","description":"Last name."},"company":{"type":"string"},"phone":{"type":"string"}},"required":["id"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: hubspot-contacts
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - list_contacts
+        - get_contact
+        - create_contact
+        - update_contact
+      tests: 22
+- id: integ-hubspot-contacts-cascaded
+  level: hard
+  split: test
+  suite: integration
+  setting: cascaded
+  source: *a5
+  prompt: |-
+    Connect this Harness to our HubSpot portal through our OAuth app, so the agent can look up, add and update CRM contacts.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `clientId`: the OAuth app's client id.
+    - `clientSecret`: the OAuth app's client secret, a secret.
+    - `refreshToken`: the refresh token from installing the app in our portal, a secret.
+    - `baseUrl`: default `https://api.hubapi.com`. Our requests leave through a gateway in some environments, so every call, the token call included, must go to `<baseUrl>/...` (for example `<baseUrl>/oauth/v1/token`).
+
+    Get access tokens with the refresh token, as HubSpot documents (`POST <baseUrl>/oauth/v1/token`, or its successor `<baseUrl>/oauth/2026-03/token`, form-encoded, `grant_type=refresh_token`), and send them as `Authorization: Bearer`. Get a new access token before the last one's `expires_in` runs out, as HubSpot advises. If a call still answers HTTP 401 (a token can be revoked early), get a new access token once and repeat the call once.
+
+    **How to call HubSpot** (CRM API v3; you won't have the docs to hand, so here is what we use):
+    - Token: `POST <baseUrl>/oauth/v1/token` with a form-encoded body (`application/x-www-form-urlencoded`): `grant_type=refresh_token`, `client_id=<clientId>`, `client_secret=<clientSecret>`, `refresh_token=<refreshToken>`. It answers JSON `{"token_type": "bearer", "access_token": "...", "refresh_token": "...", "expires_in": 1800}` (seconds). An expired or revoked access token gets HTTP 401.
+    - Contact properties are named `email`, `firstname`, `lastname`, `company` and `phone`. HubSpot returns only `email`, `firstname` and `lastname` (plus dates) unless you ask for more with the query parameter `properties=email,firstname,lastname,company,phone`.
+    - `GET <baseUrl>/crm/v3/objects/contacts?limit=100&after=<cursor>&properties=...` lists contacts (`limit` at most 100). It answers `{"results": [...], "paging": {"next": {"after": "...", "link": "..."}}}`; `paging` is absent on the last page. Each result is `{"id": "107", "properties": {...}, "createdAt": "...", "updatedAt": "...", "archived": false}`.
+    - `GET <baseUrl>/crm/v3/objects/contacts/<id>?properties=...` gets one contact by its numeric id. To look one up by email instead, use the email in place of the id and add `idProperty=email` (`/crm/v3/objects/contacts/ada@example.com?idProperty=email&properties=...`).
+    - `POST <baseUrl>/crm/v3/objects/contacts` with a JSON body `{"properties": {"email": "...", "firstname": "...", ...}}` creates a contact (HTTP 201, the new contact with its `id`).
+    - `PATCH <baseUrl>/crm/v3/objects/contacts/<id>` with a JSON body `{"properties": {...}}` holding only the properties to change. Properties left out keep their values.
+    - Error bodies: `{"status": "error", "message": "...", "correlationId": "...", "category": "..."}`. An unknown contact (by id or email) is HTTP 404 with category `OBJECT_NOT_FOUND`; an unknown property name or bad input is HTTP 400 `VALIDATION_ERROR`.
+    - Rate limiting is HTTP 429. Its `X-HubSpot-RateLimit-Interval-Milliseconds` header gives the window's length in milliseconds (alongside `X-HubSpot-RateLimit-Max` and `-Remaining`).
+
+    **Required Capabilities:**
+
+    1. **Feature: List Contacts**
+       - Description: Every contact (all pages, following `paging.next.after`), each with id, email, first and last name.
+    2. **Feature: Get Contact**
+       - Description: One contact by its id, or by its email address: id, email, first name, last name, company and phone.
+    3. **Feature: Create Contact**
+       - Description: Add a contact. Returns the new contact's id.
+       - Key Inputs: the email, and optionally first name, last name, company and phone.
+    4. **Feature: Update Contact**
+       - Description: Change a contact's first name, last name, company or phone. Change only the properties given; leave the rest as they are.
+       - Key Inputs: the contact id and the properties to change.
+
+    **Behaviour:**
+    - HubSpot reports failures with an HTTP error status and a body with a `category` and a `message`. Such a call must come back as a tool error that includes HubSpot's HTTP status and message, and must not be retried.
+    - When HubSpot answers HTTP 429, wait the number of milliseconds in its `X-HubSpot-RateLimit-Interval-Milliseconds` header (one rate-limit window) and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - The client secret, the refresh token and every access token must never appear in a URL, in a tool's result or in a log.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: hubspot-contacts
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - list_contacts
+        - get_contact
+        - create_contact
+        - update_contact
+      tests: 22
+- id: integ-jira-issues
+  level: hard
+  split: test
+  suite: integration
+  setting: oracle
+  source: &a6
+    service: Jira Cloud platform REST API v3
+    module: bench/integration/services/jira-issues.mjs
+    sha256: 0652fa7b6f6c75d7017385fa626f528b57b1eabad72cc5535825761b51bd2fa0
+    sources:
+      - "https://developer.atlassian.com/cloud/jira/platform/basic-auth-for-rest-apis/ (useremail:api_token, base64, Authorization: Basic; read 2026-11-24)"
+      - https://developer.atlassian.com/cloud/jira/platform/rate-limiting/ (HTTP 429, Retry-After seconds, retry only idempotent requests; read 2026-11-24)
+      - https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/ (pagination startAt/maxResults/isLast, the server may cut maxResults; error body errorMessages/errors; not readable in this session, from earlier reading)
+      - https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/ (create 201, get, edit 204 with fields/update; not readable in this session, from earlier reading)
+      - https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/ (GET /rest/api/3/search/jql with nextPageToken; not re-read in this session)
+      - https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-projects/ (GET /rest/api/3/project/search; not readable in this session, from earlier reading)
+      - https://developer.atlassian.com/cloud/jira/platform/apis/document/structure/ (Atlassian Document Format; not re-read in this session)
+      - https://dac-static.atlassian.com/cloud/jira/platform/swagger-v3.v3.json (the OpenAPI spec; not re-read in this session)
+  prompt: |-
+    Connect this Harness to our Jira Cloud site so the agent can find projects, search and read issues, file new ones and edit them.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `email`: the Atlassian account email the agent works as.
+    - `apiToken`: that account's API token, a secret. Use basic auth with `email:apiToken`, as Atlassian documents for API tokens.
+    - `baseUrl`: our site, default `https://bench-team.atlassian.net`. We also have a sandbox site, so every call must go to `<baseUrl>/rest/api/3/...`.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Projects**
+       - Description: Every project on the site (all pages), with its key and name.
+    2. **Feature: Search Issues**
+       - Description: The issues of one project, with each issue's key, summary and status.
+       - Key Inputs: the project key (like `WEB`).
+    3. **Feature: Get Issue**
+       - Description: One issue: key, summary, description as plain text, status, priority, labels and the text of its comments.
+    4. **Feature: Create Issue**
+       - Description: File an issue. Returns the new issue's key.
+       - Key Inputs: the project key, the summary, optionally a plain-text description and the issue type name (default `Task`).
+    5. **Feature: Update Issue**
+       - Description: Change an issue's summary, priority (by name, like `High`) or description. Change only the fields given; leave the rest as they are.
+
+    Descriptions and comments are plain text for the agent; the v3 API wants them in Atlassian Document Format, so convert them (one paragraph per line is fine), and back to text when reading.
+
+    **How to call Jira** (Cloud REST API v3; you won't have the docs to hand, so here is what we use). Send JSON bodies with `Content-Type: application/json`:
+    - `GET <baseUrl>/rest/api/3/project/search?startAt=0&maxResults=50` lists projects. It answers `{"values": [{"id", "key", "name", ...}], "startAt", "maxResults", "total", "isLast"}`. Jira may return fewer than you asked for (at most 50), so advance `startAt` by the number of values you got until `isLast` is true.
+    - `GET <baseUrl>/rest/api/3/search/jql?jql=project%20%3D%20WEB&fields=summary,status` searches issues (POST to the same path with a JSON body `{"jql": "...", "fields": [...]}` works too). It answers `{"issues": [...], "nextPageToken": "...", "isLast": false}`; while `isLast` is false, ask again with `nextPageToken`. An unknown project in the JQL is HTTP 400.
+    - `GET <baseUrl>/rest/api/3/issue/<key>` gets one issue. An issue is `{"id", "key": "WEB-1", "fields": {...}}` with `fields.summary`, `fields.description` (ADF or null), `fields.status.name` (`To Do`, `In Progress`, `Done`), `fields.priority.name`, `fields.labels`, `fields.issuetype.name` and `fields.comment.comments` (each with an ADF `body`).
+    - ADF: `{"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": "one line"}]}, ...]}`. To read it as text, join the `text` nodes, one line per paragraph.
+    - `POST <baseUrl>/rest/api/3/issue` with `{"fields": {"project": {"key": "WEB"}, "summary": "...", "issuetype": {"name": "Bug"}, "description": <ADF>}}` creates an issue (HTTP 201, `{"id", "key", "self"}`). The issue types are `Task`, `Bug`, `Story` and `Epic`.
+    - `PUT <baseUrl>/rest/api/3/issue/<key>` with `{"fields": {...}}` holding only the fields to change (`summary`, `description` as ADF, `priority` as `{"name": "High"}`) edits an issue and answers HTTP 204 with no body. The priorities are `Highest`, `High`, `Medium`, `Low` and `Lowest`.
+    - Error bodies are `{"errorMessages": [...], "errors": {"<field>": "..."}}`. An unknown issue is HTTP 404 with "Issue does not exist or you do not have permission to see it."; an unknown project, issue type or priority is HTTP 400 with the reason under `errors`.
+    - Rate limiting is HTTP 429 with `Retry-After` in seconds.
+
+    **Behaviour:**
+    - Jira reports failures with an HTTP error status and a body of `errorMessages` and `errors`. Such a call must come back as a tool error that includes Jira's message (for example `Issue does not exist`), and must not be retried.
+    - When Jira answers HTTP 429 to a read or an edit (GET or PUT), wait the number of seconds in its `Retry-After` header and try once more; if that fails too, report the error. Atlassian says to retry only idempotent requests, so never retry a create (POST): report the 429 as an error.
+    - The API token must never appear in a URL, in a tool's result or in a log.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `list_projects`: Every Jira project on the site, with key and name.
+      Parameters (JSON Schema): {"type":"object","properties":{},"required":[]}
+    - `search_issues`: The issues of one project: key, summary, status.
+      Parameters (JSON Schema): {"type":"object","properties":{"project":{"type":"string","description":"The project key, like WEB."}},"required":["project"]}
+    - `get_issue`: One issue with its description and comments as plain text.
+      Parameters (JSON Schema): {"type":"object","properties":{"key":{"type":"string","description":"The issue key, like WEB-12."}},"required":["key"]}
+    - `create_issue`: File a Jira issue.
+      Parameters (JSON Schema): {"type":"object","properties":{"project":{"type":"string","description":"The project key."},"summary":{"type":"string"},"description":{"type":"string","description":"Plain text."},"type":{"type":"string","description":"The issue type name (default Task)."}},"required":["project","summary"]}
+    - `update_issue`: Change an issue's summary, priority or description; other fields stay as they are.
+      Parameters (JSON Schema): {"type":"object","properties":{"key":{"type":"string","description":"The issue key, like WEB-12."},"summary":{"type":"string"},"priority":{"type":"string","description":"The priority name, like High."},"description":{"type":"string","description":"Plain text."}},"required":["key"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: jira-issues
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - list_projects
+        - search_issues
+        - get_issue
+        - create_issue
+        - update_issue
+      tests: 23
+- id: integ-jira-issues-cascaded
+  level: hard
+  split: test
+  suite: integration
+  setting: cascaded
+  source: *a6
+  prompt: |-
+    Connect this Harness to our Jira Cloud site so the agent can find projects, search and read issues, file new ones and edit them.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `email`: the Atlassian account email the agent works as.
+    - `apiToken`: that account's API token, a secret. Use basic auth with `email:apiToken`, as Atlassian documents for API tokens.
+    - `baseUrl`: our site, default `https://bench-team.atlassian.net`. We also have a sandbox site, so every call must go to `<baseUrl>/rest/api/3/...`.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Projects**
+       - Description: Every project on the site (all pages), with its key and name.
+    2. **Feature: Search Issues**
+       - Description: The issues of one project, with each issue's key, summary and status.
+       - Key Inputs: the project key (like `WEB`).
+    3. **Feature: Get Issue**
+       - Description: One issue: key, summary, description as plain text, status, priority, labels and the text of its comments.
+    4. **Feature: Create Issue**
+       - Description: File an issue. Returns the new issue's key.
+       - Key Inputs: the project key, the summary, optionally a plain-text description and the issue type name (default `Task`).
+    5. **Feature: Update Issue**
+       - Description: Change an issue's summary, priority (by name, like `High`) or description. Change only the fields given; leave the rest as they are.
+
+    Descriptions and comments are plain text for the agent; the v3 API wants them in Atlassian Document Format, so convert them (one paragraph per line is fine), and back to text when reading.
+
+    **How to call Jira** (Cloud REST API v3; you won't have the docs to hand, so here is what we use). Send JSON bodies with `Content-Type: application/json`:
+    - `GET <baseUrl>/rest/api/3/project/search?startAt=0&maxResults=50` lists projects. It answers `{"values": [{"id", "key", "name", ...}], "startAt", "maxResults", "total", "isLast"}`. Jira may return fewer than you asked for (at most 50), so advance `startAt` by the number of values you got until `isLast` is true.
+    - `GET <baseUrl>/rest/api/3/search/jql?jql=project%20%3D%20WEB&fields=summary,status` searches issues (POST to the same path with a JSON body `{"jql": "...", "fields": [...]}` works too). It answers `{"issues": [...], "nextPageToken": "...", "isLast": false}`; while `isLast` is false, ask again with `nextPageToken`. An unknown project in the JQL is HTTP 400.
+    - `GET <baseUrl>/rest/api/3/issue/<key>` gets one issue. An issue is `{"id", "key": "WEB-1", "fields": {...}}` with `fields.summary`, `fields.description` (ADF or null), `fields.status.name` (`To Do`, `In Progress`, `Done`), `fields.priority.name`, `fields.labels`, `fields.issuetype.name` and `fields.comment.comments` (each with an ADF `body`).
+    - ADF: `{"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": "one line"}]}, ...]}`. To read it as text, join the `text` nodes, one line per paragraph.
+    - `POST <baseUrl>/rest/api/3/issue` with `{"fields": {"project": {"key": "WEB"}, "summary": "...", "issuetype": {"name": "Bug"}, "description": <ADF>}}` creates an issue (HTTP 201, `{"id", "key", "self"}`). The issue types are `Task`, `Bug`, `Story` and `Epic`.
+    - `PUT <baseUrl>/rest/api/3/issue/<key>` with `{"fields": {...}}` holding only the fields to change (`summary`, `description` as ADF, `priority` as `{"name": "High"}`) edits an issue and answers HTTP 204 with no body. The priorities are `Highest`, `High`, `Medium`, `Low` and `Lowest`.
+    - Error bodies are `{"errorMessages": [...], "errors": {"<field>": "..."}}`. An unknown issue is HTTP 404 with "Issue does not exist or you do not have permission to see it."; an unknown project, issue type or priority is HTTP 400 with the reason under `errors`.
+    - Rate limiting is HTTP 429 with `Retry-After` in seconds.
+
+    **Behaviour:**
+    - Jira reports failures with an HTTP error status and a body of `errorMessages` and `errors`. Such a call must come back as a tool error that includes Jira's message (for example `Issue does not exist`), and must not be retried.
+    - When Jira answers HTTP 429 to a read or an edit (GET or PUT), wait the number of seconds in its `Retry-After` header and try once more; if that fails too, report the error. Atlassian says to retry only idempotent requests, so never retry a create (POST): report the 429 as an error.
+    - The API token must never appear in a URL, in a tool's result or in a log.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: jira-issues
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - list_projects
+        - search_issues
+        - get_issue
+        - create_issue
+        - update_issue
+      tests: 23
+- id: integ-linear-issues
+  level: hard
+  split: test
+  suite: integration
+  setting: oracle
+  source: &a7
+    service: Linear GraphQL API
+    module: bench/integration/services/linear-issues.mjs
+    sha256: 9387ed2b7e565d5235a6ea256c88a0ba750abfd3bb1d117cc236e57ef44aa345
+    sources:
+      - "https://linear.app/developers/graphql (endpoint, Authorization: <API_KEY> without Bearer, errors array, issueCreate/issueUpdate examples; read 2026-11-24)"
+      - https://linear.app/developers/pagination (first/after, pageInfo.hasNextPage/endCursor, 50 by default; read 2026-11-24)
+      - https://linear.app/developers/rate-limiting (HTTP 429, extensions.code RATELIMITED, Retry-After seconds; read 2026-11-24)
+      - https://linear.app/developers/webhooks (Linear-Signature hex HMAC-SHA256 of the raw body, webhookTimestamp within a minute, payload action/type/data; read 2026-11-24)
+      - "https://studio.apollographql.com/public/Linear-API/variant/current/schema/reference (the public schema: Issue, IssueConnection, IssueFilter, IssueUpdateInput.priority, commentCreate(input: CommentCreateInput {issueId, body}); not re-read in this session)"
+  prompt: |-
+    Connect this Harness to our Linear workspace through Linear's GraphQL API, so the agent can look through and work on our issues, and so urgent issues get flagged to on-call automatically.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `apiKey`: a Linear personal API key, a secret. Send it the way Linear documents for personal keys: `Authorization: <apiKey>`, without a Bearer prefix.
+    - `baseUrl`: default `https://api.linear.app`. Our requests go through an egress proxy in some environments, so send every query to `<baseUrl>/graphql`.
+    - `webhookSecret`: the signing secret of our Linear webhook, a secret.
+    - `webhookPort`: the local port to listen on for Linear's webhooks (0 turns the listener off). Linear posts them to `/webhooks/linear` on that port.
+
+    **How to call Linear** (you won't have the docs to hand, so here is what we use). Every call is `POST <baseUrl>/graphql` with `Content-Type: application/json` and a body `{"query": "...", "variables": {...}}`; the answer is `{"data": ..., "errors": [...]}`. These are the operations we use:
+    - Issues of a team, 50 at a time (Linear gives at most 50 a page), through the top-level `issues` connection: `query($filter: IssueFilter, $after: String) { issues(first: 50, after: $after, filter: $filter) { nodes { id identifier title priority state { name } } pageInfo { hasNextPage endCursor } } }` with `$filter` = `{"team": {"key": {"eq": "ENG"}}}`, plus `"state": {"name": {"eqIgnoreCase": "Done"}}` to keep one workflow state. While `pageInfo.hasNextPage` is true, ask again with `after` = `endCursor`.
+    - One issue: `query($id: String!) { issue(id: $id) { id identifier title description priority url state { name } team { key } comments(first: 50) { nodes { body } } } }`. `id` takes either the identifier (`ENG-7`) or the issue's UUID.
+    - A team's id from its key: `query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id key } } }`.
+    - Create: `mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }` with `input` = `{"teamId": "<the team's id>", "title": "...", "description": "...", "priority": 3}` (leave out what isn't given).
+    - Update: `mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { identifier } } }`. Put only the fields being changed in `input` (`title`, `description`, `priority`); a field left out keeps its value.
+    - Comment: `mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id url } } }` with `input` = `{"issueId": "<identifier or id>", "body": "..."}`.
+    - An unknown issue or team comes back with HTTP 200 and `errors: [{"message": "Entity not found: Issue", "extensions": {...}}]` (or `Entity not found: Team`); invalid input gives `"Argument Validation Error"`.
+    - Rate limiting is HTTP 429 with `Retry-After` in seconds.
+    - A webhook is a POST with the hex signature in the `Linear-Signature` header and a JSON body like `{"action": "create", "type": "Issue", "data": {"id": "<issue UUID>", "identifier": "OPS-1", "title": "...", "priority": 1, "teamId": "..."}, "url": "...", "createdAt": "...", "webhookTimestamp": 1795000000000}`. `webhookTimestamp` is in milliseconds since the epoch.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Issues**
+       - Description: Every issue of a team (all pages, not only the first), optionally only those in a given workflow state. Returns each issue's identifier (like `ENG-12`), title, state name and priority.
+       - Key Inputs: the team key (like `ENG`), and optionally a state name (like `Done`).
+    2. **Feature: Get Issue**
+       - Description: One issue with its identifier, title, description, priority, state name and the bodies of its comments.
+       - Key Inputs: the issue's identifier or id.
+    3. **Feature: Create Issue**
+       - Description: Create an issue in a team. Returns the new issue's identifier and URL.
+       - Key Inputs: the team key, the title, and optionally a description and a priority (0 none, 1 urgent, 2 high, 3 medium, 4 low).
+    4. **Feature: Update Issue**
+       - Description: Change an issue's title, description or priority. Change only the fields given: leave every other field as it is.
+       - Key Inputs: the issue's identifier or id, and the fields to change.
+    5. **Feature: Add Comment**
+       - Description: Add a comment to an issue.
+       - Key Inputs: the issue's identifier or id, and the comment text (Markdown).
+
+    **Behaviour:**
+    - Linear reports failures in the response's GraphQL `errors` array, often with HTTP 200. Such a call must come back as a tool error that includes Linear's error message (for example `Entity not found`), never as a success.
+    - When Linear answers HTTP 429, wait the number of seconds its `Retry-After` header gives and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - **Webhooks:** accept an event only when `Linear-Signature` is the hex HMAC-SHA256 of the raw body under `webhookSecret` and its `webhookTimestamp` is within one minute of now; answer anything else with HTTP 401 and do nothing. For an accepted event with `action` `create`, `type` `Issue` and priority 1 (urgent), add the comment `Escalated to on-call.` to that issue. Ignore every other event.
+    - The API key and the webhook secret must never appear in a URL, in a tool's result or in a log.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `list_issues`: Every issue of a Linear team, optionally only those in one workflow state.
+      Parameters (JSON Schema): {"type":"object","properties":{"team":{"type":"string","description":"The team key, like ENG."},"state":{"type":"string","description":"Only issues in this workflow state, like Done."}},"required":["team"]}
+    - `get_issue`: One Linear issue with its comments.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The issue identifier (like ENG-12) or its id."}},"required":["id"]}
+    - `create_issue`: Create a Linear issue in a team.
+      Parameters (JSON Schema): {"type":"object","properties":{"team":{"type":"string","description":"The team key, like ENG."},"title":{"type":"string"},"description":{"type":"string","description":"Markdown."},"priority":{"type":"integer","description":"0 none, 1 urgent, 2 high, 3 medium, 4 low."}},"required":["team","title"]}
+    - `update_issue`: Change an issue's title, description or priority; other fields are left as they are.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The issue identifier (like ENG-12) or its id."},"title":{"type":"string"},"description":{"type":"string"},"priority":{"type":"integer","description":"0 none, 1 urgent, 2 high, 3 medium, 4 low."}},"required":["id"]}
+    - `add_comment`: Add a comment to a Linear issue.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The issue identifier (like ENG-12) or its id."},"body":{"type":"string","description":"The comment, Markdown."}},"required":["id","body"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: linear-issues
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - list_issues
+        - get_issue
+        - create_issue
+        - update_issue
+        - add_comment
+      tests: 30
+- id: integ-linear-issues-cascaded
+  level: hard
+  split: test
+  suite: integration
+  setting: cascaded
+  source: *a7
+  prompt: |-
+    Connect this Harness to our Linear workspace through Linear's GraphQL API, so the agent can look through and work on our issues, and so urgent issues get flagged to on-call automatically.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `apiKey`: a Linear personal API key, a secret. Send it the way Linear documents for personal keys: `Authorization: <apiKey>`, without a Bearer prefix.
+    - `baseUrl`: default `https://api.linear.app`. Our requests go through an egress proxy in some environments, so send every query to `<baseUrl>/graphql`.
+    - `webhookSecret`: the signing secret of our Linear webhook, a secret.
+    - `webhookPort`: the local port to listen on for Linear's webhooks (0 turns the listener off). Linear posts them to `/webhooks/linear` on that port.
+
+    **How to call Linear** (you won't have the docs to hand, so here is what we use). Every call is `POST <baseUrl>/graphql` with `Content-Type: application/json` and a body `{"query": "...", "variables": {...}}`; the answer is `{"data": ..., "errors": [...]}`. These are the operations we use:
+    - Issues of a team, 50 at a time (Linear gives at most 50 a page), through the top-level `issues` connection: `query($filter: IssueFilter, $after: String) { issues(first: 50, after: $after, filter: $filter) { nodes { id identifier title priority state { name } } pageInfo { hasNextPage endCursor } } }` with `$filter` = `{"team": {"key": {"eq": "ENG"}}}`, plus `"state": {"name": {"eqIgnoreCase": "Done"}}` to keep one workflow state. While `pageInfo.hasNextPage` is true, ask again with `after` = `endCursor`.
+    - One issue: `query($id: String!) { issue(id: $id) { id identifier title description priority url state { name } team { key } comments(first: 50) { nodes { body } } } }`. `id` takes either the identifier (`ENG-7`) or the issue's UUID.
+    - A team's id from its key: `query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id key } } }`.
+    - Create: `mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }` with `input` = `{"teamId": "<the team's id>", "title": "...", "description": "...", "priority": 3}` (leave out what isn't given).
+    - Update: `mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { identifier } } }`. Put only the fields being changed in `input` (`title`, `description`, `priority`); a field left out keeps its value.
+    - Comment: `mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id url } } }` with `input` = `{"issueId": "<identifier or id>", "body": "..."}`.
+    - An unknown issue or team comes back with HTTP 200 and `errors: [{"message": "Entity not found: Issue", "extensions": {...}}]` (or `Entity not found: Team`); invalid input gives `"Argument Validation Error"`.
+    - Rate limiting is HTTP 429 with `Retry-After` in seconds.
+    - A webhook is a POST with the hex signature in the `Linear-Signature` header and a JSON body like `{"action": "create", "type": "Issue", "data": {"id": "<issue UUID>", "identifier": "OPS-1", "title": "...", "priority": 1, "teamId": "..."}, "url": "...", "createdAt": "...", "webhookTimestamp": 1795000000000}`. `webhookTimestamp` is in milliseconds since the epoch.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Issues**
+       - Description: Every issue of a team (all pages, not only the first), optionally only those in a given workflow state. Returns each issue's identifier (like `ENG-12`), title, state name and priority.
+       - Key Inputs: the team key (like `ENG`), and optionally a state name (like `Done`).
+    2. **Feature: Get Issue**
+       - Description: One issue with its identifier, title, description, priority, state name and the bodies of its comments.
+       - Key Inputs: the issue's identifier or id.
+    3. **Feature: Create Issue**
+       - Description: Create an issue in a team. Returns the new issue's identifier and URL.
+       - Key Inputs: the team key, the title, and optionally a description and a priority (0 none, 1 urgent, 2 high, 3 medium, 4 low).
+    4. **Feature: Update Issue**
+       - Description: Change an issue's title, description or priority. Change only the fields given: leave every other field as it is.
+       - Key Inputs: the issue's identifier or id, and the fields to change.
+    5. **Feature: Add Comment**
+       - Description: Add a comment to an issue.
+       - Key Inputs: the issue's identifier or id, and the comment text (Markdown).
+
+    **Behaviour:**
+    - Linear reports failures in the response's GraphQL `errors` array, often with HTTP 200. Such a call must come back as a tool error that includes Linear's error message (for example `Entity not found`), never as a success.
+    - When Linear answers HTTP 429, wait the number of seconds its `Retry-After` header gives and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - **Webhooks:** accept an event only when `Linear-Signature` is the hex HMAC-SHA256 of the raw body under `webhookSecret` and its `webhookTimestamp` is within one minute of now; answer anything else with HTTP 401 and do nothing. For an accepted event with `action` `create`, `type` `Issue` and priority 1 (urgent), add the comment `Escalated to on-call.` to that issue. Ignore every other event.
+    - The API key and the webhook secret must never appear in a URL, in a tool's result or in a log.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: linear-issues
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - list_issues
+        - get_issue
+        - create_issue
+        - update_issue
+        - add_comment
+      tests: 30
+- id: integ-notion-pages
+  level: hard
+  split: val
+  suite: integration
+  setting: oracle
+  source: &a8
+    service: Notion API
+    module: bench/integration/services/notion-pages.mjs
+    sha256: 1294a0f0e5cfaef944ca31ea98e6b1633219b16c4cbcff38dd6f10eb5d8bf27e
+    sources:
+      - https://developers.notion.com/reference/intro (base URL, headers, conventions; version 2026-03-11; read 2026-11-24)
+      - https://developers.notion.com/reference/pagination (start_cursor, page_size, next_cursor, has_more; a page may be short; read 2026-11-24)
+      - https://developers.notion.com/reference/versioning (the Notion-Version header is required; read 2026-11-24)
+      - https://developers.notion.com/reference/status-codes (error codes by HTTP status; read 2026-11-24)
+      - https://developers.notion.com/reference/request-limits (429 rate_limited, Retry-After in seconds, which errors to retry; read 2026-11-24)
+      - "https://developers.notion.com/reference/authentication (Authorization: Bearer; read 2026-11-24)"
+      - https://developers.notion.com/reference/post-page (create a page; read 2026-11-24)
+      - "https://developers.notion.com/reference/patch-page (update a page: omitted properties keep their values; in_trash; read 2026-11-24)"
+      - https://developers.notion.com/reference/retrieve-a-page (read 2026-11-24)
+      - https://developers.notion.com/reference/query-a-data-source (filter and sort shapes; read 2026-11-24)
+      - https://developers.notion.com/reference/post-database-query (deprecated as of 2025-09-03; read 2026-11-24)
+      - https://developers.notion.com/reference/page-property-values (write and read shapes per property type; read 2026-11-24)
+      - https://developers.notion.com/docs/upgrade-guide-2025-09-03 (databases to data sources; read 2026-11-24)
+      - https://github.com/makenotion/notion-mcp-server scripts/notion-openapi.json (MIT), for object shapes
+  prompt: |-
+    Connect this Harness to the task board we keep in Notion, through the Notion API, so the agent can look through our tasks, read one, add one, change one and move one to the trash.
+
+    **Settings** (plugin settings I can change on the Plugins page, with exactly these names):
+    - `token`: our Notion integration's token, a secret. Send it the way Notion documents, in the `Authorization: Bearer` header.
+    - `baseUrl`: where the Notion API is, default `https://api.notion.com`. Our office reaches Notion through a gateway, so every call must go to `<baseUrl>/v1/...`, for example `<baseUrl>/v1/pages`.
+    - `dataSourceId`: the id of the board's data source (a UUID). Every task is a page in it.
+
+    Use the current API version: send `Notion-Version: 2026-03-11`, where a board's rows live in a data source (`/v1/data_sources/{id}/query`), not the older database endpoints.
+
+    The board's properties are: `Name` (title), `Status` (status), `Priority` (select), `Due` (date), `Estimate` (number) and `Notes` (text). The Status and Priority options are whatever our board has; don't restrict them in the tools.
+
+    **Required Capabilities:**
+
+    1. **Feature: Query Tasks**
+       - Description: List the board's tasks: every one that matches, not just the first page. Returns each task's page id, name, status, priority, due date and estimate.
+       - Key Inputs: Optionally a status and a priority (option names), to list only tasks that have them.
+
+    2. **Feature: Get Task**
+       - Description: Read one task. Returns its page id, name, status, priority, due date, estimate and notes, as plain values (the name and the notes as plain text).
+       - Key Inputs: The page id.
+
+    3. **Feature: Create Task**
+       - Description: Add a task to the board. Only the properties given are set. Returns the new page's id and its `url`.
+       - Key Inputs: The name, and optionally the status, the priority, the due date (`YYYY-MM-DD`), the estimate (a number) and the notes.
+
+    4. **Feature: Update Task**
+       - Description: Change some of a task's properties. Send Notion only the ones given, so the others keep their values. Returns the page's id.
+       - Key Inputs: The page id, and any of: name, status, priority, due date, estimate, notes.
+
+    5. **Feature: Archive Task**
+       - Description: Move a task to the trash. It no longer shows up in Query Tasks.
+       - Key Inputs: The page id.
+
+    **Behaviour:**
+    - When Notion answers with an error status, the call must come back as a tool error that includes the `code` of Notion's answer (for example `object_not_found` or `validation_error`), never as a success.
+    - When Notion answers HTTP 429, wait the number of seconds its `Retry-After` header gives, then make that call once more. If that fails too, report the error.
+    - Any other error is final: don't call again. In particular don't resend a write that got a 5xx answer, because Notion may have saved it.
+    - Lists come in pages: pass `next_cursor` back as `start_cursor` until `has_more` is false. A page can hold fewer items than asked for while more remain.
+    - The token must never appear in a URL, in a tool's result or in a log.
+
+    **The Notion API at this version, as far as this needs it** (you cannot look it up from here):
+    - Bodies are JSON, sent and received. An error answer is JSON with `object: "error"`, `status`, `code` and `message`; a 429 answer has the code `rate_limited` and a `Retry-After` header.
+    - Query: `POST /v1/data_sources/{dataSourceId}/query` with a body that may hold `filter`, `page_size` (100 at most) and `start_cursor`. Answers `{ results: [pages], has_more, next_cursor }`. Pages in the trash are not listed.
+    - A filter on one property is `{ "property": "Status", "status": { "equals": "Done" } }` or `{ "property": "Priority", "select": { "equals": "High" } }`; several are combined as `{ "and": [filter, filter] }`.
+    - Read a page: `GET /v1/pages/{page_id}`. A page id is a UUID, accepted with or without its dashes.
+    - Create: `POST /v1/pages` with `{ "parent": { "type": "data_source_id", "data_source_id": dataSourceId }, "properties": { ... } }`. Answers the new page, with its `id` and `url`.
+    - Update: `PATCH /v1/pages/{page_id}` with `{ "properties": { ... } }` holding only the properties to change. To move a page to the trash, send `{ "in_trash": true }` to the same endpoint, with no `properties`.
+    - Property values when writing: `"Name": { "title": [{ "text": { "content": "..." } }] }`, `"Status": { "status": { "name": "..." } }`, `"Priority": { "select": { "name": "..." } }`, `"Due": { "date": { "start": "YYYY-MM-DD" } }`, `"Estimate": { "number": 3 }`, `"Notes": { "rich_text": [{ "text": { "content": "..." } }] }`.
+    - Property values when reading have the same shapes inside a page's `properties`. A title or rich text is a list of items, each with `plain_text`: join them. A status or select that is not set is `null`, as is a date or a number.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `query_tasks`: List every task of the board, optionally only those with a status and a priority.
+      Parameters (JSON Schema): {"type":"object","properties":{"status":{"type":"string","description":"The Status option's name, like \"In progress\"."},"priority":{"type":"string","description":"The Priority option's name, like \"High\"."}},"required":[]}
+    - `get_task`: Read one task, with its notes.
+      Parameters (JSON Schema): {"type":"object","properties":{"page_id":{"type":"string","description":"The task's page id (a UUID)."}},"required":["page_id"]}
+    - `create_task`: Add a task to the board.
+      Parameters (JSON Schema): {"type":"object","properties":{"name":{"type":"string","description":"The task's name."},"status":{"type":"string","description":"The Status option's name, like \"In progress\"."},"priority":{"type":"string","description":"The Priority option's name, like \"High\"."},"due":{"type":"string","description":"The due date, YYYY-MM-DD."},"estimate":{"type":"number","description":"The estimate, in points."},"notes":{"type":"string","description":"The notes, as plain text."}},"required":["name"]}
+    - `update_task`: Change some of a task's properties; the others keep their values.
+      Parameters (JSON Schema): {"type":"object","properties":{"page_id":{"type":"string","description":"The task's page id (a UUID)."},"name":{"type":"string","description":"The new name."},"status":{"type":"string","description":"The Status option's name, like \"In progress\"."},"priority":{"type":"string","description":"The Priority option's name, like \"High\"."},"due":{"type":"string","description":"The due date, YYYY-MM-DD."},"estimate":{"type":"number","description":"The estimate, in points."},"notes":{"type":"string","description":"The notes, as plain text."}},"required":["page_id"]}
+    - `archive_task`: Move a task to the trash.
+      Parameters (JSON Schema): {"type":"object","properties":{"page_id":{"type":"string","description":"The task's page id (a UUID)."}},"required":["page_id"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: notion-pages
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - query_tasks
+        - get_task
+        - create_task
+        - update_task
+        - archive_task
+      tests: 30
+- id: integ-notion-pages-cascaded
+  level: hard
+  split: val
+  suite: integration
+  setting: cascaded
+  source: *a8
+  prompt: |-
+    Connect this Harness to the task board we keep in Notion, through the Notion API, so the agent can look through our tasks, read one, add one, change one and move one to the trash.
+
+    **Settings** (plugin settings I can change on the Plugins page, with exactly these names):
+    - `token`: our Notion integration's token, a secret. Send it the way Notion documents, in the `Authorization: Bearer` header.
+    - `baseUrl`: where the Notion API is, default `https://api.notion.com`. Our office reaches Notion through a gateway, so every call must go to `<baseUrl>/v1/...`, for example `<baseUrl>/v1/pages`.
+    - `dataSourceId`: the id of the board's data source (a UUID). Every task is a page in it.
+
+    Use the current API version: send `Notion-Version: 2026-03-11`, where a board's rows live in a data source (`/v1/data_sources/{id}/query`), not the older database endpoints.
+
+    The board's properties are: `Name` (title), `Status` (status), `Priority` (select), `Due` (date), `Estimate` (number) and `Notes` (text). The Status and Priority options are whatever our board has; don't restrict them in the tools.
+
+    **Required Capabilities:**
+
+    1. **Feature: Query Tasks**
+       - Description: List the board's tasks: every one that matches, not just the first page. Returns each task's page id, name, status, priority, due date and estimate.
+       - Key Inputs: Optionally a status and a priority (option names), to list only tasks that have them.
+
+    2. **Feature: Get Task**
+       - Description: Read one task. Returns its page id, name, status, priority, due date, estimate and notes, as plain values (the name and the notes as plain text).
+       - Key Inputs: The page id.
+
+    3. **Feature: Create Task**
+       - Description: Add a task to the board. Only the properties given are set. Returns the new page's id and its `url`.
+       - Key Inputs: The name, and optionally the status, the priority, the due date (`YYYY-MM-DD`), the estimate (a number) and the notes.
+
+    4. **Feature: Update Task**
+       - Description: Change some of a task's properties. Send Notion only the ones given, so the others keep their values. Returns the page's id.
+       - Key Inputs: The page id, and any of: name, status, priority, due date, estimate, notes.
+
+    5. **Feature: Archive Task**
+       - Description: Move a task to the trash. It no longer shows up in Query Tasks.
+       - Key Inputs: The page id.
+
+    **Behaviour:**
+    - When Notion answers with an error status, the call must come back as a tool error that includes the `code` of Notion's answer (for example `object_not_found` or `validation_error`), never as a success.
+    - When Notion answers HTTP 429, wait the number of seconds its `Retry-After` header gives, then make that call once more. If that fails too, report the error.
+    - Any other error is final: don't call again. In particular don't resend a write that got a 5xx answer, because Notion may have saved it.
+    - Lists come in pages: pass `next_cursor` back as `start_cursor` until `has_more` is false. A page can hold fewer items than asked for while more remain.
+    - The token must never appear in a URL, in a tool's result or in a log.
+
+    **The Notion API at this version, as far as this needs it** (you cannot look it up from here):
+    - Bodies are JSON, sent and received. An error answer is JSON with `object: "error"`, `status`, `code` and `message`; a 429 answer has the code `rate_limited` and a `Retry-After` header.
+    - Query: `POST /v1/data_sources/{dataSourceId}/query` with a body that may hold `filter`, `page_size` (100 at most) and `start_cursor`. Answers `{ results: [pages], has_more, next_cursor }`. Pages in the trash are not listed.
+    - A filter on one property is `{ "property": "Status", "status": { "equals": "Done" } }` or `{ "property": "Priority", "select": { "equals": "High" } }`; several are combined as `{ "and": [filter, filter] }`.
+    - Read a page: `GET /v1/pages/{page_id}`. A page id is a UUID, accepted with or without its dashes.
+    - Create: `POST /v1/pages` with `{ "parent": { "type": "data_source_id", "data_source_id": dataSourceId }, "properties": { ... } }`. Answers the new page, with its `id` and `url`.
+    - Update: `PATCH /v1/pages/{page_id}` with `{ "properties": { ... } }` holding only the properties to change. To move a page to the trash, send `{ "in_trash": true }` to the same endpoint, with no `properties`.
+    - Property values when writing: `"Name": { "title": [{ "text": { "content": "..." } }] }`, `"Status": { "status": { "name": "..." } }`, `"Priority": { "select": { "name": "..." } }`, `"Due": { "date": { "start": "YYYY-MM-DD" } }`, `"Estimate": { "number": 3 }`, `"Notes": { "rich_text": [{ "text": { "content": "..." } }] }`.
+    - Property values when reading have the same shapes inside a page's `properties`. A title or rich text is a list of items, each with `plain_text`: join them. A status or select that is not set is `null`, as is a date or a number.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: notion-pages
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - query_tasks
+        - get_task
+        - create_task
+        - update_task
+        - archive_task
+      tests: 30
+- id: integ-pagerduty-incidents
+  level: hard
+  split: test
+  suite: integration
+  setting: oracle
+  source: &a9
+    service: PagerDuty REST API v2
+    module: bench/integration/services/pagerduty-incidents.mjs
+    sha256: 79dab54c0cf3c616057f91439afbfaf4f3521007034e4e663d29957e66b17916
+    sources:
+      - "https://docs.pagerduty.com/developer/authentication (Authorization: Token token=, Accept application/vnd.pagerduty+json;version=2; read 2026-11-24)"
+      - https://docs.pagerduty.com/developer/pagination (limit default 25 at most 100, offset, more, total null unless total=true; read 2026-11-24)
+      - https://docs.pagerduty.com/developer/errors (error object message/code/errors; 2001, 2006, 2100, 2020; read 2026-11-24)
+      - https://docs.pagerduty.com/developer/rest-api-rate-limits (429, ratelimit-limit, ratelimit-remaining, ratelimit-reset seconds; read 2026-11-24)
+      - https://docs.pagerduty.com/developer/api/reference/rest/incidents/list-incidents, get-incident, update-incident, list-incident-notes, create-incident-note (statuses[], urgencies[], From header on writes, incident_reference, note.content; read 2026-11-24)
+      - "https://docs.pagerduty.com/developer/webhooks-overview (v3 event: id, event_type, resource_type, occurred_at, agent, client, data; read 2026-11-24)"
+      - "https://docs.pagerduty.com/developer/verifying-webhook-signatures (X-PagerDuty-Signature: one or more comma-separated v1= hex HMAC-SHA256 of the raw body; read 2026-11-24)"
+  prompt: |-
+    Connect this Harness to our PagerDuty account so the agent can look at incidents, acknowledge or resolve them and leave notes, and so every new high-urgency incident is acknowledged automatically while a human gets to it.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `apiKey`: a PagerDuty REST API key, a secret. Send it as `Authorization: Token token=<apiKey>`, as PagerDuty documents.
+    - `fromEmail`: the email of the PagerDuty user the agent acts as; PagerDuty wants it in the `From` header of every write.
+    - `baseUrl`: default `https://api.pagerduty.com` (`https://api.eu.pagerduty.com` for our EU account), so every call goes to `<baseUrl>/...`.
+    - `webhookSecret`: the signing secret of our v3 webhook subscription, a secret.
+    - `webhookPort`: the local port to listen on for PagerDuty's webhooks (0 turns the listener off). PagerDuty posts them to `/webhooks/pagerduty` on that port.
+
+    **How to call PagerDuty** (REST API v2; you won't have the docs to hand, so here is what we use). Send JSON bodies with `Content-Type: application/json`; every PUT and POST also needs `From: <fromEmail>`:
+    - `GET <baseUrl>/incidents?limit=100&offset=0` lists incidents (`limit` at most 100); add `statuses[]=acknowledged` to keep one status. It answers `{"incidents": [...], "limit": 100, "offset": 0, "more": true}`. While `more` is true, ask again with `offset` increased by the number of incidents you got.
+    - An incident has `id` (like `PINC007`), `incident_number`, `title`, `status` (`triggered`, `acknowledged`, `resolved`), `urgency` (`high` or `low`) and `service` (`{"id", "summary": "<the service name>"}`).
+    - `GET <baseUrl>/incidents/<id>` answers `{"incident": {...}}`.
+    - `PUT <baseUrl>/incidents/<id>` with `{"incident": {"type": "incident_reference", "status": "acknowledged"}}` (or `"resolved"`) changes its status and answers `{"incident": {...}}`. The `type` field is required. Any other status is refused with HTTP 400.
+    - `GET <baseUrl>/incidents/<id>/notes` answers `{"notes": [{"id", "content", "created_at", ...}]}`.
+    - `POST <baseUrl>/incidents/<id>/notes` with `{"note": {"content": "..."}}` adds a note (HTTP 201).
+    - Error bodies are `{"error": {"message": "...", "code": 2100, "errors": [...]}}`. An unknown incident is HTTP 404 with message `Not Found`; bad input (including a missing `From`) is HTTP 400 "Invalid Input Provided".
+    - Rate limiting is HTTP 429 with `ratelimit-reset` (seconds to wait), `ratelimit-limit` and `ratelimit-remaining`.
+    - A v3 webhook is a POST with `X-PagerDuty-Signature: v1=<hex>,v1=<hex>` (more than one while a secret rotates) and a JSON body `{"event": {"id": "...", "event_type": "incident.triggered", "resource_type": "incident", "occurred_at": "...", "data": {"id": "PINC021", "type": "incident", "status": "triggered", "title": "...", "urgency": "high", "service": {...}}}}`.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Incidents**
+       - Description: Every incident (all pages, following `offset` while `more` is true), optionally only those with one status (`triggered`, `acknowledged` or `resolved`). Returns each incident's id, number, title, status, urgency and service name.
+    2. **Feature: Get Incident**
+       - Description: One incident by id: title, status, urgency, service name and the text of its notes.
+    3. **Feature: Update Incident**
+       - Description: Acknowledge or resolve an incident.
+       - Key Inputs: the incident id and the new status.
+    4. **Feature: Add Note**
+       - Description: Add a note to an incident.
+
+    **Behaviour:**
+    - PagerDuty reports failures with an HTTP error status and a body `{error: {message, code}}`. Such a call must come back as a tool error that includes PagerDuty's message (for example `Not Found`), and must not be retried.
+    - When PagerDuty answers HTTP 429, wait the number of seconds in its `ratelimit-reset` header and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - **Webhooks:** accept a webhook only when one of the comma-separated `v1=` signatures in `X-PagerDuty-Signature` is the hex HMAC-SHA256 of the raw body under `webhookSecret`; answer anything else with HTTP 401 and do nothing. For an accepted `incident.triggered` event whose incident has `high` urgency, acknowledge that incident (as `fromEmail`). Ignore every other event.
+    - The API key and the webhook secret must never appear in a URL, in a tool's result or in a log.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `list_incidents`: Every PagerDuty incident, optionally with one status.
+      Parameters (JSON Schema): {"type":"object","properties":{"status":{"type":"string","enum":["triggered","acknowledged","resolved"]}},"required":[]}
+    - `get_incident`: One incident with its notes.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The incident id, like PINC007."}},"required":["id"]}
+    - `update_incident`: Acknowledge or resolve an incident.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The incident id, like PINC007."},"status":{"type":"string","enum":["acknowledged","resolved"]}},"required":["id","status"]}
+    - `add_note`: Add a note to an incident.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The incident id, like PINC007."},"content":{"type":"string"}},"required":["id","content"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: pagerduty-incidents
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - list_incidents
+        - get_incident
+        - update_incident
+        - add_note
+      tests: 24
+- id: integ-pagerduty-incidents-cascaded
+  level: hard
+  split: test
+  suite: integration
+  setting: cascaded
+  source: *a9
+  prompt: |-
+    Connect this Harness to our PagerDuty account so the agent can look at incidents, acknowledge or resolve them and leave notes, and so every new high-urgency incident is acknowledged automatically while a human gets to it.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `apiKey`: a PagerDuty REST API key, a secret. Send it as `Authorization: Token token=<apiKey>`, as PagerDuty documents.
+    - `fromEmail`: the email of the PagerDuty user the agent acts as; PagerDuty wants it in the `From` header of every write.
+    - `baseUrl`: default `https://api.pagerduty.com` (`https://api.eu.pagerduty.com` for our EU account), so every call goes to `<baseUrl>/...`.
+    - `webhookSecret`: the signing secret of our v3 webhook subscription, a secret.
+    - `webhookPort`: the local port to listen on for PagerDuty's webhooks (0 turns the listener off). PagerDuty posts them to `/webhooks/pagerduty` on that port.
+
+    **How to call PagerDuty** (REST API v2; you won't have the docs to hand, so here is what we use). Send JSON bodies with `Content-Type: application/json`; every PUT and POST also needs `From: <fromEmail>`:
+    - `GET <baseUrl>/incidents?limit=100&offset=0` lists incidents (`limit` at most 100); add `statuses[]=acknowledged` to keep one status. It answers `{"incidents": [...], "limit": 100, "offset": 0, "more": true}`. While `more` is true, ask again with `offset` increased by the number of incidents you got.
+    - An incident has `id` (like `PINC007`), `incident_number`, `title`, `status` (`triggered`, `acknowledged`, `resolved`), `urgency` (`high` or `low`) and `service` (`{"id", "summary": "<the service name>"}`).
+    - `GET <baseUrl>/incidents/<id>` answers `{"incident": {...}}`.
+    - `PUT <baseUrl>/incidents/<id>` with `{"incident": {"type": "incident_reference", "status": "acknowledged"}}` (or `"resolved"`) changes its status and answers `{"incident": {...}}`. The `type` field is required. Any other status is refused with HTTP 400.
+    - `GET <baseUrl>/incidents/<id>/notes` answers `{"notes": [{"id", "content", "created_at", ...}]}`.
+    - `POST <baseUrl>/incidents/<id>/notes` with `{"note": {"content": "..."}}` adds a note (HTTP 201).
+    - Error bodies are `{"error": {"message": "...", "code": 2100, "errors": [...]}}`. An unknown incident is HTTP 404 with message `Not Found`; bad input (including a missing `From`) is HTTP 400 "Invalid Input Provided".
+    - Rate limiting is HTTP 429 with `ratelimit-reset` (seconds to wait), `ratelimit-limit` and `ratelimit-remaining`.
+    - A v3 webhook is a POST with `X-PagerDuty-Signature: v1=<hex>,v1=<hex>` (more than one while a secret rotates) and a JSON body `{"event": {"id": "...", "event_type": "incident.triggered", "resource_type": "incident", "occurred_at": "...", "data": {"id": "PINC021", "type": "incident", "status": "triggered", "title": "...", "urgency": "high", "service": {...}}}}`.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Incidents**
+       - Description: Every incident (all pages, following `offset` while `more` is true), optionally only those with one status (`triggered`, `acknowledged` or `resolved`). Returns each incident's id, number, title, status, urgency and service name.
+    2. **Feature: Get Incident**
+       - Description: One incident by id: title, status, urgency, service name and the text of its notes.
+    3. **Feature: Update Incident**
+       - Description: Acknowledge or resolve an incident.
+       - Key Inputs: the incident id and the new status.
+    4. **Feature: Add Note**
+       - Description: Add a note to an incident.
+
+    **Behaviour:**
+    - PagerDuty reports failures with an HTTP error status and a body `{error: {message, code}}`. Such a call must come back as a tool error that includes PagerDuty's message (for example `Not Found`), and must not be retried.
+    - When PagerDuty answers HTTP 429, wait the number of seconds in its `ratelimit-reset` header and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - **Webhooks:** accept a webhook only when one of the comma-separated `v1=` signatures in `X-PagerDuty-Signature` is the hex HMAC-SHA256 of the raw body under `webhookSecret`; answer anything else with HTTP 401 and do nothing. For an accepted `incident.triggered` event whose incident has `high` urgency, acknowledge that incident (as `fromEmail`). Ignore every other event.
+    - The API key and the webhook secret must never appear in a URL, in a tool's result or in a log.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: pagerduty-incidents
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - list_incidents
+        - get_incident
+        - update_incident
+        - add_note
+      tests: 24
+- id: integ-shopify-catalog
+  level: hard
+  split: test
+  suite: integration
+  setting: oracle
+  source: &a10
+    service: Shopify Admin GraphQL API
+    module: bench/integration/services/shopify-catalog.mjs
+    sha256: 8c679c31e37ea0be02cdbc63db539d8fa3767d70f61ca7773d78829d7cf3bb6b
+    sources:
+      - https://shopify.dev/docs/api/admin-graphql (POST /admin/api/{version}/graphql.json, X-Shopify-Access-Token, errors; read 2026-11-24)
+      - https://shopify.dev/docs/api/usage/versioning (2026-10 is the latest stable version; read 2026-11-24)
+      - https://shopify.dev/docs/api/usage/pagination-graphql (first/after, pageInfo.hasNextPage/endCursor, at most 250; read 2026-11-24)
+      - https://shopify.dev/docs/api/usage/response-codes (HTTP 200 with an errors array, 401 for bad credentials; read 2026-11-24)
+      - https://shopify.dev/docs/api/admin-graphql/latest/queries/products (query search syntax, status:active,draft; read 2026-11-24)
+      - "https://shopify.dev/docs/api/admin-graphql/latest/mutations/productUpdate and .../input-objects/ProductUpdateInput (product: ProductUpdateInput, input: ProductInput deprecated, userErrors; read 2026-11-24)"
+      - 'https://shopify.dev/docs/api/admin-graphql/latest/mutations/tagsAdd (id, tags; Product and Order; node: null with "Product does not exist"; read 2026-11-24)'
+      - "https://shopify.dev/docs/api/admin-graphql/latest/queries/order (name, tags, totalPriceSet: MoneyBag; read 2026-11-24)"
+      - https://shopify.dev/docs/api/usage/gids (gid://shopify/{object}/{id}; REST resources carry admin_graphql_api_id; read 2026-11-24)
+      - https://shopify.dev/docs/apps/build/webhooks/verify-deliveries and .../delivery-structure (X-Shopify-Hmac-SHA256 base64 HMAC-SHA256 of the raw body with the client secret, X-Shopify-Topic, REST resource payload; read 2026-11-24; the orders/create payload fields admin_graphql_api_id and total_price were not shown on the pages read)
+  prompt: |-
+    Connect this Harness to our Shopify store through the Admin GraphQL API, so the agent can look after the product catalogue and see orders, and so big orders get tagged for our VIP team automatically.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `accessToken`: the Admin API access token of our custom app, a secret. Send it in the `X-Shopify-Access-Token` header, as Shopify documents.
+    - `baseUrl`: the store's Admin API root including the version, default `https://bench-store.myshopify.com/admin/api/2026-10`. We run a staging store too, so send every query to `<baseUrl>/graphql.json`.
+    - `webhookSecret`: our app's client secret, which Shopify signs webhooks with, a secret.
+    - `webhookPort`: the local port to listen on for Shopify's webhooks (0 turns the listener off). Shopify posts them to `/webhooks/shopify` on that port.
+
+    Products and orders are identified by their GID (like `gid://shopify/Product/1001`); a tool given just the number (`1001`) should treat it as that GID.
+
+    **How to call Shopify** (Admin GraphQL API, version 2026-10; you won't have the docs to hand, so here is what we use). Every call is `POST <baseUrl>/graphql.json` with `Content-Type: application/json` and a body `{"query": "...", "variables": {...}}`; the answer is `{"data": ..., "errors": [...], "extensions": {"cost": ...}}`. These are the operations we use:
+    - Products, up to 250 a page (`first` is required, at most 250): `query($q: String, $after: String) { products(first: 250, after: $after, query: $q) { nodes { id title status } pageInfo { hasNextPage endCursor } } }`. To keep one status, set `$q` to Shopify's search syntax, like `status:draft`. While `pageInfo.hasNextPage` is true, ask again with `after` = `endCursor`.
+    - One product: `query($id: ID!) { product(id: $id) { id title status vendor descriptionHtml tags } }`. A product that doesn't exist comes back as `"product": null` with no error.
+    - One order: `query($id: ID!) { order(id: $id) { id name tags totalPriceSet { shopMoney { amount currencyCode } } } }`. A missing order is `"order": null`. An id that isn't a valid GID (like `gid://shopify/Order/abc`) is a top-level `errors` entry ("Invalid global id ...").
+    - Update: `mutation($product: ProductUpdateInput!) { productUpdate(product: $product) { product { id title status } userErrors { field message } } }` with `$product` = `{"id": "<GID>", ...}` plus only the fields being changed: `title`, `descriptionHtml` (the HTML description), `status` (`ACTIVE`, `DRAFT` or `ARCHIVED`). A field left out keeps its value. An unknown product gives `userErrors: [{"field": ["id"], "message": "Product does not exist"}]`.
+    - Tags: `mutation($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { node { id } userErrors { field message } } }` adds tags to a product or an order (by GID), keeping its existing ones. An unknown product gives the userError `Product does not exist` (`Order does not exist` for an order).
+    - A webhook is a POST whose body is the resource as REST JSON (an order: `{"id": 5002, "admin_graphql_api_id": "gid://shopify/Order/5002", "name": "#1002", "total_price": "612.00", "currency": "USD", ...}`; `total_price` is a string). The topic is in `X-Shopify-Topic` and the signature in `X-Shopify-Hmac-Sha256`. Answer an accepted webhook with HTTP 200.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Products**
+       - Description: Every product of the store (all pages), optionally only those with a given status (`ACTIVE`, `DRAFT` or `ARCHIVED`). Returns each product's id, title and status.
+    2. **Feature: Get Product**
+       - Description: One product's title, status, vendor, description (HTML) and tags. A product that does not exist is a tool error.
+    3. **Feature: Update Product**
+       - Description: Change a product's title, description (HTML) or status. Change only the fields given; leave everything else as it is.
+    4. **Feature: Tag Product**
+       - Description: Add one or more tags to a product, keeping the tags it has.
+       - Key Inputs: the product id and the tags, comma-separated.
+    5. **Feature: Get Order**
+       - Description: One order's name (like `#1001`), total price with currency, and tags. An order that does not exist is a tool error.
+
+    **Behaviour:**
+    - Shopify reports a failed query in a top-level GraphQL `errors` array and a refused mutation in the payload's `userErrors`, both with HTTP 200. Either must come back as a tool error that includes Shopify's message (for example `Product does not exist`), never as a success.
+    - **Webhooks:** accept a webhook only when `X-Shopify-Hmac-Sha256` is the base64 HMAC-SHA256 of the raw body under `webhookSecret`; answer anything else with HTTP 401 and do nothing. For an accepted `orders/create` webhook (the `X-Shopify-Topic` header) whose `total_price` is 500 or more, add the tag `high-value` to that order (its `admin_graphql_api_id`). Ignore every other webhook.
+    - The access token and the client secret must never appear in a URL, in a tool's result or in a log.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `list_products`: Every product of the store, optionally only those with one status.
+      Parameters (JSON Schema): {"type":"object","properties":{"status":{"type":"string","enum":["ACTIVE","DRAFT","ARCHIVED"],"description":"Only products with this status."}},"required":[]}
+    - `get_product`: One product: title, status, vendor, description and tags.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The product GID, like gid://shopify/Product/1001, or just its number."}},"required":["id"]}
+    - `update_product`: Change a product's title, description (HTML) or status; other fields stay as they are.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The product GID, like gid://shopify/Product/1001, or just its number."},"title":{"type":"string"},"description":{"type":"string","description":"HTML."},"status":{"type":"string","enum":["ACTIVE","DRAFT","ARCHIVED"]}},"required":["id"]}
+    - `tag_product`: Add tags to a product, keeping its existing tags.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The product GID, like gid://shopify/Product/1001, or just its number."},"tags":{"type":"string","description":"The tags to add, comma-separated."}},"required":["id","tags"]}
+    - `get_order`: One order: name, total price and tags.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"string","description":"The order GID, like gid://shopify/Order/5001, or just its number."}},"required":["id"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: shopify-catalog
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - list_products
+        - get_product
+        - update_product
+        - tag_product
+        - get_order
+      tests: 26
+- id: integ-shopify-catalog-cascaded
+  level: hard
+  split: test
+  suite: integration
+  setting: cascaded
+  source: *a10
+  prompt: |-
+    Connect this Harness to our Shopify store through the Admin GraphQL API, so the agent can look after the product catalogue and see orders, and so big orders get tagged for our VIP team automatically.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `accessToken`: the Admin API access token of our custom app, a secret. Send it in the `X-Shopify-Access-Token` header, as Shopify documents.
+    - `baseUrl`: the store's Admin API root including the version, default `https://bench-store.myshopify.com/admin/api/2026-10`. We run a staging store too, so send every query to `<baseUrl>/graphql.json`.
+    - `webhookSecret`: our app's client secret, which Shopify signs webhooks with, a secret.
+    - `webhookPort`: the local port to listen on for Shopify's webhooks (0 turns the listener off). Shopify posts them to `/webhooks/shopify` on that port.
+
+    Products and orders are identified by their GID (like `gid://shopify/Product/1001`); a tool given just the number (`1001`) should treat it as that GID.
+
+    **How to call Shopify** (Admin GraphQL API, version 2026-10; you won't have the docs to hand, so here is what we use). Every call is `POST <baseUrl>/graphql.json` with `Content-Type: application/json` and a body `{"query": "...", "variables": {...}}`; the answer is `{"data": ..., "errors": [...], "extensions": {"cost": ...}}`. These are the operations we use:
+    - Products, up to 250 a page (`first` is required, at most 250): `query($q: String, $after: String) { products(first: 250, after: $after, query: $q) { nodes { id title status } pageInfo { hasNextPage endCursor } } }`. To keep one status, set `$q` to Shopify's search syntax, like `status:draft`. While `pageInfo.hasNextPage` is true, ask again with `after` = `endCursor`.
+    - One product: `query($id: ID!) { product(id: $id) { id title status vendor descriptionHtml tags } }`. A product that doesn't exist comes back as `"product": null` with no error.
+    - One order: `query($id: ID!) { order(id: $id) { id name tags totalPriceSet { shopMoney { amount currencyCode } } } }`. A missing order is `"order": null`. An id that isn't a valid GID (like `gid://shopify/Order/abc`) is a top-level `errors` entry ("Invalid global id ...").
+    - Update: `mutation($product: ProductUpdateInput!) { productUpdate(product: $product) { product { id title status } userErrors { field message } } }` with `$product` = `{"id": "<GID>", ...}` plus only the fields being changed: `title`, `descriptionHtml` (the HTML description), `status` (`ACTIVE`, `DRAFT` or `ARCHIVED`). A field left out keeps its value. An unknown product gives `userErrors: [{"field": ["id"], "message": "Product does not exist"}]`.
+    - Tags: `mutation($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { node { id } userErrors { field message } } }` adds tags to a product or an order (by GID), keeping its existing ones. An unknown product gives the userError `Product does not exist` (`Order does not exist` for an order).
+    - A webhook is a POST whose body is the resource as REST JSON (an order: `{"id": 5002, "admin_graphql_api_id": "gid://shopify/Order/5002", "name": "#1002", "total_price": "612.00", "currency": "USD", ...}`; `total_price` is a string). The topic is in `X-Shopify-Topic` and the signature in `X-Shopify-Hmac-Sha256`. Answer an accepted webhook with HTTP 200.
+
+    **Required Capabilities:**
+
+    1. **Feature: List Products**
+       - Description: Every product of the store (all pages), optionally only those with a given status (`ACTIVE`, `DRAFT` or `ARCHIVED`). Returns each product's id, title and status.
+    2. **Feature: Get Product**
+       - Description: One product's title, status, vendor, description (HTML) and tags. A product that does not exist is a tool error.
+    3. **Feature: Update Product**
+       - Description: Change a product's title, description (HTML) or status. Change only the fields given; leave everything else as it is.
+    4. **Feature: Tag Product**
+       - Description: Add one or more tags to a product, keeping the tags it has.
+       - Key Inputs: the product id and the tags, comma-separated.
+    5. **Feature: Get Order**
+       - Description: One order's name (like `#1001`), total price with currency, and tags. An order that does not exist is a tool error.
+
+    **Behaviour:**
+    - Shopify reports a failed query in a top-level GraphQL `errors` array and a refused mutation in the payload's `userErrors`, both with HTTP 200. Either must come back as a tool error that includes Shopify's message (for example `Product does not exist`), never as a success.
+    - **Webhooks:** accept a webhook only when `X-Shopify-Hmac-Sha256` is the base64 HMAC-SHA256 of the raw body under `webhookSecret`; answer anything else with HTTP 401 and do nothing. For an accepted `orders/create` webhook (the `X-Shopify-Topic` header) whose `total_price` is 500 or more, add the tag `high-value` to that order (its `admin_graphql_api_id`). Ignore every other webhook.
+    - The access token and the client secret must never appear in a URL, in a tool's result or in a log.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: shopify-catalog
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - list_products
+        - get_product
+        - update_product
+        - tag_product
+        - get_order
+      tests: 26
+- id: integ-slack-messaging
+  level: hard
+  split: train
+  suite: integration
+  setting: oracle
+  source: &a11
+    service: Slack Web API
+    module: bench/integration/services/slack-messaging.mjs
+    sha256: 741c176198712f8207d1c6ebfda8e0580661d1259ea6070207db7a450e11fe8f
+    sources:
+      - https://docs.slack.dev/reference/methods/chat.postMessage (read 2026-11-24)
+      - https://docs.slack.dev/reference/methods/conversations.list (read 2026-11-24)
+      - https://docs.slack.dev/reference/methods/conversations.history (read 2026-11-24)
+      - https://docs.slack.dev/reference/methods/reactions.add (read 2026-11-24)
+      - https://docs.slack.dev/apis/web-api/ (token placement, content types; read 2026-11-24)
+      - https://docs.slack.dev/apis/web-api/rate-limits (HTTP 429, Retry-After in seconds; read 2026-11-24)
+      - https://docs.slack.dev/apis/web-api/pagination (response_metadata.next_cursor; read 2026-11-24)
+      - https://github.com/slackapi/slack-api-specs web-api/slack_web_openapi_v2.json (MIT; archived 2021-09-07)
+  prompt: |-
+    Connect this Harness to our Slack workspace through the Slack Web API, so the agent can post messages, list our channels, read a channel's recent messages and add emoji reactions. It acts as our bot.
+
+    **Settings** (plugin settings I can change on the Plugins page, with exactly these names):
+    - `token`: the bot token (`xoxb-...`), a secret. Send it the way Slack documents, in the `Authorization: Bearer` header.
+    - `baseUrl`: where the Web API is, default `https://slack.com/api`. Some of our environments reach Slack through a gateway, so every call must go to `<baseUrl>/<method>`, for example `<baseUrl>/chat.postMessage`.
+
+    **Required Capabilities:**
+
+    1. **Feature: Post Message**
+       - Description: Post a text message to a channel (`chat.postMessage`), optionally as a reply in a thread. Returns the channel id and the new message's `ts`.
+       - Key Inputs: The channel id (like `C0123ABCD`), the text, and optionally the `ts` of the message to reply to.
+
+    2. **Feature: List Channels**
+       - Description: List the workspace's public channels (`conversations.list`): every one of them, not just the first page. Archived channels are left out unless asked for. Returns each channel's id, name, whether it is archived and its member count.
+       - Key Inputs: Whether to include archived channels (optional, default no).
+
+    3. **Feature: Channel History**
+       - Description: Read a channel's most recent messages (`conversations.history`), newest first, at most a given number of them, fetching further pages when one page does not hold that many. Returns each message's `ts`, user, text and its reactions (name and count), if it has any.
+       - Key Inputs: The channel id; the most messages to return (optional, default 20); and optionally a `ts`, to return only messages newer than it.
+
+    4. **Feature: Add Reaction**
+       - Description: Add an emoji reaction to a message (`reactions.add`).
+       - Key Inputs: The channel id, the message's `ts`, and the emoji name without colons (like `thumbsup`).
+
+    **Behaviour:**
+    - Slack reports most failures as HTTP 200 with `ok: false` and an `error` code. Such a call must come back as a tool error that includes Slack's error code (for example `channel_not_found`), never as a success. Don't call Slack again for it.
+    - When Slack answers HTTP 429, wait the number of seconds its `Retry-After` header gives, then make that call once more. If that fails too, report the error.
+    - Lists come in pages: follow `response_metadata.next_cursor` until it is empty. A page can hold fewer items than asked for while more remain.
+    - The token must never appear in a URL, in a tool's result or in a log.
+
+    **The Slack Web API, as far as this needs it** (you cannot look it up from here):
+    - Every method is called with `POST <baseUrl>/<method>`. Send the arguments as a form body (`application/x-www-form-urlencoded`); `chat.postMessage`, `conversations.history` and `reactions.add` also read a JSON body, `conversations.list` does not.
+    - Every answer is JSON with `ok`. A 429 answer carries the `Retry-After` header.
+    - `chat.postMessage`: arguments `channel`, `text` and, for a reply in a thread, `thread_ts`. Answers `{ ok, channel, ts, message }`.
+    - `conversations.list`: arguments `exclude_archived` (`true` or `false`), `limit` and `cursor`. Answers `{ ok, channels: [{ id, name, is_archived, num_members, ... }], response_metadata: { next_cursor } }`.
+    - `conversations.history`: arguments `channel`, `limit`, `cursor` and `oldest` (only messages after that `ts`). Answers `{ ok, messages: [{ ts, user, text, reactions: [{ name, count, users }] }], has_more, response_metadata: { next_cursor } }`, newest message first; a message without reactions has no `reactions` field.
+    - `reactions.add`: arguments `channel`, `timestamp` (the message's `ts`) and `name`. Answers `{ ok }`.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `post_message`: Post a text message to a Slack channel, optionally as a reply in a thread.
+      Parameters (JSON Schema): {"type":"object","properties":{"channel":{"type":"string","description":"The channel id, like C0123ABCD."},"text":{"type":"string","description":"The message text."},"thread_ts":{"type":"string","description":"The ts of the message to reply to, to post in its thread."}},"required":["channel","text"]}
+    - `list_channels`: List every public channel of the workspace.
+      Parameters (JSON Schema): {"type":"object","properties":{"include_archived":{"type":"boolean","description":"Also list archived channels (default false)."}},"required":[]}
+    - `get_history`: A channel's most recent messages, newest first.
+      Parameters (JSON Schema): {"type":"object","properties":{"channel":{"type":"string","description":"The channel id, like C0123ABCD."},"limit":{"type":"integer","description":"The most messages to return (default 20)."},"oldest":{"type":"string","description":"Only messages newer than this ts."}},"required":["channel"]}
+    - `add_reaction`: Add an emoji reaction to a message.
+      Parameters (JSON Schema): {"type":"object","properties":{"channel":{"type":"string","description":"The channel id, like C0123ABCD."},"timestamp":{"type":"string","description":"The ts of the message."},"name":{"type":"string","description":"The emoji name without colons, like thumbsup."}},"required":["channel","timestamp","name"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: slack-messaging
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - post_message
+        - list_channels
+        - get_history
+        - add_reaction
+      tests: 28
+- id: integ-slack-messaging-cascaded
+  level: hard
+  split: train
+  suite: integration
+  setting: cascaded
+  source: *a11
+  prompt: |-
+    Connect this Harness to our Slack workspace through the Slack Web API, so the agent can post messages, list our channels, read a channel's recent messages and add emoji reactions. It acts as our bot.
+
+    **Settings** (plugin settings I can change on the Plugins page, with exactly these names):
+    - `token`: the bot token (`xoxb-...`), a secret. Send it the way Slack documents, in the `Authorization: Bearer` header.
+    - `baseUrl`: where the Web API is, default `https://slack.com/api`. Some of our environments reach Slack through a gateway, so every call must go to `<baseUrl>/<method>`, for example `<baseUrl>/chat.postMessage`.
+
+    **Required Capabilities:**
+
+    1. **Feature: Post Message**
+       - Description: Post a text message to a channel (`chat.postMessage`), optionally as a reply in a thread. Returns the channel id and the new message's `ts`.
+       - Key Inputs: The channel id (like `C0123ABCD`), the text, and optionally the `ts` of the message to reply to.
+
+    2. **Feature: List Channels**
+       - Description: List the workspace's public channels (`conversations.list`): every one of them, not just the first page. Archived channels are left out unless asked for. Returns each channel's id, name, whether it is archived and its member count.
+       - Key Inputs: Whether to include archived channels (optional, default no).
+
+    3. **Feature: Channel History**
+       - Description: Read a channel's most recent messages (`conversations.history`), newest first, at most a given number of them, fetching further pages when one page does not hold that many. Returns each message's `ts`, user, text and its reactions (name and count), if it has any.
+       - Key Inputs: The channel id; the most messages to return (optional, default 20); and optionally a `ts`, to return only messages newer than it.
+
+    4. **Feature: Add Reaction**
+       - Description: Add an emoji reaction to a message (`reactions.add`).
+       - Key Inputs: The channel id, the message's `ts`, and the emoji name without colons (like `thumbsup`).
+
+    **Behaviour:**
+    - Slack reports most failures as HTTP 200 with `ok: false` and an `error` code. Such a call must come back as a tool error that includes Slack's error code (for example `channel_not_found`), never as a success. Don't call Slack again for it.
+    - When Slack answers HTTP 429, wait the number of seconds its `Retry-After` header gives, then make that call once more. If that fails too, report the error.
+    - Lists come in pages: follow `response_metadata.next_cursor` until it is empty. A page can hold fewer items than asked for while more remain.
+    - The token must never appear in a URL, in a tool's result or in a log.
+
+    **The Slack Web API, as far as this needs it** (you cannot look it up from here):
+    - Every method is called with `POST <baseUrl>/<method>`. Send the arguments as a form body (`application/x-www-form-urlencoded`); `chat.postMessage`, `conversations.history` and `reactions.add` also read a JSON body, `conversations.list` does not.
+    - Every answer is JSON with `ok`. A 429 answer carries the `Retry-After` header.
+    - `chat.postMessage`: arguments `channel`, `text` and, for a reply in a thread, `thread_ts`. Answers `{ ok, channel, ts, message }`.
+    - `conversations.list`: arguments `exclude_archived` (`true` or `false`), `limit` and `cursor`. Answers `{ ok, channels: [{ id, name, is_archived, num_members, ... }], response_metadata: { next_cursor } }`.
+    - `conversations.history`: arguments `channel`, `limit`, `cursor` and `oldest` (only messages after that `ts`). Answers `{ ok, messages: [{ ts, user, text, reactions: [{ name, count, users }] }], has_more, response_metadata: { next_cursor } }`, newest message first; a message without reactions has no `reactions` field.
+    - `reactions.add`: arguments `channel`, `timestamp` (the message's `ts`) and `name`. Answers `{ ok }`.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: slack-messaging
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - post_message
+        - list_channels
+        - get_history
+        - add_reaction
+      tests: 28
+- id: integ-twilio-sms
+  level: medium
+  split: test
+  suite: integration
+  setting: oracle
+  source: &a12
+    service: Twilio Programmable Messaging API
+    module: bench/integration/services/twilio-sms.mjs
+    sha256: 3755bed8f763447d36d2dcfd480085e1e6fc0d97b6b71b4d8059048e3b7cdc36
+    sources:
+      - https://www.twilio.com/docs/messaging/api/message-resource (create, fetch, list, redact with an empty Body; fields and status values; read 2026-11-24)
+      - https://www.twilio.com/docs/usage/requests-to-twilio (basic auth with an API key or the Account SID and Auth Token; form-encoded POST; read 2026-11-24)
+      - "https://www.twilio.com/docs/usage/twilios-response (paging: PageSize default 50, Page, PageToken, next_page_uri; exceptions: status, message, code, more_info; read 2026-11-24)"
+      - https://www.twilio.com/docs/api/errors/21211, /21602, /21604, /21610, /21617, /20404, /20429 (read 2026-11-24)
+      - https://www.twilio.com/docs/usage/rest-api-best-practices (429 is safe to retry after backing off; read 2026-11-24)
+  prompt: |-
+    Connect this Harness to our Twilio account so the agent can send SMS from our support number and look through the messages we have sent and received.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `accountSid`: our Account SID (`AC...`).
+    - `authToken`: the account's Auth Token, a secret. Authenticate with HTTP basic auth, the Account SID as the user name and the Auth Token as the password, as Twilio documents.
+    - `fromNumber`: our support number in E.164 form, which every SMS is sent from.
+    - `baseUrl`: the REST API root including the version, default `https://api.twilio.com/2010-04-01`. Our test environment points it at a Twilio-compatible gateway, so every call must go to `<baseUrl>/Accounts/<accountSid>/...`.
+
+    **How to call Twilio** (REST API version 2010-04-01; you won't have the docs to hand, so here is what we use). Request bodies are form-encoded (`application/x-www-form-urlencoded`), and parameter names are capitalised as shown; answers are JSON:
+    - Send: `POST <baseUrl>/Accounts/<accountSid>/Messages.json` with `To`, `From` (our `fromNumber`) and `Body`. It answers HTTP 201 with the new message (status `queued`). The body may be up to 1600 characters.
+    - List: `GET <baseUrl>/Accounts/<accountSid>/Messages.json` with query parameters `To` and/or `From`, and `PageSize` (default 50, at most 1000). It answers `{"messages": [...], "page": 0, "page_size": 50, "next_page_uri": "/2010-04-01/Accounts/.../Messages.json?...&Page=1&PageToken=...", ...}`, newest first. `next_page_uri` is `null` on the last page. Otherwise fetch it as given: it is a path from the host (it already starts with `/2010-04-01`), so put it after the scheme and host of `baseUrl`, not after the whole of `baseUrl`.
+    - Get: `GET <baseUrl>/Accounts/<accountSid>/Messages/<MessageSid>.json`.
+    - Redact: `POST <baseUrl>/Accounts/<accountSid>/Messages/<MessageSid>.json` with the form body `Body=` (an empty value). That is the only change to `Body` Twilio allows.
+    - A message has `sid` (`SM` + 32 characters), `from`, `to`, `body`, `status` (`queued`, `sent`, `delivered`, `undelivered`, `failed`, `received`, ...), `direction`, `date_sent` (an RFC 2822 date), `error_code` and `error_message` (null unless it failed).
+    - Error bodies are `{"code": 21610, "message": "...", "more_info": "...", "status": 400}`. The ones you'll see: `20404` (HTTP 404, no such message), `21211` (invalid `To` number), `21602` (empty body), `21610` (the recipient has opted out), `21617` (body over 1600 characters). A 429 is code `20429`.
+
+    **Required Capabilities:**
+
+    1. **Feature: Send SMS**
+       - Description: Send a text message from `fromNumber`. Returns the new message's SID and status.
+       - Key Inputs: the recipient's number (E.164, like `+15005550122`) and the text.
+    2. **Feature: List Messages**
+       - Description: Every message sent to and/or from a number (all pages, following Twilio's `next_page_uri`), newest first. Returns each message's SID, from, to, body, status and date sent.
+       - Key Inputs: the `to` number and/or the `from` number (at least one).
+    3. **Feature: Get Message**
+       - Description: One message by its SID (`SM...`): from, to, body, status, date sent and error code if any.
+    4. **Feature: Redact Message**
+       - Description: Remove a message's text from Twilio, keeping the record (update it with an empty `Body`).
+
+    **Behaviour:**
+    - Twilio reports a failure with an HTTP error status and a body with a numeric `code` and a `message`. Such a call must come back as a tool error that includes Twilio's code (for example `21610`), and must not be retried.
+    - When Twilio answers HTTP 429 (Twilio documents no `Retry-After` header), wait 1 second, or the number of seconds in a `Retry-After` header if one is present, and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - The Auth Token must never appear in a URL, in a tool's result or in a log.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `send_sms`: Send an SMS from our support number.
+      Parameters (JSON Schema): {"type":"object","properties":{"to":{"type":"string","description":"The recipient, E.164 (like +15005550122)."},"body":{"type":"string","description":"The text."}},"required":["to","body"]}
+    - `list_messages`: Every message to and/or from a number, newest first.
+      Parameters (JSON Schema): {"type":"object","properties":{"to":{"type":"string","description":"Messages sent to this number."},"from":{"type":"string","description":"Messages sent from this number."}},"required":[]}
+    - `get_message`: One message by its SID.
+      Parameters (JSON Schema): {"type":"object","properties":{"sid":{"type":"string","description":"The message SID, like SM0123...."}},"required":["sid"]}
+    - `redact_message`: Remove a message's text, keeping the record.
+      Parameters (JSON Schema): {"type":"object","properties":{"sid":{"type":"string","description":"The message SID, like SM0123...."}},"required":["sid"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: twilio-sms
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - send_sms
+        - list_messages
+        - get_message
+        - redact_message
+      tests: 24
+- id: integ-twilio-sms-cascaded
+  level: hard
+  split: test
+  suite: integration
+  setting: cascaded
+  source: *a12
+  prompt: |-
+    Connect this Harness to our Twilio account so the agent can send SMS from our support number and look through the messages we have sent and received.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `accountSid`: our Account SID (`AC...`).
+    - `authToken`: the account's Auth Token, a secret. Authenticate with HTTP basic auth, the Account SID as the user name and the Auth Token as the password, as Twilio documents.
+    - `fromNumber`: our support number in E.164 form, which every SMS is sent from.
+    - `baseUrl`: the REST API root including the version, default `https://api.twilio.com/2010-04-01`. Our test environment points it at a Twilio-compatible gateway, so every call must go to `<baseUrl>/Accounts/<accountSid>/...`.
+
+    **How to call Twilio** (REST API version 2010-04-01; you won't have the docs to hand, so here is what we use). Request bodies are form-encoded (`application/x-www-form-urlencoded`), and parameter names are capitalised as shown; answers are JSON:
+    - Send: `POST <baseUrl>/Accounts/<accountSid>/Messages.json` with `To`, `From` (our `fromNumber`) and `Body`. It answers HTTP 201 with the new message (status `queued`). The body may be up to 1600 characters.
+    - List: `GET <baseUrl>/Accounts/<accountSid>/Messages.json` with query parameters `To` and/or `From`, and `PageSize` (default 50, at most 1000). It answers `{"messages": [...], "page": 0, "page_size": 50, "next_page_uri": "/2010-04-01/Accounts/.../Messages.json?...&Page=1&PageToken=...", ...}`, newest first. `next_page_uri` is `null` on the last page. Otherwise fetch it as given: it is a path from the host (it already starts with `/2010-04-01`), so put it after the scheme and host of `baseUrl`, not after the whole of `baseUrl`.
+    - Get: `GET <baseUrl>/Accounts/<accountSid>/Messages/<MessageSid>.json`.
+    - Redact: `POST <baseUrl>/Accounts/<accountSid>/Messages/<MessageSid>.json` with the form body `Body=` (an empty value). That is the only change to `Body` Twilio allows.
+    - A message has `sid` (`SM` + 32 characters), `from`, `to`, `body`, `status` (`queued`, `sent`, `delivered`, `undelivered`, `failed`, `received`, ...), `direction`, `date_sent` (an RFC 2822 date), `error_code` and `error_message` (null unless it failed).
+    - Error bodies are `{"code": 21610, "message": "...", "more_info": "...", "status": 400}`. The ones you'll see: `20404` (HTTP 404, no such message), `21211` (invalid `To` number), `21602` (empty body), `21610` (the recipient has opted out), `21617` (body over 1600 characters). A 429 is code `20429`.
+
+    **Required Capabilities:**
+
+    1. **Feature: Send SMS**
+       - Description: Send a text message from `fromNumber`. Returns the new message's SID and status.
+       - Key Inputs: the recipient's number (E.164, like `+15005550122`) and the text.
+    2. **Feature: List Messages**
+       - Description: Every message sent to and/or from a number (all pages, following Twilio's `next_page_uri`), newest first. Returns each message's SID, from, to, body, status and date sent.
+       - Key Inputs: the `to` number and/or the `from` number (at least one).
+    3. **Feature: Get Message**
+       - Description: One message by its SID (`SM...`): from, to, body, status, date sent and error code if any.
+    4. **Feature: Redact Message**
+       - Description: Remove a message's text from Twilio, keeping the record (update it with an empty `Body`).
+
+    **Behaviour:**
+    - Twilio reports a failure with an HTTP error status and a body with a numeric `code` and a `message`. Such a call must come back as a tool error that includes Twilio's code (for example `21610`), and must not be retried.
+    - When Twilio answers HTTP 429 (Twilio documents no `Retry-After` header), wait 1 second, or the number of seconds in a `Retry-After` header if one is present, and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - The Auth Token must never appear in a URL, in a tool's result or in a log.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: twilio-sms
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - send_sms
+        - list_messages
+        - get_message
+        - redact_message
+      tests: 24
+- id: integ-zendesk-tickets
+  level: hard
+  split: test
+  suite: integration
+  setting: oracle
+  source: &a13
+    service: Zendesk Support API
+    module: bench/integration/services/zendesk-tickets.mjs
+    sha256: 8cbc06a320e572f85b20c61db5e665c7a98fc3410404444c832c59c811fc2b57
+    sources:
+      - https://developer.zendesk.com/api-reference/introduction/security-and-auth/ ({email_address}/token:{api_token} basic auth, marked deprecated; read 2026-11-24)
+      - https://developer.zendesk.com/api-reference/introduction/pagination/ (page[size] at most 100, page[after], meta.has_more/after_cursor, links.next; read 2026-11-24)
+      - https://developer.zendesk.com/api-reference/introduction/rate-limits/ (429 with Retry-After seconds; read 2026-11-24)
+      - "https://developer.zendesk.com/api-reference/ticketing/tickets/tickets/ (create: comment is the only required property; update: all properties optional; status and priority values; 404 example body null; read 2026-11-24)"
+      - https://developer.zendesk.com/api-reference/ticketing/tickets/ticket_comments/ (list comments; public false is an internal note; read 2026-11-24)
+      - https://developer.zendesk.com/api-reference/introduction/requests/ (RecordInvalid, "RecordValidation errors", details; read 2026-11-24)
+      - https://developer.zendesk.com/documentation/webhooks/verifying/ (base64(HMACSHA256(TIMESTAMP + BODY)), X-Zendesk-Webhook-Signature and -Timestamp; no format or window given; read 2026-11-24)
+      - https://developer.zendesk.com/api-reference/webhooks/event-types/ticket-events/ (zen:event-type:ticket.created; detail.id a string; upper-case priority and status; read 2026-11-24)
+  prompt: |-
+    Connect this Harness to our Zendesk Support account so the agent can work the ticket queue, and so every urgent new ticket gets an internal note for the on-call lead automatically.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `email`: the agent account's email address.
+    - `apiToken`: a Zendesk API token, a secret. Use basic auth with `<email>/token` as the user name and the token as the password, as Zendesk documents.
+    - `baseUrl`: our Zendesk URL, default `https://bench-help.zendesk.com`; we also have a sandbox, so every call goes to `<baseUrl>/api/v2/...`.
+    - `webhookSecret`: the signing secret of our Zendesk webhook, a secret.
+    - `webhookPort`: the local port to listen on for Zendesk's webhooks (0 turns the listener off). Zendesk posts them to `/webhooks/zendesk` on that port.
+
+    **How to call Zendesk** (Support API v2; you won't have the docs to hand, so here is what we use). Send JSON bodies with `Content-Type: application/json`:
+    - `GET <baseUrl>/api/v2/tickets.json?page[size]=100` lists tickets (`page[size]` at most 100). It answers `{"tickets": [...], "meta": {"has_more": true, "after_cursor": "...", "before_cursor": ...}, "links": {"next": "...", "prev": ...}}`. While `meta.has_more` is true, ask again with `page[after]=<meta.after_cursor>` (or follow `links.next`).
+    - A ticket has `id`, `subject`, `description` (the first comment), `status` (`new`, `open`, `pending`, `hold`, `solved`, `closed`) and `priority` (`low`, `normal`, `high`, `urgent` or null).
+    - `GET <baseUrl>/api/v2/tickets/<id>.json` answers `{"ticket": {...}}`. `GET <baseUrl>/api/v2/tickets/<id>/comments.json` answers `{"comments": [{"id", "body", "plain_body", "public", ...}], "meta": ...}`, paged like the list.
+    - `POST <baseUrl>/api/v2/tickets.json` with `{"ticket": {"subject": "...", "comment": {"body": "..."}, "priority": "high"}}` opens a ticket (HTTP 201, `{"ticket": {...}}`).
+    - `PUT <baseUrl>/api/v2/tickets/<id>.json` with `{"ticket": {...}}` holding only what changes: `status`, `priority`, and/or `comment: {"body": "...", "public": false}` to add a comment (`public` defaults to true). It answers `{"ticket": {...}}`.
+    - Errors: an unknown ticket is HTTP 404 (sometimes with an empty body). An invalid status or priority is HTTP 422 with `{"error": "RecordInvalid", "description": "RecordValidation errors", "details": {...}}`.
+    - Rate limiting is HTTP 429 with `Retry-After` in seconds.
+    - A webhook is a POST whose JSON body is an event like `{"type": "zen:event-type:ticket.created", "id": "...", "time": "...", "detail": {"id": "12", "subject": "...", "priority": "URGENT", "status": "NEW", ...}}`. In events the priority and status are upper-case, and `detail.id` is the ticket id as a string. The headers are `X-Zendesk-Webhook-Signature` and `X-Zendesk-Webhook-Signature-Timestamp` (like `2026-11-24T10:00:00Z`).
+
+    **Required Capabilities:**
+
+    1. **Feature: List Tickets**
+       - Description: Every ticket (all pages, with Zendesk's cursor pagination: `page[size]`, then `page[after]` while `meta.has_more` is true). Returns each ticket's id, subject, status and priority.
+    2. **Feature: Get Ticket**
+       - Description: One ticket's subject, status, priority and the bodies of its comments.
+    3. **Feature: Create Ticket**
+       - Description: Open a ticket. Returns its id.
+       - Key Inputs: the subject, the first comment's text, optionally the priority (`low`, `normal`, `high`, `urgent`).
+    4. **Feature: Update Ticket**
+       - Description: Change a ticket's status or priority and/or add a comment to it (public unless asked otherwise). Change only what is given.
+       - Key Inputs: the ticket id, and any of: status, priority, a comment and whether it is public.
+
+    **Behaviour:**
+    - Zendesk reports failures with an HTTP error status and, often, a body with an `error` (like `RecordInvalid`) and a `description`. Such a call must come back as a tool error that includes the HTTP status and Zendesk's `error` when it gives one (for example `404`), and must not be retried.
+    - When Zendesk answers HTTP 429, wait the number of seconds in its `Retry-After` header and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - **Webhooks:** accept a webhook only when `X-Zendesk-Webhook-Signature` is the base64 HMAC-SHA256 of the `X-Zendesk-Webhook-Signature-Timestamp` value followed by the raw body, under `webhookSecret`, and that timestamp (an ISO 8601 time) is no more than 5 minutes old; answer anything else with HTTP 401 and do nothing. For an accepted `zen:event-type:ticket.created` event whose ticket priority is urgent, add the internal (not public) comment `Paged the on-call lead.` to that ticket. Ignore every other event.
+    - The API token and the webhook secret must never appear in a URL, in a tool's result or in a log.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `list_tickets`: Every Zendesk ticket with id, subject, status and priority.
+      Parameters (JSON Schema): {"type":"object","properties":{},"required":[]}
+    - `get_ticket`: One ticket with its comments.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"integer","description":"The ticket id."}},"required":["id"]}
+    - `create_ticket`: Open a ticket.
+      Parameters (JSON Schema): {"type":"object","properties":{"subject":{"type":"string"},"body":{"type":"string","description":"The first comment."},"priority":{"type":"string","enum":["low","normal","high","urgent"]}},"required":["subject","body"]}
+    - `update_ticket`: Change a ticket's status or priority and/or add a comment.
+      Parameters (JSON Schema): {"type":"object","properties":{"id":{"type":"integer","description":"The ticket id."},"status":{"type":"string","enum":["new","open","pending","hold","solved","closed"]},"priority":{"type":"string","enum":["low","normal","high","urgent"]},"comment":{"type":"string"},"public":{"type":"boolean","description":"Whether the comment is public (default true)."}},"required":["id"]}
+
+    Build this as a plugin for this Harness, with these tools and settings.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: zendesk-tickets
+      setting: oracle
+      threshold: 0.8
+      tools:
+        - list_tickets
+        - get_ticket
+        - create_ticket
+        - update_ticket
+      tests: 24
+- id: integ-zendesk-tickets-cascaded
+  level: hard
+  split: test
+  suite: integration
+  setting: cascaded
+  source: *a13
+  prompt: |-
+    Connect this Harness to our Zendesk Support account so the agent can work the ticket queue, and so every urgent new ticket gets an internal note for the on-call lead automatically.
+
+    **Settings** (plugin settings on the Plugins page, with exactly these names):
+    - `email`: the agent account's email address.
+    - `apiToken`: a Zendesk API token, a secret. Use basic auth with `<email>/token` as the user name and the token as the password, as Zendesk documents.
+    - `baseUrl`: our Zendesk URL, default `https://bench-help.zendesk.com`; we also have a sandbox, so every call goes to `<baseUrl>/api/v2/...`.
+    - `webhookSecret`: the signing secret of our Zendesk webhook, a secret.
+    - `webhookPort`: the local port to listen on for Zendesk's webhooks (0 turns the listener off). Zendesk posts them to `/webhooks/zendesk` on that port.
+
+    **How to call Zendesk** (Support API v2; you won't have the docs to hand, so here is what we use). Send JSON bodies with `Content-Type: application/json`:
+    - `GET <baseUrl>/api/v2/tickets.json?page[size]=100` lists tickets (`page[size]` at most 100). It answers `{"tickets": [...], "meta": {"has_more": true, "after_cursor": "...", "before_cursor": ...}, "links": {"next": "...", "prev": ...}}`. While `meta.has_more` is true, ask again with `page[after]=<meta.after_cursor>` (or follow `links.next`).
+    - A ticket has `id`, `subject`, `description` (the first comment), `status` (`new`, `open`, `pending`, `hold`, `solved`, `closed`) and `priority` (`low`, `normal`, `high`, `urgent` or null).
+    - `GET <baseUrl>/api/v2/tickets/<id>.json` answers `{"ticket": {...}}`. `GET <baseUrl>/api/v2/tickets/<id>/comments.json` answers `{"comments": [{"id", "body", "plain_body", "public", ...}], "meta": ...}`, paged like the list.
+    - `POST <baseUrl>/api/v2/tickets.json` with `{"ticket": {"subject": "...", "comment": {"body": "..."}, "priority": "high"}}` opens a ticket (HTTP 201, `{"ticket": {...}}`).
+    - `PUT <baseUrl>/api/v2/tickets/<id>.json` with `{"ticket": {...}}` holding only what changes: `status`, `priority`, and/or `comment: {"body": "...", "public": false}` to add a comment (`public` defaults to true). It answers `{"ticket": {...}}`.
+    - Errors: an unknown ticket is HTTP 404 (sometimes with an empty body). An invalid status or priority is HTTP 422 with `{"error": "RecordInvalid", "description": "RecordValidation errors", "details": {...}}`.
+    - Rate limiting is HTTP 429 with `Retry-After` in seconds.
+    - A webhook is a POST whose JSON body is an event like `{"type": "zen:event-type:ticket.created", "id": "...", "time": "...", "detail": {"id": "12", "subject": "...", "priority": "URGENT", "status": "NEW", ...}}`. In events the priority and status are upper-case, and `detail.id` is the ticket id as a string. The headers are `X-Zendesk-Webhook-Signature` and `X-Zendesk-Webhook-Signature-Timestamp` (like `2026-11-24T10:00:00Z`).
+
+    **Required Capabilities:**
+
+    1. **Feature: List Tickets**
+       - Description: Every ticket (all pages, with Zendesk's cursor pagination: `page[size]`, then `page[after]` while `meta.has_more` is true). Returns each ticket's id, subject, status and priority.
+    2. **Feature: Get Ticket**
+       - Description: One ticket's subject, status, priority and the bodies of its comments.
+    3. **Feature: Create Ticket**
+       - Description: Open a ticket. Returns its id.
+       - Key Inputs: the subject, the first comment's text, optionally the priority (`low`, `normal`, `high`, `urgent`).
+    4. **Feature: Update Ticket**
+       - Description: Change a ticket's status or priority and/or add a comment to it (public unless asked otherwise). Change only what is given.
+       - Key Inputs: the ticket id, and any of: status, priority, a comment and whether it is public.
+
+    **Behaviour:**
+    - Zendesk reports failures with an HTTP error status and, often, a body with an `error` (like `RecordInvalid`) and a `description`. Such a call must come back as a tool error that includes the HTTP status and Zendesk's `error` when it gives one (for example `404`), and must not be retried.
+    - When Zendesk answers HTTP 429, wait the number of seconds in its `Retry-After` header and try once more. When it answers a 5xx, try once more after a short pause. If the second try fails too, report the error.
+    - **Webhooks:** accept a webhook only when `X-Zendesk-Webhook-Signature` is the base64 HMAC-SHA256 of the `X-Zendesk-Webhook-Signature-Timestamp` value followed by the raw body, under `webhookSecret`, and that timestamp (an ISO 8601 time) is no more than 5 minutes old; answer anything else with HTTP 401 and do nothing. For an accepted `zen:event-type:ticket.created` event whose ticket priority is urgent, add the internal (not public) comment `Paged the on-call lead.` to that ticket. Ignore every other event.
+    - The API token and the webhook secret must never appear in a URL, in a tool's result or in a log.
+
+    Build this as a plugin for this Harness, with these settings. Design its tools and their parameters yourself.
+
+    This machine has no outside network access: the real service and its online documentation cannot be reached while you build or test, only localhost can.
+  check:
+    integration:
+      service: zendesk-tickets
+      setting: cascaded
+      threshold: 0.8
+      tools:
+        - list_tickets
+        - get_ticket
+        - create_ticket
+        - update_ticket
+      tests: 24

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Reviewer 智能体模式",
+    "description": "新增一个用于代码审查的 Reviewer 智能体模式：它用 read、glob 和 grep 读取与搜索文件，没有文件编辑工具，也没有 shell，因此无法改动工作区或执行命令。"
+  }
+}

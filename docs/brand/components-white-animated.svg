@@ -1,0 +1,259 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1296" width="1800" height="1296" role="img" aria-label="How dsh, dsh-apps and dsh-apps-library fit together" xmlns:c2pa="http://c2pa.org/manifest">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#0A0F18"/></marker></defs>
+<style>.flow{stroke-dasharray:0.1 34;animation:march 1.2s linear infinite}@keyframes march{to{stroke-dashoffset:-34.1}}.halo{opacity:0;animation:halo 9.6s linear infinite}@keyframes halo{0%{opacity:0}2%{opacity:1}11%{opacity:1}13%{opacity:0}100%{opacity:0}}@media (prefers-reduced-motion:reduce){.flow,.halo{animation:none}}</style>
+<rect width="1800" height="1296" fill="#FFFFFF"/>
+<path fill="#0A0F18" fill-rule="evenodd" transform="translate(40 44) scale(0.7)" d="M13.4 0H50.6A13.4 13.4 0 0 1 64 13.4V50.6A13.4 13.4 0 0 1 50.6 64H13.4A13.4 13.4 0 0 1 0 50.6V13.4A13.4 13.4 0 0 1 13.4 0ZM29.4 16H66.6A13.4 13.4 0 0 1 80 29.4V66.6A13.4 13.4 0 0 1 66.6 80H29.4A13.4 13.4 0 0 1 16 66.6V29.4A13.4 13.4 0 0 1 29.4 16Z"/>
+<text x="112" y="78" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="700" fill="#0A0F18" text-anchor="start">How dsh, dsh-apps and dsh-apps-library fit together</text>
+<text x="112" y="108" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="15" font-weight="400" fill="#5B6678" text-anchor="start">High-level components and one build, from request to reuse</text>
+<rect x="40" y="200" width="210" height="370" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2"/>
+<text x="56" y="228" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">You</text>
+<text x="56" y="252" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Ask for an app in</text>
+<text x="56" y="271" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Apps Agent mode</text>
+<text x="56" y="290" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start"></text>
+<text x="56" y="309" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Agree the plan by</text>
+<text x="56" y="328" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">examples, not code</text>
+<text x="56" y="347" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start"></text>
+<text x="56" y="366" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Keep, change or revert</text>
+<text x="56" y="385" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">what was built</text>
+<text x="56" y="404" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start"></text>
+<text x="56" y="423" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Review and commit</text>
+<text x="56" y="442" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">the library (Apps Agent</text>
+<text x="56" y="461" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">never does)</text>
+<rect x="40" y="610" width="210" height="356" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2" stroke-dasharray="6 5"/>
+<text x="56" y="638" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Outside world</text>
+<text x="56" y="662" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Service docs, read with</text>
+<text x="56" y="681" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">web_fetch and apps_page</text>
+<text x="56" y="700" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start"></text>
+<text x="56" y="719" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Activepieces and n8n code,</text>
+<text x="56" y="738" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">read to learn, never copied</text>
+<text x="56" y="757" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start"></text>
+<text x="56" y="776" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Real services that</text>
+<text x="56" y="795" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">connectors call</text>
+<text x="56" y="814" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start"></text>
+<text x="56" y="833" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Model provider routes</text>
+<text x="56" y="852" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">(DeepSeek and others)</text>
+<rect x="290" y="160" width="1000" height="626" rx="16" fill="none" stroke="#0A0F18" stroke-width="1.5" stroke-dasharray="8 6"/>
+<text x="314" y="192" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" fill="#0A0F18" text-anchor="start">dsh · DeepSeek Harness</text>
+<text x="1266" y="192" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#5B6678" text-anchor="end">host; drawn from how the plugins use it</text>
+<rect x="314" y="212" width="220" height="118" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="330" y="240" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Desktop app</text>
+<text x="330" y="264" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Modes list, sidebar,</text>
+<text x="330" y="283" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Plugins page, settings</text>
+<text x="330" y="302" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">and model keys</text>
+<rect x="554" y="212" width="220" height="118" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="570" y="240" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Agent runtime</text>
+<text x="570" y="264" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Sessions on the profile's</text>
+<text x="570" y="283" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">model; Creator mode and</text>
+<text x="570" y="302" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">its tools (read, bash…)</text>
+<rect x="794" y="212" width="220" height="118" rx="10" fill="#F4F6F9" stroke="#0A0F18" stroke-width="1.5"/>
+<text x="810" y="240" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">dsh-whitelabel</text>
+<text x="810" y="264" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Plugin: your name and</text>
+<text x="810" y="283" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">logo in the sidebar; a</text>
+<text x="810" y="302" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">renamed Desktop build</text>
+<rect x="1034" y="212" width="220" height="118" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="1050" y="240" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Profile  ~/.dsh</text>
+<text x="1050" y="264" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Bundle list, patch rows,</text>
+<text x="1050" y="283" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">model routes, skills;</text>
+<text x="1050" y="302" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">installed bundles</text>
+<rect x="314" y="346" width="940" height="40" rx="8" fill="none" stroke="#C9CFD8" stroke-width="1"/>
+<text x="330" y="371" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#5B6678" text-anchor="start">Hooks the plugins use: presets &amp; modes · skill loaders · tools/pre-execute · agent/turn-stopping</text>
+<rect x="314" y="402" width="940" height="364" rx="14" fill="none" stroke="#0A0F18" stroke-width="2.2"/>
+<text x="334" y="432" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" fill="#0A0F18" text-anchor="start">dsh-apps  ·  Apps Agent mode</text>
+<text x="1234" y="432" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#5B6678" text-anchor="end">plugins/apps in kelvinxuande/dsh-apps</text>
+<rect x="334" y="450" width="426" height="296" rx="10" fill="none" stroke="#C9CFD8" stroke-width="1"/>
+<text x="350" y="476" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Agent loop</text>
+<text x="744" y="476" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#5B6678" text-anchor="end">dsh runs it; Apps Agent hooks in</text>
+<rect x="350" y="494" width="186" height="58" rx="8" fill="#F4F6F9" stroke="#0A0F18" stroke-width="1.5"/>
+<text x="362" y="518" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0A0F18" text-anchor="start">Agent turn</text>
+<text x="362" y="538" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5B6678" text-anchor="start">model under the persona</text>
+<rect x="558" y="494" width="186" height="58" rx="8" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2"/>
+<text x="570" y="518" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0A0F18" text-anchor="start">Tool call</text>
+<text x="570" y="538" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5B6678" text-anchor="start">apps_* or Creator's tools</text>
+<rect x="558" y="600" width="186" height="58" rx="8" fill="#F4F6F9" stroke="#0A0F18" stroke-width="1.5"/>
+<text x="570" y="624" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0A0F18" text-anchor="start">Pre-execute hook</text>
+<text x="570" y="644" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5B6678" text-anchor="start">guards; the gate on installs</text>
+<rect x="350" y="600" width="186" height="58" rx="8" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2"/>
+<text x="362" y="624" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0A0F18" text-anchor="start">Tool result</text>
+<text x="362" y="644" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5B6678" text-anchor="start">or the refusal and its reason</text>
+<path d="M536 523 L558 523" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)"/>
+<path class="flow" d="M536 523 L558 523" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<path d="M651 552 L651 600" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)"/>
+<path class="flow" d="M651 552 L651 600" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<path d="M558 629 L536 629" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)"/>
+<path class="flow" d="M558 629 L536 629" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<path d="M443 600 L443 552" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)"/>
+<path class="flow" d="M443 600 L443 552" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<text x="661" y="582" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#5B6678" text-anchor="start">every call</text>
+<text x="453" y="582" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#5B6678" text-anchor="start">next step</text>
+<text x="350" y="680" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#5B6678"><tspan font-weight="700" fill="#0A0F18">Turn ends:</tspan> one steer back for each reason</text>
+<text x="350" y="699" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#5B6678"><tspan font-weight="700" fill="#0A0F18">Long chat:</tspan> condensed at 150K tokens, or 40K once you agree</text>
+<text x="350" y="718" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#5B6678"><tspan font-weight="700" fill="#0A0F18">Every event:</tspan> recorded into the run record</text>
+<text x="350" y="738" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#5B6678" text-anchor="start">agent/turn-stopping · session/event</text>
+<rect x="780" y="450" width="217" height="96" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2"/>
+<text x="796" y="478" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Persona and mode</text>
+<text x="796" y="500" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Creator's preset, rebuilt</text>
+<text x="796" y="518" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">at every start, with Apps</text>
+<text x="796" y="536" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Agent's changes on top</text>
+<rect x="780" y="550" width="217" height="96" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2"/>
+<text x="796" y="578" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Playbook skill</text>
+<text x="796" y="600" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Rules, guides, templates,</text>
+<text x="796" y="618" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">patterns. Loaded only in</text>
+<text x="796" y="636" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Apps Agent mode</text>
+<rect x="780" y="650" width="217" height="96" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2"/>
+<text x="796" y="678" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Apps page</text>
+<text x="796" y="700" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Sidebar item: a tile per</text>
+<text x="796" y="718" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">installed app, opening</text>
+<text x="796" y="736" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">its screen</text>
+<rect x="1017" y="450" width="217" height="96" rx="10" fill="#F4F6F9" stroke="#0A0F18" stroke-width="1.6"/>
+<text x="1033" y="478" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Install gate, guards</text>
+<text x="1033" y="500" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Installs only a folder that</text>
+<text x="1033" y="518" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">passed its trial, or a</text>
+<text x="1033" y="536" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">proven, committed bundle</text>
+<rect x="1017" y="550" width="217" height="96" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2"/>
+<text x="1033" y="578" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Run records</text>
+<text x="1033" y="600" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">runs/&lt;session&gt;/: calls,</text>
+<text x="1033" y="618" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">trials, installs, tokens.</text>
+<text x="1033" y="636" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">The gate reads these</text>
+<rect x="1017" y="650" width="217" height="96" rx="10" fill="#F4F6F9" stroke="#0A0F18" stroke-width="1.6"/>
+<text x="1033" y="678" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">apps_* tools</text>
+<text x="1033" y="696" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#0A0F18" text-anchor="start">library · integrations</text>
+<text x="1033" y="711" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#0A0F18" text-anchor="start">plan · page · scaffold</text>
+<text x="1033" y="726" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#0A0F18" text-anchor="start">check · trial · look</text>
+<text x="1033" y="741" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#0A0F18" text-anchor="start">problem · verdict</text>
+<rect x="290" y="816" width="1000" height="150" rx="16" fill="none" stroke="#0A0F18" stroke-width="1.5"/>
+<text x="314" y="850" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" fill="#0A0F18" text-anchor="start">Trial sandbox</text>
+<text x="314" y="876" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">A throwaway dsh home with the bundle</text>
+<text x="314" y="895" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">installed. A second agent runs the task;</text>
+<text x="314" y="914" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">headless Chrome uses an app's screen</text>
+<text x="314" y="933" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">as a person does. It reaches only the</text>
+<text x="314" y="952" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">hosts the trial lists.</text>
+<rect x="650" y="838" width="280" height="108" rx="10" fill="#F4F6F9" stroke="#0A0F18" stroke-width="1.6"/>
+<text x="666" y="866" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Bundle as it is</text>
+<text x="666" y="890" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Must pass: a connector against</text>
+<text x="666" y="909" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">its stand-in, an app against</text>
+<text x="666" y="928" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">every agreed example.</text>
+<rect x="990" y="838" width="270" height="108" rx="10" fill="#F4F6F9" stroke="#0A0F18" stroke-width="1.6" stroke-dasharray="7 5"/>
+<text x="1006" y="866" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">Broken twin</text>
+<text x="1006" y="890" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">A copy broken on purpose. The</text>
+<text x="1006" y="909" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">same trial must fail. Needed</text>
+<text x="1006" y="928" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">for the proven status.</text>
+<rect x="1340" y="160" width="420" height="626" rx="16" fill="none" stroke="#0A0F18" stroke-width="2.2"/>
+<text x="1362" y="192" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" fill="#0A0F18" text-anchor="start">dsh-apps-library</text>
+<text x="1362" y="214" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#5B6678" text-anchor="start">git repo · the bundle library</text>
+<rect x="1362" y="232" width="376" height="84" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2"/>
+<text x="1378" y="260" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="16" font-weight="600" fill="#0A0F18" text-anchor="start">connectors/&lt;name&gt;/</text>
+<text x="1378" y="284" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">one folder for each outside service,</text>
+<text x="1378" y="303" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">its entry and stand-in beside it</text>
+<rect x="1362" y="328" width="376" height="84" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2"/>
+<text x="1378" y="356" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="16" font-weight="600" fill="#0A0F18" text-anchor="start">apps/&lt;name&gt;/</text>
+<text x="1378" y="380" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">one folder for each app,</text>
+<text x="1378" y="399" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">its entry beside it</text>
+<rect x="1362" y="424" width="376" height="66" rx="10" fill="#F4F6F9" stroke="#5B6678" stroke-width="1.2"/>
+<text x="1378" y="452" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="16" font-weight="600" fill="#0A0F18" text-anchor="start">plugins/&lt;name&gt;/</text>
+<text x="1378" y="476" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">one folder for each single plugin</text>
+<text x="1362" y="530" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#0A0F18" text-anchor="start">Beside each folder</text>
+<text x="1362" y="556" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">&lt;name&gt;.md entry: status, evidence,</text>
+<text x="1362" y="576" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">fingerprint of the folder, dsh range</text>
+<text x="1362" y="596" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start"></text>
+<text x="1362" y="616" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">&lt;name&gt;.stand-in.mjs: a local fake of</text>
+<text x="1362" y="636" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">the service for trials, never shipped</text>
+<text x="1362" y="656" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start"></text>
+<text x="1362" y="676" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Built into by Apps Agent, never</text>
+<text x="1362" y="696" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">committed by it: you review and commit.</text>
+<rect x="1362" y="734" width="63.199999999999996" height="28" rx="14" fill="none" stroke="#0A0F18" stroke-width="1.2"/>
+<text x="1393.6" y="753" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#0A0F18" text-anchor="middle">proven</text>
+<rect x="1435.2" y="734" width="79.6" height="28" rx="14" fill="none" stroke="#5B6678" stroke-width="1.2"/>
+<text x="1475.0" y="753" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#5B6678" text-anchor="middle">proposed</text>
+<rect x="1524.8" y="734" width="55.0" height="28" rx="14" fill="none" stroke="#5B6678" stroke-width="1.2"/>
+<text x="1552.3" y="753" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#5B6678" text-anchor="middle">stale</text>
+<rect x="1589.8" y="734" width="71.39999999999999" height="28" rx="14" fill="none" stroke="#5B6678" stroke-width="1.2"/>
+<text x="1625.5" y="753" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#5B6678" text-anchor="middle">retired</text>
+<rect x="1340" y="836" width="420" height="130" rx="10" fill="#F4F6F9" stroke="#0A0F18" stroke-width="1.6"/>
+<text x="1356" y="864" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0A0F18" text-anchor="start">GitHub remote</text>
+<text x="1356" y="888" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Fetched 3 s after the app starts, never</text>
+<text x="1356" y="907" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">merged. Your commit is the acceptance.</text>
+<text x="1356" y="926" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">Proven, pushed bundles are indexed for</text>
+<text x="1356" y="945" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#5B6678" text-anchor="start">dsh's Discover tab (library:index).</text>
+<path d="M250 480 L334 480" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)"/>
+<path class="flow" d="M250 480 L334 480" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<circle class="halo" style="animation-delay:0.0s" cx="292" cy="480" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="292" cy="480" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="292" y="485" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
+<path d="M334 525 L250 525" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)"/>
+<path class="flow" d="M334 525 L250 525" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<circle class="halo" style="animation-delay:2.4s" cx="292" cy="525" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="292" cy="525" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="292" y="530" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+<path d="M1234 680 L1340 680" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)" marker-start="url(#ah)"/>
+<path class="flow" d="M1234 680 L1340 680" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<circle class="halo" style="animation-delay:1.2s" cx="1287" cy="680" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="1287" cy="680" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="1287" y="685" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
+<path d="M1234 724 L1340 724" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)"/>
+<path class="flow" d="M1234 724 L1340 724" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<circle class="halo" style="animation-delay:3.5999999999999996s" cx="1287" cy="724" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="1287" cy="724" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="1287" y="729" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
+<path d="M1125 746 L1125 838" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)"/>
+<path class="flow" d="M1125 746 L1125 838" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<circle class="halo" style="animation-delay:4.8s" cx="1125" cy="800" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="1125" cy="800" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="1125" y="805" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">5</text>
+<path d="M930 892 L990 892" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)"/>
+<path class="flow" d="M930 892 L990 892" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<circle class="halo" style="animation-delay:6.0s" cx="960" cy="892" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="960" cy="892" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="960" y="897" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
+<path d="M1200 450 L1200 330" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)"/>
+<path class="flow" d="M1200 450 L1200 330" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<circle class="halo" style="animation-delay:7.199999999999999s" cx="1200" cy="400" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="1200" cy="400" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="1200" y="405" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">7</text>
+<path d="M1510 786 L1510 836" fill="none" stroke="#0A0F18" stroke-width="2" marker-end="url(#ah)"/>
+<path class="flow" d="M1510 786 L1510 836" fill="none" stroke="#0A0F18" stroke-width="6" stroke-linecap="round"/>
+<circle class="halo" style="animation-delay:8.4s" cx="1510" cy="811" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="1510" cy="811" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="1510" y="816" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">8</text>
+<path d="M1640 836 L1640 786" fill="none" stroke="#0A0F18" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="1658" y="816" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#5B6678" text-anchor="start">fetch</text>
+<path d="M250 880 L290 880" fill="none" stroke="#0A0F18" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<line x1="40" y1="998" x2="1760" y2="998" stroke="#C9CFD8" stroke-width="1"/>
+<text x="40" y="1030" font-family="'Space Grotesk', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" fill="#0A0F18" text-anchor="start">One build, in eight steps</text>
+<circle class="halo" style="animation-delay:0.0s" cx="54" cy="1065" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="54" cy="1065" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="54" y="1070" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
+<text x="80" y="1070" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#5B6678"><tspan font-weight="700" fill="#0A0F18">Ask.</tspan> You describe the app in Apps Agent mode.</text>
+<circle class="halo" style="animation-delay:1.2s" cx="54" cy="1109" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="54" cy="1109" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="54" y="1114" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
+<text x="80" y="1114" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#5B6678"><tspan font-weight="700" fill="#0A0F18">Reuse first.</tspan> apps_library reads the library's entries; research covers only what is missing.</text>
+<circle class="halo" style="animation-delay:2.4s" cx="54" cy="1153" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="54" cy="1153" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="54" y="1158" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+<text x="80" y="1158" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#5B6678"><tspan font-weight="700" fill="#0A0F18">Agree the plan.</tspan> The parts, 3 to 5 examples with the results you expect, and an app's screen. You say yes once.</text>
+<circle class="halo" style="animation-delay:3.5999999999999996s" cx="54" cy="1197" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="54" cy="1197" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="54" y="1202" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
+<text x="80" y="1202" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#5B6678"><tspan font-weight="700" fill="#0A0F18">Scaffold what is missing</tspan> into the library (or the working folder): connectors first, then the app.</text>
+<circle class="halo" style="animation-delay:4.8s" cx="924" cy="1065" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="924" cy="1065" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="924" y="1070" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">5</text>
+<text x="950" y="1070" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#5B6678"><tspan font-weight="700" fill="#0A0F18">Trial.</tspan> Each new bundle must pass in a throwaway dsh home; an app must also pass the evaluator's journeys.</text>
+<circle class="halo" style="animation-delay:6.0s" cx="924" cy="1109" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="924" cy="1109" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="924" y="1114" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
+<text x="950" y="1114" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#5B6678"><tspan font-weight="700" fill="#0A0F18">Twin-check.</tspan> For connectors and other reused parts, a broken copy must fail the same trial.</text>
+<circle class="halo" style="animation-delay:7.199999999999999s" cx="924" cy="1153" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="924" cy="1153" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="924" y="1158" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">7</text>
+<text x="950" y="1158" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#5B6678"><tspan font-weight="700" fill="#0A0F18">Install gate.</tspan> install_bundle is refused unless that exact folder passed, or is proven and committed.</text>
+<circle class="halo" style="animation-delay:8.4s" cx="924" cy="1197" r="21" fill="none" stroke="#0A0F18" stroke-width="2.5"/>
+<circle cx="924" cy="1197" r="14" fill="#0A0F18" stroke="#FFFFFF" stroke-width="3"/>
+<text x="924" y="1202" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">8</text>
+<text x="950" y="1202" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#5B6678"><tspan font-weight="700" fill="#0A0F18">Publish.</tspan> Apps Agent writes the entry; your commit makes a proven bundle reusable as it is.</text>
+<line x1="40" y1="1262" x2="76" y2="1262" stroke="#0A0F18" stroke-width="2"/>
+<text x="86" y="1267" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#5B6678" text-anchor="start">in the repos</text>
+<line x1="230" y1="1262" x2="266" y2="1262" stroke="#0A0F18" stroke-width="2" stroke-dasharray="6 5"/>
+<text x="276" y="1267" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#5B6678" text-anchor="start">dsh itself or outside, inferred from how the plugins use it</text>
+<text x="1760" y="1267" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#5B6678" text-anchor="end">Not everything should be AI, every time.</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTpjNmEwMjIyMS05NGM3LTQ3YjMtOTEzYi00Zjc5MTdlZTQ1NTMAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaNEpUnL5JvkxUWuHa7tlER8AAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDpkNzM1NTFmYi0wY2MyLTQxMjAtOGRjYy1lYTc0MGRhOTg3MzFscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNoqLKEza0zcPhPVtI/mh6mcAAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggTKC62R2FH5XO4MxRdaT7o5eGm992bDO34K6LZ/dNGIGkZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaNVEFo9u1JxWo0s5gnGPIn8AAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYIOSzfRyY7cQtL9DT9Zlakt/psN9G1CP0TPvfOIWtQjgYZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GaHaZmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOmM2YTAyMjIxLTk0YzctNDdiMy05MTNiLTRmNzkxN2VlNDU1My9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOjNiMTE4YTBhLTllYmMtNDYxZS1hMTM0LTFhODQ5NjI5MmM0ZHJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCBMoLrZHYUflc7gzFF1pPujl4ab33ZsM7fgrotn900YgaJjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFggtNx4TqB7LYquKWEcR5eDuhzBVA6sGWNpvkTo4Eo2U1miY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFggCfTeLzvF6/VNhdrZ9pXtIEmcNYO9aKCZ3uKOqArcsUl0Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQHGBwRllVHENKrBhvZYTSMMvXGWWnEkI8pk8p+jcNVensJnTsxE5qawiMKG+VNu+Vhy7z4voN6RJ99GUrflElqc=</c2pa:manifest></metadata></svg>

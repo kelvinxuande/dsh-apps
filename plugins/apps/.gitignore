@@ -1,0 +1,9 @@
+node_modules/
+lib/
+*.bak
+.DS_Store
+.env
+
+# Prompt tuning (optimize/): its Python environment
+.venv/
+__pycache__/

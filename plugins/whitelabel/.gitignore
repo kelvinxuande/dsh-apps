@@ -1,0 +1,5 @@
+node_modules/
+lib/
+desktop/.upstream/
+*.bak
+.DS_Store

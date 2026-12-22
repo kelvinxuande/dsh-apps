@@ -1,0 +1,20 @@
+# dsh-whitelabel bundle layer. It is applied after @deepseek-ai/dsh-base (and
+# any other bundles in the profile); your profile's own cordis.patch.yml still
+# comes after this and wins.
+
+- insert:
+    - id: whitelabel
+      name: dsh-whitelabel
+
+# Our client fills the sidebar name slot, and with brand.logo "logo.svg" the sidebar and
+# new-chat logo slots and the mark beside a running turn, from brand/brand.json and brand/logo.svg. dsh's own brand plugin is
+# switched off; with it goes the whale it draws on the empty new-chat page.
+- id: ui-brand-official
+  disabled: true
+
+# dsh's own DeepSeek provider (the API-key one, the DeepSeek row under Settings → Models) is
+# switched off: a branded app names no model vendor of its own. Other providers stay, and a
+# profile that wants DeepSeek's models sets `disabled: false` on this row in its own patch,
+# or adds DeepSeek as a custom provider.
+- id: llm-deepseek
+  disabled: true

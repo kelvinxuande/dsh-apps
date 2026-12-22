@@ -1,0 +1,10 @@
+{
+  "name": "Harness",
+  "slug": "harness",
+  "logo": "logo.svg",
+  "headline": "dsh-apps",
+  "appId": "com.yourcompany.yourproduct",
+  "homepage": "https://yourcompany.example/",
+  "contactUrl": "https://yourcompany.example/contact",
+  "copyright": "Copyright (c) 2026 Your Company"
+}

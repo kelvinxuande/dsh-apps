@@ -1,0 +1,69 @@
+{
+  "name": "dsh-whitelabel",
+  "private": true,
+  "version": "0.3.0",
+  "description": "Your name and logo in DeepSeek Harness: fills the sidebar and new-chat brand slots, and builds a renamed Desktop app",
+  "type": "module",
+  "main": "lib/index.js",
+  "files": [
+    "lib",
+    "NOTICE",
+    "cordis.patch.yml",
+    "brand"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kelvinxuande/dsh-apps.git",
+    "directory": "plugins/whitelabel"
+  },
+  "homepage": "https://github.com/kelvinxuande/dsh-apps#readme",
+  "bugs": "https://github.com/kelvinxuande/dsh-apps/issues",
+  "keywords": [
+    "dsh-plugin"
+  ],
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": ">=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "npm run typecheck && npm run build && node --test test/*.test.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "desktop": "node desktop/build-desktop.mjs",
+    "desktop:check": "node desktop/build-desktop.mjs --apply-only"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.2.2-rc.5",
+    "@types/react": "^18.3.32",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  }
+}

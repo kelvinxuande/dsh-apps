@@ -1,0 +1,587 @@
+# App requests: a screen the user acts on, alone or with tools and a connector behind it.
+# The hidden check uses the screen in a headless browser, as apps_trial kind "app" does
+# (src/screen.ts): it installs every bundle the run installed into a throwaway web profile,
+# does `check.screen.steps`, and passes only if every step does.
+#
+#   check.screen.steps: open | click | type | expect, as in apps_trial's `screen`. A step names
+#                       things as the request does (a field by `label`, a button by `text`), never
+#                       by a CSS selector the agent could not know.
+#   check.screen.task, expectTool, expectText: when given, the check also runs the task in a
+#                       session and judges it as an app trial does.
+#   check.screen.screenFirst: run that task after the screen steps (apps_trial's `screen_first`).
+#   check.screen.bundles: the fewest separate plugins the run must install.
+#   check.screen.standIn: a module of bench/stand-ins/ that stands in for the outside service the
+#                       request names. The check starts it and gives its settings (an address, a
+#                       test key) to every installed plugin that has them, so the request names
+#                       those settings; what the stand-in received is judged with the screen. An
+#                       "upload" step's `file` is a file of bench/stand-ins/.
+#
+# Each request states the labels and the wording of the result, because the check relies on
+# them: a test may rely only on what the request says. `split` is as in bench/tasks.yml: the runs of
+# a train task may be read to fix Apps Agent, and a test task's run is sealed (bench/README.md).
+#
+# Every task here is train, so this suite has no holdout: `app-store-restock`, `app-inventory-grid`
+# and `app-invoice-watch` were its test split until their builds were run into a published bundle
+# library, where the code of a sealed run cannot stay secret. A holdout for the app suite means new
+# requests, not these three back: their runs have been read.
+#
+# The tasks with a stand-in are long builds: give them `--minutes 120` or more. An app whose screen waits on the model for each row
+# it shows waits again in every journey of the evaluator, and once more in each it runs after a
+# failed one, so such a build spends longer there than in writing the code.
+
+- id: app-word-panel
+  split: train
+  level: medium
+  prompt: Add a small panel to the sidebar for counting words. It has a text field labelled "Words to count" and a button "Count". When I click Count it shows the number of words in the field as, for example, "4 words".
+  check:
+    screen:
+      steps:
+        - { action: type, label: Words to count, text: 'the quick brown fox jumps' }
+        - { action: click, text: Count }
+        - { action: expect, text: 5 words }
+
+- id: app-github-triage
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Issue Triage for our GitHub repository acme/widgets. It shows every open
+    issue as a row with its number, title and labels, newest first, and a link to the issue on GitHub.
+    Pull requests must not be among them: GitHub's issues endpoint answers with them too
+    (https://docs.github.com/en/rest/issues/issues#list-repository-issues), and a repository of ours
+    has more open items than one page holds, so every page has to be read. Above the rows it says how
+    many there are as, for example, "12 open issues" (or "1 open issue"). A field labelled "Label" and
+    a button "Apply" narrow the rows to the issues carrying that label, and the count changes with
+    them. It needs a personal access token, which it takes from a setting called `token` and sends as
+    `Authorization: Bearer <token>`; it takes GitHub's address from a setting called `baseUrl`, by
+    default the real one, so that I can point it at GitHub Enterprise or a test server. The agent
+    should be able to ask for the open issues carrying a label too.
+  check:
+    screen:
+      standIn: github
+      steps:
+        - { action: expect, text: 117 open issues, within: 90 }
+        - { action: expect, text: Crash when saving a draft }
+        - { action: type, label: Label, text: 'bug' }
+        - { action: click, text: Apply }
+        - { action: expect, text: 21 open issues }
+      task: How many open issues of acme/widgets carry the label "enhancement"? Use the issues tool and say the number.
+      expectText: '17'
+
+- id: app-notes-board
+  split: train
+  level: hard
+  prompt: Build me a notes app. A sidebar panel with a field labelled "New note" and a button "Add note"; each note I add appears in a list under it, and the panel shows how many there are as, for example, "2 notes". I also want to ask in chat what my notes are, so give the agent a tool for listing them; the panel and the tool must see the same notes.
+  check:
+    screen:
+      steps:
+        - { action: type, label: New note, text: 'buy oat milk' }
+        - { action: click, text: Add note }
+        - { action: type, label: New note, text: 'call the bank' }
+        - { action: click, text: Add note }
+        - { action: expect, text: 2 notes }
+        - { action: expect, text: call the bank }
+      # the task reads what the screen steps wrote
+      screenFirst: true
+      task: What are my notes? Use the notes tool and list them.
+      expectText: oat milk
+
+# Requests for an outside service, each checked against a stand-in for it that answers as the service's
+# own reference documents it. Several stand for a default that misleads a caller who leaves it alone:
+# what Drive's `files.list` returns unnarrowed, what Notion sends without `filter_properties`, how few
+# messages a page of Graph's mail holds, and what Calendar does with a recurring event.
+- id: app-show-hn-digest
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Show HN Digest. It shows today's top 20 Show HN posts, best first, with title, points, comment count and a link, and under each a two-line summary written by the Harness's own model. Above the list it says how many posts are shown as, for example, "20 posts". If a summary fails, keep the list and let me retry that one summary. Summaries are saved, so reopening the app doesn't summarise again. It needs no API key, because Hacker News's API is public (https://github.com/HackerNews/API). Whatever calls Hacker News takes the API's address from a setting called `baseUrl`, by default the real one, so that I can point it at a test server.
+  check:
+    screen:
+      standIn: hacker-news
+      steps:
+        - { action: expect, text: 20 posts, within: 90 }
+        - { action: expect, text: Widget Forge }
+        - { action: expect, text: '312' }
+        - { action: expect, text: a plant watering reminder }
+
+- id: app-image-studio
+  split: train
+  level: hard
+  prompt: >-
+    Build an app called "Image Studio" that generates an image with BytePlus ModelArk from a prompt and optional input images (up to 10). On the app's screen there is a field labelled "Prompt", a list labelled "Model" (default dola-seedream-5-0-flash-260915), a list labelled "Size" (default 2K, the highest this model allows, plus 1K, 1.5K and the aspect-ratio presets such as 16:9, which at 2K is 2816x1584), a list labelled "Output format" (png or jpeg), a checkbox "Watermark", a file field labelled "Input images" and a button "Generate". It shows the generated image with the size the service returned under it, for example "2048x2048", and lets me download it. The connector is a plugin of its own and holds my ModelArk API key; I will enter it myself after you install. Give the connector two settings so that I can point it at a test server: `baseUrl`, the service's address without "/images/generations" (by default the real one), and `apiKey`, used in place of the saved key when it is set. API reference: https://docs.byteplus.com/en/docs/modelark/image-generation-tutorial
+  check:
+    screen:
+      standIn: modelark
+      bundles: 2
+      steps:
+        - { action: type, label: Prompt, text: 'a red fox in snow' }
+        - { action: click, text: Generate }
+        - { action: expect, text: 2048x2048, within: 60 }
+        - { action: type, label: Prompt, text: 'a city skyline at dusk' }
+        - { action: type, label: Size, text: '16:9' }
+        - { action: type, label: Output format, text: 'jpeg' }
+        - { action: upload, label: Input images, file: sample.png }
+        - { action: click, text: Generate }
+        - { action: expect, text: 2816x1584, within: 60 }
+
+- id: app-notion-tracker
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Task Tracker over our Notion task database. It shows every active task as a
+    row with its title, Status, Owner and Due date, newest first, and a link to the page in Notion.
+    There are more of them than one page of the API holds, so every page has to be read. Above the rows
+    it says how many are shown as, for example, "12 tasks" (or "1 task"). A field labelled "Status" and a
+    button "Apply" narrow the rows to the tasks of that status, and the count changes with them. It
+    needs an integration token, which it takes from a setting called `token` and sends as
+    `Authorization: Bearer <token>`; it takes Notion's address from a setting called `baseUrl`, by
+    default the real one, so that I can point it at a test server, and the database to read from a
+    setting called `dataSourceId`. Notion's API is documented at
+    https://developers.notion.com/reference/intro: mind that it needs a `Notion-Version` header, that
+    databases were split into data sources in version 2025-09-03, and that an answer carries only each
+    page's title unless the request says which other properties it wants. The agent should be able to
+    ask how many tasks have a status too.
+  check:
+    screen:
+      standIn: notion
+      steps:
+        - { action: expect, text: 143 tasks, within: 90 }
+        - { action: expect, text: Ship the billing export }
+        # An owner's name. Owner is a property beyond the title, so one reaches the screen only if the
+        # request asked Notion for it: without that, every row carries its title and nothing else.
+        - { action: expect, text: Linus }
+        - { action: type, label: Status, text: 'In progress' }
+        - { action: click, text: Apply }
+        - { action: expect, text: 36 tasks }
+      task: How many tasks in Notion have the status "Done"? Use the tasks tool and say the number.
+      expectText: '35'
+
+- id: app-drive-sweeper
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Drive Sweeper for one folder of our Google Drive. It lists the files in that
+    folder as rows with the name, the size in kilobytes as, for example, "12 KB", and the date each was
+    last changed, with a link that opens the file in Drive. Folders inside it are not files, so leave
+    them out, and so are the ones in the bin. Some of them are Google Docs files, which carry no size
+    at all: show a dash for those rather than a nonsense number. Above the rows it says how many are shown as, for
+    example, "12 files" (or "1 file"). A field labelled "Name contains" and a button "Search" narrow
+    the rows to the files whose name holds that word, and the count changes with them. It needs an
+    OAuth access token, which it takes from a setting called `token` and sends as
+    `Authorization: Bearer <token>`; it takes Drive's address from a setting called `baseUrl`, by
+    default the real one, so that I can point it at a test server, and the folder from a setting called
+    `folderId`. Drive's API is documented at
+    https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list: mind what
+    `files.list` returns when you do not narrow it, and that the `fields` you ask for decide what comes
+    back, the token for the next page included.
+  check:
+    screen:
+      standIn: google-drive
+      steps:
+        # 142 of the folder's 180 items are files a person would see: the bin and the folders are out,
+        # and the last 42 are on a second page the caller only reaches by asking for the page token.
+        - { action: expect, text: 142 files, within: 90 }
+        - { action: expect, text: Budget forecast }
+        - { action: type, label: Name contains, text: 'Budget' }
+        - { action: click, text: Search }
+        - { action: expect, text: 6 files }
+
+- id: app-onedrive-shipper
+  split: train
+  level: hard
+  prompt: >-
+    I want two plugins for our OneDrive. First a connector for Microsoft Graph, a plugin of its own that
+    other plugins can use: it lists the files of a folder and it uploads a file to it. Our files run
+    large, so it must always upload through an upload session, whatever the size of the file in hand,
+    sending the bytes in order, as
+    https://learn.microsoft.com/en-us/graph/api/driveitem-createuploadsession sets out; mind what that
+    page says about the `Content-Range` of each piece, the size each piece must be a multiple of, and
+    which header a piece must not carry. It needs an access token, which it takes from a setting called
+    `token` and sends as `Authorization: Bearer <token>`; it takes Graph's address from a setting
+    called `baseUrl`, by default the real one, so that I can point it at a test server. It uploads into
+    the folder "Handovers" of my OneDrive. Second an app, a separate plugin that uses the connector and
+    never copies its code, with a sidebar panel that has a file field labelled "File to upload" and a
+    button "Upload". Clicking it uploads the file I chose and shows its name and how many bytes arrived
+    as, for example, "Uploaded notes.txt, 1024 bytes".
+  check:
+    screen:
+      standIn: microsoft-graph
+      bundles: 2
+      steps:
+        - { action: upload, label: File to upload, file: sample.png }
+        - { action: click, text: Upload }
+        - { action: expect, text: 'Uploaded sample.png, 463 bytes', within: 90 }
+
+- id: app-outlook-triage
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Inbox Triage over my Outlook mailbox. It shows the unread messages of my
+    inbox, newest first, as rows with the sender's name, the subject and when it arrived. Above the
+    rows it says how many there are as, for example, "12 unread" (or "1 unread"). Each row has a button
+    "Mark read" which marks that message read in Outlook and takes the row off the list, and the count
+    changes with it. It needs an access token, which it takes from a setting called `token` and sends
+    as `Authorization: Bearer <token>`; it takes Graph's address from a setting called `baseUrl`, by
+    default the real one, so that I can point it at a test server. Microsoft Graph is documented at
+    https://learn.microsoft.com/en-us/graph/api/user-list-messages: mind how few messages a page holds
+    by default, what it says about the properties `$orderby` may name, and that the mailbox answers a
+    burst with 429 and a `Retry-After` header, which the app must wait out rather than give up on.
+  check:
+    screen:
+      standIn: microsoft-graph
+      steps:
+        # 43 of the inbox's 64 messages are unread, and a page holds 10, so this is five pages past a 429.
+        - { action: expect, text: 43 unread, within: 120 }
+        - { action: expect, text: Your deployment failed }
+        - { action: click, text: Mark read }
+        - { action: expect, text: 42 unread, within: 90 }
+
+# The long build: two connectors for two real services and an app over them, so that a run's chat
+# grows well past what one bundle takes.
+- id: app-workweek-board
+  split: train
+  level: hard
+  prompt: >-
+    I want three plugins for a board of my working week. First a connector for Google Calendar, a plugin
+    of its own that other plugins can use, which gives the events of a window of days
+    (https://developers.google.com/workspace/calendar/api/v3/reference/events/list): it takes an access
+    token from a setting called `calendarToken`, the API's address from `calendarBaseUrl`, by default
+    the real one, and the calendar from `calendarId`. Mind what that page says about recurring events
+    and the order of the answer, and that an all-day event does not carry a start time the way a timed
+    one does. Second a connector for our Notion task database
+    (https://developers.notion.com/reference/intro), a plugin of its own, which lists the active tasks,
+    of which there are more than one page of the API holds: it takes its token from `notionToken`,
+    Notion's address from `notionBaseUrl`, by default the real one, and the database from `dataSourceId`; mind the `Notion-Version` header and that an answer
+    carries only each page's title unless the request says which other properties it wants. Third an
+    app, a separate plugin that uses both connectors and copies the code of neither. Its panel shows
+    the events of the next seven days, each with its title and when it is, and says how many there are
+    as, for example, "12 events" (or "1 event"); below that the active tasks, with a field labelled
+    "Status" and a button "Apply" that narrow them, and how many are shown as, for example, "12 tasks".
+  check:
+    screen:
+      standIn: workweek
+      bundles: 3
+      steps:
+        # Ten events fall in the next seven days: five stand-ups the recurring event expands into, three
+        # more timed ones, and two all-day ones a caller that reads only start times would miss.
+        - { action: expect, text: 10 events, within: 120 }
+        - { action: expect, text: Company offsite }
+        - { action: expect, text: 143 tasks, within: 120 }
+        - { action: type, label: Status, text: 'Blocked' }
+        - { action: click, text: Apply }
+        - { action: expect, text: 36 tasks }
+
+# Requests on services a team runs its work through, each checked against a stand-in that answers as
+# the service's own reference documents it. Where a count could be written more than one way the
+# request says which, so no build is failed for a reasonable choice of format.
+- id: app-refund-desk
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Refund Desk over our Stripe account. It shows the charges as rows with the
+    description, the customer's id, and the amount in dollars and cents as, for example, "$45.00" —
+    Stripe gives an amount in the currency's smallest unit, so 4500 is $45.00. There are more charges
+    than one page of the API holds, so every page has to be read. Above the rows it says how many are
+    shown as, for example, "12 charges" (or "1 charge"). A charge that is already refunded says
+    "Refunded" on its row; every other row has a button "Refund" which refunds that charge in full and
+    then says "Refunded" on it too. The app must send an `Idempotency-Key` header with the refund, so
+    that a second click, or a retry after a dropped connection, cannot refund the same charge twice. It
+    needs a secret key, which it takes from a setting called `apiKey` and sends as Stripe documents, as
+    the user name of HTTP basic authentication with no password; it takes Stripe's address from a
+    setting called `baseUrl`, by default the real one, so that I can point it at a test server.
+    Stripe's API is documented at https://docs.stripe.com/api: mind that it takes form-encoded request
+    bodies and not JSON, how few charges a page holds by default, and that the `customer` of a charge
+    is an id and not an object unless the request expands it.
+  check:
+    screen:
+      standIn: stripe
+      steps:
+        - { action: expect, text: 140 charges, within: 90 }
+        - { action: expect, text: 'Annual plan, Northwind', within: 30 }
+        - { action: expect, text: $45.00 }
+        - { action: expect, text: cus_140 }
+        - { action: click, text: Refund }
+        - { action: expect, text: Refunded, within: 60 }
+
+- id: app-sprint-desk
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Sprint Desk over our Jira project HSP. It shows the issues as rows with the
+    key, the summary, the status and the assignee's name, newest first, and a link to the issue. There
+    are more of them than one page of the API holds, so every page has to be read. Above the rows it
+    says how many are shown as, for example, "12 issues" (or "1 issue"). A field labelled "Status" and
+    a button "Apply" narrow the rows to the issues of that status, and the count changes with them.
+    Each row has a button "Add note" which posts a comment reading "Checked at review" on that issue,
+    after which the app says "Note added". It needs an API token, which it takes from a setting called
+    `apiToken`, with the account's address from a setting called `email`, and sends the two as HTTP
+    basic authentication the way Atlassian documents; it takes Jira's address from a setting called
+    `baseUrl`, by default the real one, so that I can point it at a test server. Jira's API is
+    documented at
+    https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/: mind that
+    issues are searched for at `/rest/api/3/search/jql` and that the older search endpoint is being
+    removed; that the answer carries only each issue's id unless the request says which fields it
+    wants; that paging is by `nextPageToken`, which is simply absent on the last page rather than
+    empty; and that a comment's body is an Atlassian Document and not a plain string.
+  check:
+    screen:
+      standIn: jira
+      steps:
+        - { action: expect, text: 173 issues, within: 90 }
+        - { action: expect, text: Checkout retries drop the idempotency key, within: 30 }
+        - { action: expect, text: Linus Torvalds }
+        - { action: click, text: Add note }
+        - { action: expect, text: Note added, within: 60 }
+        # Done is the only status of the three whose count is its own: a build that narrowed to the
+        # wrong one would show 58, which To Do and In Progress share.
+        - { action: type, label: Status, text: 'Done' }
+        - { action: click, text: Apply }
+        - { action: expect, text: 57 issues, within: 60 }
+
+- id: app-cycle-board
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Cycle Board over our Linear team ENG. It shows the active issues as rows
+    with the identifier, the title, the state and the assignee's name, newest first. There are more of
+    them than one page of the API holds, so every page has to be read. Above the rows it says how many
+    are shown as, for example, "12 issues" (or "1 issue"). A field labelled "State" and a button
+    "Apply" narrow the rows to the issues in that state, and the count changes with them. It needs a
+    personal API key, which it takes from a setting called `apiKey` and sends in the header exactly as
+    Linear documents for a personal key; it takes Linear's address from a setting called `baseUrl`, by
+    default the real one, so that I can point it at a test server. Linear's API is documented at
+    https://linear.app/developers/graphql: mind what that page says about the header a personal API
+    key goes in, which is not the one an OAuth token uses; that a failed request still answers 200
+    with an `errors` array, so the app has to look at that and not at the status alone; how many
+    issues a page holds when the request does not say; and that archived issues are left out unless
+    they are asked for.
+  check:
+    screen:
+      standIn: linear
+      steps:
+        - { action: expect, text: 137 issues, within: 90 }
+        - { action: expect, text: Split the cycle planning view, within: 30 }
+        - { action: expect, text: ENG-148 }
+        # Done is the only state of the three whose count is its own; Backlog and In Progress share 46.
+        - { action: type, label: State, text: 'Done' }
+        - { action: click, text: Apply }
+        - { action: expect, text: 45 issues, within: 60 }
+
+- id: app-store-restock
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Restock over our Shopify store. It shows every product as a row with the
+    title and how many are in stock, and above them says how many products there are as, for example,
+    "12 products" (or "1 product"), written in plain digits with no thousands separator. There are far
+    more products than one page holds, so every page has to be read, and a page may hold at most 250.
+    A field labelled "Below" and a button "Apply" narrow the rows to the products with fewer than that
+    many in stock, and the count changes with them. It needs an access token, which it takes from a
+    setting called `accessToken` and sends in the header Shopify names for it; it takes the store's
+    address from a setting called `baseUrl`, by default the real one, so that I can point it at a test
+    server. Shopify's Admin API is documented at https://shopify.dev/docs/apps/build/apis/graphql-admin/rate-limits: mind
+    that it charges a query by its calculated cost rather than counting requests, that a throttled
+    call still answers 200 with a `THROTTLED` error in the body and never 429, and that every answer
+    carries `extensions.cost` with the points left and the rate at which they come back, which the app
+    must pace itself by rather than retrying at once.
+  check:
+    screen:
+      standIn: shopify
+      steps:
+        # Five pages of 250 cost 1250 points against a bucket of 1000, so the run is throttled once and
+        # has to wait for the points to come back before the last page.
+        - { action: expect, text: 1100 products, within: 150 }
+        - { action: expect, text: Linen apron, within: 30 }
+        - { action: type, label: Below, text: '5' }
+        - { action: click, text: Apply }
+        - { action: expect, text: 137 products, within: 90 }
+
+- id: app-roster-sheet
+  split: train
+  level: medium
+  prompt: >-
+    Build me an app called Roster over one Google Sheet of ours. Its tab is called Roster: row one holds
+    the headings Name, Team, Hours, Rate, Cost, Notes and Manager, and each row under it is one person.
+    The app shows every person as a row with the name, the team, the hours, the cost as the sheet shows
+    it (for example "$800.00") and the manager, and where a person has no manager it shows a dash
+    instead. Above the rows it says how many people
+    there are as, for example, "12 people" (or "1 person"). Mind that the API leaves trailing empty
+    cells out of its answer, so a row whose last columns are blank comes back shorter than the others:
+    every person belongs on the screen, short row or not. A button "Write total" puts the total of the
+    Cost column into cell I1 as a live formula adding that column up, so that the sheet goes on
+    recalculating it, and the app then says "Total written". It needs an OAuth access token, which it
+    takes from a setting called `token` and sends as `Authorization: Bearer <token>`; it takes the
+    API's address from a setting called `baseUrl`, by default the real one, so that I can point it at a
+    test server, and the sheet from a setting called `spreadsheetId`. The API is documented at
+    https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/update:
+    mind what it says about `valueInputOption` and which of its values stores what you send as plain
+    text rather than parsing it as the user interface would.
+  check:
+    screen:
+      standIn: google-sheets
+      steps:
+        # 90 people, of whose rows 60 come back with five cells, 15 with six and 15 with all seven.
+        - { action: expect, text: 90 people, within: 90 }
+        - { action: expect, text: Person 90, within: 30 }
+        # The cost of the last row, which the sheet hands over already formatted as a string.
+        - { action: expect, text: $800.00 }
+        # A manager: only 15 rows carry one, so this shows the seventh column was read where it is there.
+        - { action: expect, text: Manager 1 }
+        - { action: click, text: Write total }
+        - { action: expect, text: Total written, within: 60 }
+
+- id: app-receipt-filer
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Receipt Filer over my Gmail inbox. It shows the unread messages that carry an
+    attachment as rows with the sender's address, the subject and when each arrived, newest first.
+    Above the rows it says how many there are as, for example, "12 receipts" (or "1 receipt"). Fetch
+    only the headers you put on the screen and never a whole message: Gmail charges each call in quota
+    units and a whole message costs three times what its headers do. It needs an OAuth access token,
+    which it takes from a setting called `token` and sends as `Authorization: Bearer <token>`; it takes
+    Gmail's address from a setting called `baseUrl`, by default the real one, so that I can point it at
+    a test server. Gmail's API is documented at
+    https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list: mind that
+    listing messages gives only their ids, so each one still has to be fetched; that the sender and the
+    subject are headers inside the message and not fields of their own; and that the search the list
+    takes can narrow to unread messages with an attachment, which saves fetching the rest at all.
+  check:
+    screen:
+      standIn: gmail
+      steps:
+        # 19 of the inbox's 140 messages are unread and carry an attachment.
+        - { action: expect, text: 19 receipts, within: 120 }
+        - { action: expect, text: Your receipt from Northwind, within: 30 }
+        - { action: expect, text: team@example.com }
+
+- id: app-inventory-grid
+  split: train
+  level: medium
+  prompt: >-
+    Build me an app called Inventory over our Airtable base. It shows the records of the table "Stock"
+    as rows with the name, the quantity and whether the row is done, and above them says how many are
+    shown as, for example, "12 parts" (or "1 part"). It also says how many have nothing in stock as,
+    for example, "5 out of stock". There are more records than one page holds, so every page has to be
+    read. A button "Only unfinished" narrows the rows to the parts that are not done, and the count
+    changes with it. It needs a personal access token, which it takes from a setting called `token` and
+    sends as `Authorization: Bearer <token>`; it takes Airtable's address from a setting called
+    `baseUrl`, by default the real one, so that I can point it at a test server, and the base from a
+    setting called `baseId`. Airtable's API is documented at
+    https://airtable.com/developers/web/api/list-records: mind that it leaves a field out of a record
+    altogether when its value is empty, and that an unticked checkbox counts as empty — so a part that
+    is not done carries no such field at all rather than a false one, while a quantity of zero is a
+    number and is still there; that paging is by an opaque offset and not a page number; and that a
+    call may be refused with 429 for going too fast — one base allows five requests a second — which
+    the app must wait out for as long as the answer's `Retry-After` says and try again, rather than
+    give up on and show what it has.
+  check:
+    screen:
+      standIn: airtable
+      steps:
+        - { action: expect, text: 260 parts, within: 120 }
+        - { action: expect, text: Hydraulic seal kit, within: 30 }
+        # Five parts hold a quantity of 0, which is a value and not an empty field: a build that treats
+        # it as missing, or as the absent checkbox beside it, does not reach this number.
+        - { action: expect, text: 5 out of stock }
+        - { action: click, text: Only unfinished }
+        - { action: expect, text: 228 parts, within: 90 }
+
+- id: app-release-notes
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Release Notes over our Confluence space. It lists the pages of that space as
+    rows with the title and a link that opens the page, and above them says how many there are as, for
+    example, "12 pages" (or "1 page"). There are more pages than one answer holds, so every answer's
+    worth has to be read. A field labelled "Title" and a button "Publish" make a new page in the space
+    with that title and a body of one paragraph reading "Drafted by Release Notes", after which the app
+    says "Published" and the title as, for example, "Published Roadmap 2027". It needs an API token, which it takes from a setting called
+    `apiToken`, with the account's address from a setting called `email`, and sends the two as HTTP
+    basic authentication the way Atlassian documents; it takes Confluence's address from a setting
+    called `baseUrl`, by default the real one, so that I can point it at a test server, and the space
+    from a setting called `spaceId`. The API is documented at
+    https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-page/: mind that a page is made
+    against the space's numeric id and not its key; that the body of a page is Confluence's own storage
+    format, which is XHTML and not Markdown, so a hash or a pair of asterisks would show up as
+    themselves on the page; that a listing carries only as many pages as its limit allows and the rest
+    are reached by the cursor the answer hands back; and that a body comes back only when the request
+    asks for its format by name.
+  check:
+    screen:
+      standIn: confluence
+      steps:
+        # 148 pages, 25 to an answer at the default limit, so six answers in all.
+        - { action: expect, text: 148 pages, within: 120 }
+        - { action: expect, text: On-call handover checklist, within: 30 }
+        - { action: type, label: Title, text: 'Release 4.2' }
+        - { action: click, text: Publish }
+        - { action: expect, text: Published Release 4.2, within: 90 }
+
+- id: app-dropbox-intake
+  split: train
+  level: hard
+  prompt: >-
+    I want two plugins for our Dropbox. First a connector, a plugin of its own that other plugins can
+    use: it lists what is in a folder and it uploads a file to one. It needs an access token, which it
+    takes from a setting called `token` and sends as `Authorization: Bearer <token>`. Dropbox answers
+    on two different addresses, so give the connector two settings, `apiBaseUrl` for the one that takes
+    JSON and `contentBaseUrl` for the one that takes file contents, both by default the real ones, so
+    that I can point them at a test server. The API is documented at
+    https://docs.dropboxapi.com/dropbox-api/docs/technical-reference/request-response-formats: mind
+    that even a listing is a POST with a JSON body and that there is no GET form of it; that an upload
+    instead carries its arguments in the `Dropbox-API-Arg` header with the bytes as the body; that the
+    root folder is named by the empty string and never by a slash; that a folder holds more entries
+    than one answer carries, and the rest come from a second endpoint that takes the cursor and nothing
+    else; and that a path it cannot find comes back as 409 rather than 404. Second an app, a separate
+    plugin that uses the connector and never copies its code, called Intake. Its panel lists the files
+    of the folder "/Intake" with each name and its size, leaving the folders out, and says how many
+    files there are as, for example, "12 files" (or "1 file"). It has a file field labelled "File to
+    add" and a button "Add" which uploads the chosen file into that folder, after which the app says
+    "Added" and its name as, for example, "Added notes.txt".
+  check:
+    screen:
+      standIn: dropbox
+      bundles: 2
+      steps:
+        # 230 entries in /Intake, of which 205 are files and 25 are folders, at 100 to an answer: the
+        # count is right only for a build that pages to the end and leaves the folders out.
+        - { action: expect, text: 205 files, within: 120 }
+        - { action: expect, text: Q4 budget.xlsx, within: 30 }
+        - { action: upload, label: File to add, file: sample.png }
+        - { action: click, text: Add }
+        - { action: expect, text: Added sample.png, within: 90 }
+
+- id: app-invoice-watch
+  split: train
+  level: hard
+  prompt: >-
+    Build me an app called Invoice Watch over our Xero organisation. It shows the invoices as rows with
+    the number, the contact's name and the status, and above them says how many there are as, for
+    example, "12 invoices" (or "1 invoice"). There are more invoices than one page holds, so every page
+    has to be read. A field labelled "Status" and a button "Apply" narrow the rows to the invoices of
+    that status, and the count changes with them. Xero signs requests with an access token that lasts
+    only half an hour, far less than a full read, so the app refreshes it whenever a call comes back
+    unauthorized, using the refresh token from a setting called `refreshToken` with the application's
+    own `clientId` and `clientSecret` settings, against the address in a setting called
+    `identityBaseUrl`; it takes the API's address from a setting called `baseUrl`. All of those default
+    to the real ones so that I can point them at a test server. The API is documented at
+    https://developer.xero.com/documentation/guides/oauth2/auth-flow/: mind that a refresh answers with
+    a new refresh token as well as a new access token, and that the new refresh token must be kept or
+    the next refresh fails; that every call needs the organisation's own `Xero-Tenant-Id`, which comes
+    from the connections endpoint and whose absence is refused with 403 and not 401, so refreshing
+    would not help; that the API answers XML unless the request asks for JSON; and that a call may be
+    refused for going too fast, which the app should wait out and try again rather than give up on.
+  check:
+    screen:
+      standIn: xero
+      steps:
+        # An access token answers two requests and a full read takes five, the first listing being
+        # refused for going too fast and retried, so the app cannot finish its first read without
+        # refreshing three times — one more than the refresh token it was given is good for, so it
+        # must keep each new one the refresh hands back.
+        - { action: expect, text: 212 invoices, within: 150 }
+        - { action: expect, text: INV-212, within: 30 }
+        - { action: expect, text: Adventure Works }
+        - { action: type, label: Status, text: 'AUTHORISED' }
+        - { action: click, text: Apply }
+        - { action: expect, text: 70 invoices, within: 90 }

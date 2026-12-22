@@ -1,0 +1,4 @@
+# Price format: one host plugin row. Applied after dsh's own bundles; the user's profile patch still wins.
+- insert:
+    - id: price-format
+      name: 'price-format'

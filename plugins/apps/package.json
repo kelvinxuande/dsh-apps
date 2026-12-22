@@ -1,0 +1,91 @@
+{
+  "name": "dsh-apps",
+  "private": true,
+  "version": "0.3.0",
+  "description": "Apps Agent: a builder mode for DeepSeek Harness. Not everything should be AI, every time: it installs only what passed a trial, and reuses what was proven instead of generating it again.",
+  "type": "module",
+  "main": "lib/index.js",
+  "files": [
+    "lib",
+    "NOTICE",
+    "client",
+    "cordis.patch.yml",
+    "preset",
+    "playbook",
+    "icons",
+    "integrations",
+    "upstream",
+    "prompts.yml",
+    "docs"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kelvinxuande/dsh-apps.git",
+    "directory": "plugins/apps"
+  },
+  "homepage": "https://github.com/kelvinxuande/dsh-apps#readme",
+  "bugs": "https://github.com/kelvinxuande/dsh-apps/issues",
+  "keywords": [
+    "dsh-plugin"
+  ],
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": ">=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "upstream": "node scripts/refresh-upstream.mjs",
+    "upstream:refresh": "node scripts/refresh-upstream.mjs --refresh",
+    "test": "npm run typecheck && npm run build && node --test --test-force-exit --test-timeout=600000 test/*.test.mjs",
+    "watch": "tsc -p tsconfig.json --watch --preserveWatchOutput",
+    "e2e": "node scripts/e2e.mjs",
+    "bench": "node bench/bench.mjs",
+    "recipes": "npm run build && node scripts/recipes.mjs",
+    "library:index": "node scripts/library-index.mjs",
+    "integrations:index": "npm run build && node scripts/integrations-index.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
+    "yaml": "2.9.1"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-plugin-market-index": "0.2.2-rc.5",
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./mode": {
+      "types": "./lib/mode.d.ts",
+      "default": "./lib/mode.js"
+    },
+    "./compact": {
+      "types": "./lib/compact.d.ts",
+      "default": "./lib/compact.js"
+    },
+    "./client": "./client/apps.js",
+    "./package.json": "./package.json"
+  }
+}

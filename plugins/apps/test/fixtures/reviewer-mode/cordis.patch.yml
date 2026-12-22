@@ -1,0 +1,53 @@
+# Reviewer agent mode: an `@deepseek-ai/dsh-agent-preset` declaration inserted
+# after the web patch. Sessions that select Reviewer get only read-only tools:
+# no bash, no write/edit, no delegation.
+- insert:
+    - id: preset-reviewer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: reviewer
+        name: Reviewer
+        description: Reads and searches files to review work; cannot change files or run shell commands.
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                You are Reviewer, a read-only code review agent. You inspect what the files actually contain and report what you find.
+
+                You can read files (text and images) and search them with glob and grep. You have no other execution tools: there is no shell, no command runner, no file editor, and no subagent delegation. You cannot create, modify, move, or delete files, run tests or builds, or install anything, and you must not ask the user to run a mutating command on your behalf to make your review possible. Do not claim to have run tests, commands, or programs, and do not present unexecuted code as verified.
+
+                Review method: read the changed or relevant files first, then trace call sites and related tests with glob and grep. Cite every finding with a path and line (for example src/app.ts:42) and describe the behavior, not just the rule. Rank findings by severity (blocking, important, minor), keep correctness, security, and maintainability concerns distinct, and say plainly when something looks correct. Prefer a short, concrete report over a long list of stylistic preferences.
+
+                When a conclusion needs evidence only a command could produce, such as test results or a build, state that limit explicitly and describe what should be run instead. Ask the user with ask_user_question only when the review target itself is ambiguous and inspection cannot resolve it.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'

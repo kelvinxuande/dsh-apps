@@ -1,0 +1,43 @@
+dsh-apps
+Copyright 2026 kelvinxuande
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes third-party material under its own license:
+
+- plugins/apps/bench/tasks-tool-genesis.yml: requirements, tool definitions
+  and recorded unit tests from the Tool-Genesis benchmark
+  (https://github.com/Tool-Genesis/Tool-Genesis), Apache License, Version
+  2.0; the file's header names the commit. The scoring in
+  plugins/apps/bench/tool-genesis/score.mjs follows that project's. See
+  plugins/apps/bench/tool-genesis/LICENSE.
+- plugins/apps/upstream/cordis.preset.yml: a copy of the Creator preset of
+  DeepSeek Harness (https://github.com/deepseek-ai/deepseek-harness),
+  Copyright (c) 2026 DeepSeek, MIT License. Apps Agent's mode is built from it.
+- plugins/apps/playbook/apps-playbook/guides/screens.md: in part rewritten
+  from Google's Modern Web Guidance
+  (https://github.com/GoogleChrome/modern-web-guidance), guide content under
+  CC BY 4.0; and from Vercel's Web Interface Guidelines
+  (https://github.com/vercel-labs/web-interface-guidelines), MIT License. Four
+  ideas are taken, in the guide's own words, from Anthropic's frontend-design
+  skill (https://github.com/anthropics/skills), Apache License, Version 2.0.
+  The file's frontmatter names what was used from each.
+- plugins/apps/playbook/apps-playbook/guides/look.md: in part rewritten from Google's
+  Modern Web Guidance, guide content under CC BY 4.0, with ideas taken, in the
+  guide's own words, from Anthropic's frontend-design skill, Apache License,
+  Version 2.0 (both as above). The file's frontmatter names what was used.
+- plugins/apps/icons/glyphs.json: glyphs of the Lucide icon set, version
+  1.88.0 (https://lucide.dev), Copyright (c) 2026 Lucide Icons and
+  Contributors, ISC License; some are derived from Feather, Copyright (c)
+  2013-present Cole Bemis, MIT License. See plugins/apps/icons/LICENSE.
+
+The outside services that the benchmark's mocks stand in for
+(plugins/apps/bench/integration/ and plugins/apps/bench/stand-ins/) are
+their owners'. Each mock is written for
+the benchmark from the service's public documentation, and no service's owner
+is affiliated with or endorses this project.
+
+DeepSeek Harness, which these plugins extend, is a separate project under its
+own license. Apart from the preset named above it is not included in this
+repository. This project is not affiliated with or endorsed by DeepSeek;
+"DeepSeek" and "DeepSeek Harness" are DeepSeek's trademarks.

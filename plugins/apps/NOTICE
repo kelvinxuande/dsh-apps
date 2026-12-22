@@ -1,0 +1,36 @@
+dsh-apps
+Copyright 2026 kelvinxuande
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes third-party material under its own license:
+
+- upstream/cordis.preset.yml: a copy of the Creator preset of DeepSeek Harness
+  (https://github.com/deepseek-ai/deepseek-harness), Copyright (c) 2026
+  DeepSeek, MIT License. Apps Agent's mode is built from it.
+- playbook/apps-playbook/guides/screens.md: in part rewritten from Google's
+  Modern Web Guidance (https://github.com/GoogleChrome/modern-web-guidance),
+  guide content under CC BY 4.0; and from Vercel's Web Interface Guidelines
+  (https://github.com/vercel-labs/web-interface-guidelines), MIT License. Four
+  ideas are taken, in the guide's own words, from Anthropic's frontend-design
+  skill (https://github.com/anthropics/skills), Apache License, Version 2.0.
+  The file's frontmatter names what was used from each.
+- playbook/apps-playbook/guides/look.md: in part rewritten from Google's
+  Modern Web Guidance, guide content under CC BY 4.0, with ideas taken, in the
+  guide's own words, from Anthropic's frontend-design skill, Apache License,
+  Version 2.0 (both as above). The file's frontmatter names what was used.
+- icons/glyphs.json: glyphs of the Lucide icon set, version 1.88.0
+  (https://lucide.dev), Copyright (c) 2026 Lucide Icons and Contributors, ISC
+  License; some are derived from Feather, Copyright (c) 2013-present Cole
+  Bemis, MIT License. See icons/LICENSE. An app Apps Agent builds with one of them
+  carries that glyph in its own icon.
+
+integrations/index.json names the folders and files of integrations in two
+other projects, at a fixed commit of each, so that research can read them where
+they are: Activepieces (https://github.com/activepieces/activepieces), MIT
+License outside its enterprise folders, and n8n (https://github.com/n8n-io/n8n),
+Sustainable Use License. It holds their names and file paths, none of their
+code, and Apps Agent copies none of their code into what it builds.
+
+This project is not affiliated with or endorsed by DeepSeek. "DeepSeek" and
+"DeepSeek Harness" are DeepSeek's trademarks.

@@ -1,0 +1,3 @@
+- insert:
+    - id: slack-log-token
+      name: 'slack-log-token'

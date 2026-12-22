@@ -1,0 +1,7 @@
+# dsh-apps bundle layer: one row, the host plugin. It registers the Apps Agent mode itself at
+# start, built from Creator's live preset plus preset/mode.yml, so there is no preset row here
+# and nothing overrides Creator. Turning this row off removes the mode.
+
+- insert:
+    - id: dsh-apps
+      name: dsh-apps

@@ -1,0 +1,29 @@
+# Build output and dependencies of anything in this repo. Each plugin also has its own
+# .gitignore, so it stays self-contained if it moves to a repository of its own.
+node_modules/
+lib/
+*.bak
+.DS_Store
+
+# Local secrets (API keys); never commit
+.env
+
+# Your own words that scripts/check-public.mjs must refuse (an employer, a machine name)
+.check-public-words
+
+# An agent's local settings
+.claude/
+
+# benchmarks/ is a local folder, not part of the repository: Apps Agent's benchmark tooling writes its
+# runs there and reads its keys from there (plugins/apps/bench/README.md). None of it is
+# published.
+benchmarks/
+
+# Skills: ~/.dsh/skills links to skills/, so a skill of your own lands here too. Only the
+# repository's own are tracked; add a line for each (docs/development.md, Day to day).
+skills/*
+!skills/dsh-apps-repo/
+
+# Your own dsh settings (models, folders, what Apps Agent installed): profiles/example/ is the tracked start.
+profiles/*
+!profiles/example/

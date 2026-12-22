@@ -1,0 +1,7 @@
+#!/bin/sh
+# Refuse a commit when a tracked file holds a private detail: a home folder, a model endpoint
+# ID of somebody's account, a key, a private e-mail address (scripts/check-public.mjs); or when a
+# doc names what is not in the tree, or tells a story in place of what is true now (scripts/check-docs.mjs).
+# Skip once with: git commit --no-verify
+node scripts/check-public.mjs || { echo "pre-commit: the commit was refused (see above); move the detail out of the file" >&2; exit 1; }
+node scripts/check-docs.mjs || { echo "pre-commit: the commit was refused (see above); fix the doc or the tree" >&2; exit 1; }

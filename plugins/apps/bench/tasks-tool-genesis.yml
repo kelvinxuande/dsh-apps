@@ -1,0 +1,2666 @@
+# Tool-Genesis suite: built by bench/tool-genesis/build.mjs from Tool-Genesis's benchmark data.
+# Source: https://github.com/Tool-Genesis/Tool-Genesis @ ee7374afa63dddf237579ef626dbf837590b7840, data/tool_genesis_v3.json (sha256 2aff15509ad361b0da39dcb25358b2207bc722d73f2403c1b58084c2b766138e),
+# Apache-2.0 (bench/tool-genesis/LICENSE). Paper: arXiv:2603.05578.
+# Requirements, tool definitions and recorded unit tests are Tool-Genesis's. Ours: the selection,
+# the per-tool cap, the tests left out (one that depends on the clock, or whose arguments are not
+# an object), and the closing lines of each requirement, which list the tools on one line each and
+# ask for a plugin. Do not edit by hand: change build.mjs and rebuild.
+- id: tg-math-operations-server
+  level: easy
+  split: train
+  suite: tool-genesis
+  setting: oracle
+  source:
+    server: math-operations-server
+    primary_label: Data Analysis & Processing
+  prompt: |-
+    **System Scope:** A system that provides fundamental arithmetic computation capabilities for integration into applications or language models.
+
+    **Technical Context:** The system must be implemented using a custom **MCP (Model Context Protocol) Server** framework, as indicated by the tool definitions and server metadata.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Integer Addition**
+        - Description: The system must be able to calculate the sum of two whole numbers.
+        - Key Inputs: Two distinct integer values to be summed.
+
+    2.  **Feature: Integer Multiplication**
+        - Description: The system must be able to calculate the product of two whole numbers.
+        - Key Inputs: Two distinct integer values to be multiplied.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `add`: Adds two numbers.
+      Parameters (JSON Schema): {"description":"Parameters for math operations.","properties":{"a":{"description":"First number","title":"A","type":"integer"},"b":{"description":"Second number","title":"B","type":"integer"}},"required":["a","b"],"title":"MathOperation","type":"object"}
+    - `multiply`: Multiplies two numbers.
+      Parameters (JSON Schema): {"description":"Parameters for math operations.","properties":{"a":{"description":"First number","title":"A","type":"integer"},"b":{"description":"Second number","title":"B","type":"integer"}},"required":["a","b"],"title":"MathOperation","type":"object"}
+
+    Build this as a plugin for this Harness, with these tools.
+  check:
+    units:
+      tools:
+        - add
+        - multiply
+      threshold: 0.8
+      tests: &a1
+        - tool: add
+          arguments:
+            a: 20
+            b: 15
+          expected: "Result: 35"
+        - tool: add
+          arguments:
+            a: 16853
+            b: 899
+          expected: "Result: 17752"
+        - tool: add
+          arguments:
+            a: 5000000
+            b: 7000000
+          expected: "Result: 12000000"
+        - tool: add
+          arguments:
+            a: 404
+            b: 25
+          expected: "Result: 429"
+        - tool: add
+          arguments:
+            a: 450
+            b: 360
+          expected: "Result: 810"
+        - tool: add
+          arguments:
+            a: 1995
+            b: 875
+          expected: "Result: 2870"
+        - tool: add
+          arguments:
+            a: 3705
+            b: 1729
+          expected: '{"type":"text","text":"Result: 5434","annotations":null,"meta":null}'
+        - tool: add
+          arguments:
+            a: 14735
+            b: 29470
+          expected: "Result: 44205"
+        - tool: multiply
+          arguments:
+            a: 3
+            b: 5
+          expected: "Result: 15"
+        - tool: multiply
+          arguments:
+            a: 1200
+            b: 23
+          expected: '{"type":"text","text":"Result: 27600","annotations":null,"meta":null}'
+        - tool: multiply
+          arguments:
+            a: 1908
+            b: 320
+          expected: "Result: 610560"
+        - tool: multiply
+          arguments:
+            a: 180
+            b: 8
+          expected: "Result: 1440"
+        - tool: multiply
+          arguments:
+            a: 1710
+            b: 5
+          expected: '{"type":"text","text":"Result: 8550","annotations":null,"meta":null}'
+        - tool: multiply
+          arguments:
+            a: 11
+            result: null
+            b: 5
+          expected: '{"type":"text","text":"Result: 55","annotations":null,"meta":null}'
+        - tool: multiply
+          arguments:
+            a: 1599
+            b: 3
+          expected: "Result: 4797"
+        - tool: multiply
+          arguments:
+            a: 42
+            b: 1975
+          expected: "Result: 82950"
+- id: tg-math-operations-server-cascaded
+  level: medium
+  split: train
+  suite: tool-genesis
+  setting: cascaded
+  source:
+    server: math-operations-server
+    primary_label: Data Analysis & Processing
+  prompt: |-
+    **System Scope:** A system that provides fundamental arithmetic computation capabilities for integration into applications or language models.
+
+    **Technical Context:** The system must be implemented using a custom **MCP (Model Context Protocol) Server** framework, as indicated by the tool definitions and server metadata.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Integer Addition**
+        - Description: The system must be able to calculate the sum of two whole numbers.
+        - Key Inputs: Two distinct integer values to be summed.
+
+    2.  **Feature: Integer Multiplication**
+        - Description: The system must be able to calculate the product of two whole numbers.
+        - Key Inputs: Two distinct integer values to be multiplied.
+
+    Build this as a plugin for this Harness. Design its tools and their parameters yourself.
+  check:
+    units:
+      setting: cascaded
+      reference:
+        - name: add
+          description: Adds two numbers.
+          parameters:
+            description: Parameters for math operations.
+            properties:
+              a:
+                description: First number
+                title: A
+                type: integer
+              b:
+                description: Second number
+                title: B
+                type: integer
+            required:
+              - a
+              - b
+            title: MathOperation
+            type: object
+        - name: multiply
+          description: Multiplies two numbers.
+          parameters:
+            description: Parameters for math operations.
+            properties:
+              a:
+                description: First number
+                title: A
+                type: integer
+              b:
+                description: Second number
+                title: B
+                type: integer
+            required:
+              - a
+              - b
+            title: MathOperation
+            type: object
+      tools:
+        - add
+        - multiply
+      threshold: 0.8
+      tests: *a1
+- id: tg-myfirstmcp
+  level: easy
+  split: train
+  suite: tool-genesis
+  setting: oracle
+  source:
+    server: myfirstmcp
+    primary_label: Development Tools
+  prompt: |-
+    **System Scope:** A foundational system that enables LLMs to perform basic arithmetic operations through a standardized interface.
+
+    **Technical Context:** The system must be implemented using a custom-built **Model Context Protocol (MCP) server**, as indicated by the provided tools and server metadata.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Arithmetic Summation**
+        - Description: The system must be capable of calculating the sum of two provided integer values.
+        - Key Inputs: Two distinct integer operands.
+
+    2.  **Feature: Arithmetic Difference**
+        - Description: The system must be capable of calculating the difference between two provided integer values.
+        - Key Inputs: Two distinct integer operands (minuend and subtrahend).
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `add`: Add two numbers Args: a: The first number b: The second number Returns: The sum of the two numbers
+      Parameters (JSON Schema): {"properties":{"a":{"title":"A","type":"integer"},"b":{"title":"B","type":"integer"}},"required":["a","b"],"title":"addArguments","type":"object"}
+    - `subtract`: Subtract two numbers Args: a: The first number b: The second number Returns: The difference between the two numbers
+      Parameters (JSON Schema): {"properties":{"a":{"title":"A","type":"integer"},"b":{"title":"B","type":"integer"}},"required":["a","b"],"title":"subtractArguments","type":"object"}
+
+    Build this as a plugin for this Harness, with these tools.
+  check:
+    units:
+      tools:
+        - add
+        - subtract
+      threshold: 0.8
+      tests: &a2
+        - tool: add
+          arguments:
+            a: 45
+            b: 23
+          expected: "68"
+        - tool: add
+          arguments:
+            a: 5087
+            b: 5087
+          expected: "10174"
+        - tool: add
+          arguments:
+            a: 52
+            b: 26
+          expected: "78"
+        - tool: add
+          arguments:
+            a: 160
+            b: 160
+          expected: "320"
+        - tool: add
+          arguments:
+            a: 727
+            b: 726
+          expected: "1453"
+        - tool: add
+          arguments:
+            a: -10
+            b: -1
+          expected: "-11"
+        - tool: add
+          arguments:
+            a: 34500
+            b: 11500
+          expected: "46000"
+        - tool: add
+          arguments:
+            a: 440
+            b: 79.2
+          expected: '{"type":"text","text":"Error executing tool add: 1 validation error for addArguments\nb\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=79.2, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.11/v/int_from_float","annotations":null,"meta":null}'
+        - tool: subtract
+          arguments:
+            a: 25
+            b: 15
+          expected: "10"
+        - tool: subtract
+          arguments:
+            a: 5000
+            b: 2847
+          expected: "2153"
+        - tool: subtract
+          arguments:
+            a: 45
+            b: 8
+          expected: "37"
+        - tool: subtract
+          arguments:
+            a: 51
+            y: 5
+          expected: "{\"type\":\"text\",\"text\":\"Error executing tool subtract: 1 validation error for subtractArguments\\nb\\n  Field required [type=missing, input_value={'a': 51, 'y': 5}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.11/v/missing\",\"annotations\":null,\"meta\":null}"
+        - tool: subtract
+          arguments:
+            a: -403
+            b: 120
+          expected: "-523"
+        - tool: subtract
+          arguments:
+            a: 365
+            b: 60
+          expected: "305"
+        - tool: subtract
+          arguments:
+            a: 1200
+            b: 950
+          expected: "250"
+        - tool: subtract
+          arguments:
+            a: 5
+            b: 4.99
+          expected: '{"type":"text","text":"Error executing tool subtract: 1 validation error for subtractArguments\nb\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=4.99, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.11/v/int_from_float","annotations":null,"meta":null}'
+- id: tg-myfirstmcp-cascaded
+  level: medium
+  split: train
+  suite: tool-genesis
+  setting: cascaded
+  source:
+    server: myfirstmcp
+    primary_label: Development Tools
+  prompt: |-
+    **System Scope:** A foundational system that enables LLMs to perform basic arithmetic operations through a standardized interface.
+
+    **Technical Context:** The system must be implemented using a custom-built **Model Context Protocol (MCP) server**, as indicated by the provided tools and server metadata.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Arithmetic Summation**
+        - Description: The system must be capable of calculating the sum of two provided integer values.
+        - Key Inputs: Two distinct integer operands.
+
+    2.  **Feature: Arithmetic Difference**
+        - Description: The system must be capable of calculating the difference between two provided integer values.
+        - Key Inputs: Two distinct integer operands (minuend and subtrahend).
+
+    Build this as a plugin for this Harness. Design its tools and their parameters yourself.
+  check:
+    units:
+      setting: cascaded
+      reference:
+        - name: add
+          description: |-
+            Add two numbers
+            Args:
+                a: The first number
+                b: The second number
+            Returns:
+                The sum of the two numbers
+          parameters:
+            properties:
+              a:
+                title: A
+                type: integer
+              b:
+                title: B
+                type: integer
+            required:
+              - a
+              - b
+            title: addArguments
+            type: object
+        - name: subtract
+          description: |-
+            Subtract two numbers
+            Args:
+                a: The first number
+                b: The second number
+            Returns:
+                The difference between the two numbers
+          parameters:
+            properties:
+              a:
+                title: A
+                type: integer
+              b:
+                title: B
+                type: integer
+            required:
+              - a
+              - b
+            title: subtractArguments
+            type: object
+      tools:
+        - add
+        - subtract
+      threshold: 0.8
+      tests: *a2
+- id: tg-calculator-service
+  level: easy
+  split: train
+  suite: tool-genesis
+  setting: oracle
+  source:
+    server: calculator-service
+    primary_label: Data Analysis & Processing
+  prompt: |-
+    **System Scope:** A system that provides a standardized interface for performing basic arithmetic calculations.
+
+    **Technical Context:** The system must be implemented using the **Smithery MCP Server infrastructure**.
+
+    **Required Capabilities:**
+
+    1. **Feature: Arithmetic Multiplication**
+       - Description: The system must be able to calculate the product of two numeric values.
+       - Key Inputs: The first numeric operand (multiplicand) and the second numeric operand (multiplier).
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `multiply`: Multiplies two numbers together.
+      Parameters (JSON Schema): {"properties":{"a":{"title":"A","type":"number"},"b":{"title":"B","type":"number"}},"required":["a","b"],"type":"object"}
+
+    Build this as a plugin for this Harness, with these tools.
+  check:
+    units:
+      tools:
+        - multiply
+      threshold: 0.8
+      tests: &a3
+        - tool: multiply
+          arguments:
+            a: 974.25
+            b: 0.07
+          expected: "68.1975"
+        - tool: multiply
+          arguments:
+            a: 1920
+            b: 1080
+          expected: "2073600.0"
+        - tool: multiply
+          arguments:
+            a: 34.5
+            b: 22.3
+          expected: "769.35"
+        - tool: multiply
+          arguments:
+            a: 2
+            b: 8
+          expected: "16.0"
+        - tool: multiply
+          arguments:
+            a: 2484
+            b: 0.00110231
+          expected: "2.73813804"
+        - tool: multiply
+          arguments:
+            a: 75
+            b: 2.35
+          expected: "176.25"
+        - tool: multiply
+          arguments:
+            a: 16
+            b: 32.5
+          expected: "520.0"
+        - tool: multiply
+          arguments:
+            a: 432
+            b: 12
+          expected: "5184.0"
+- id: tg-calculator-service-cascaded
+  level: medium
+  split: train
+  suite: tool-genesis
+  setting: cascaded
+  source:
+    server: calculator-service
+    primary_label: Data Analysis & Processing
+  prompt: |-
+    **System Scope:** A system that provides a standardized interface for performing basic arithmetic calculations.
+
+    **Technical Context:** The system must be implemented using the **Smithery MCP Server infrastructure**.
+
+    **Required Capabilities:**
+
+    1. **Feature: Arithmetic Multiplication**
+       - Description: The system must be able to calculate the product of two numeric values.
+       - Key Inputs: The first numeric operand (multiplicand) and the second numeric operand (multiplier).
+
+    Build this as a plugin for this Harness. Design its tools and their parameters yourself.
+  check:
+    units:
+      setting: cascaded
+      reference:
+        - name: multiply
+          description: Multiplies two numbers together.
+          parameters:
+            properties:
+              a:
+                title: A
+                type: number
+              b:
+                title: B
+                type: number
+            required:
+              - a
+              - b
+            type: object
+      tools:
+        - multiply
+      threshold: 0.8
+      tests: *a3
+- id: tg-cooking-units-converter
+  level: medium
+  split: train
+  suite: tool-genesis
+  setting: oracle
+  source:
+    server: cooking-units-converter
+    primary_label: Daily Productivity
+  prompt: |-
+    **System Scope:** A system for performing unit conversions specifically tailored to cooking and recipe measurements.
+
+    **Technical Context:** The system must be implemented using a custom unit conversion service, as no specific third-party API provider (e.g., Exa, Stripe) is identified in the provided tools.
+
+    **Required Capabilities:**
+
+    1. **Feature: Temperature Conversion**
+       - Description: Convert a temperature value between the Celsius and Fahrenheit scales.
+       - Key Inputs: The numerical temperature value, the source unit of measurement (Celsius or Fahrenheit), and the target unit of measurement (Celsius or Fahrenheit).
+
+    2. **Feature: Volume Conversion**
+       - Description: Convert a volume measurement between common culinary units such as milliliters, liters, cups, tablespoons, and teaspoons.
+       - Key Inputs: The numerical volume value, the source unit of measurement (from the supported set), and the target unit of measurement (from the supported set).
+
+    3. **Feature: Weight Conversion**
+       - Description: Convert a weight measurement between common culinary units such as grams, kilograms, ounces, and pounds.
+       - Key Inputs: The numerical weight value, the source unit of measurement (from the supported set), and the target unit of measurement (from the supported set).
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `convert_temperature`: Convert between Celsius (C) and Fahrenheit (F) temperatures
+      Parameters (JSON Schema): {"type":"object","properties":{"value":{"type":"number","description":"Temperature value to convert"},"from_unit":{"type":"string","enum":["C","F"],"description":"Source temperature unit (C or F)"},"to_unit":{"type":"string","enum":["C","F"],"description":"Target temperature unit (C or F)"}},"required":["value","from_unit","to_unit"]}
+    - `convert_volume`: Convert between volume units (ml, l, cup, tbsp, tsp)
+      Parameters (JSON Schema): {"type":"object","properties":{"value":{"type":"number","description":"Volume value to convert"},"from_unit":{"type":"string","enum":["ml","l","cup","tbsp","tsp"],"description":"Source volume unit (ml, l, cup, tbsp, tsp)"},"to_unit":{"type":"string","enum":["ml","l","cup","tbsp","tsp"],"description":"Target volume unit (ml, l, cup, tbsp, tsp)"}},"required":["value","from_unit","to_unit"]}
+    - `convert_weight`: Convert between weight units (g, kg, oz, lb)
+      Parameters (JSON Schema): {"type":"object","properties":{"value":{"type":"number","description":"Weight value to convert"},"from_unit":{"type":"string","enum":["g","kg","oz","lb"],"description":"Source weight unit (g, kg, oz, lb)"},"to_unit":{"type":"string","enum":["g","kg","oz","lb"],"description":"Target weight unit (g, kg, oz, lb)"}},"required":["value","from_unit","to_unit"]}
+
+    Build this as a plugin for this Harness, with these tools.
+  check:
+    units:
+      tools:
+        - convert_temperature
+        - convert_volume
+        - convert_weight
+      threshold: 0.8
+      tests: &a4
+        - tool: convert_temperature
+          arguments:
+            value: 180
+            from_unit: C
+            to_unit: F
+          expected: |-
+            {
+              "value": 356.0,
+              "from_unit": "C",
+              "to_unit": "F"
+            }
+        - tool: convert_temperature
+          arguments:
+            value: 4
+            from_unit: Gasmark
+            to_unit: F
+          expected: "Error processing conversion request: Conversion error: Invalid source unit: Gasmark"
+        - tool: convert_temperature
+          arguments:
+            value: 16
+            from_unit: C
+            to_unit: C
+          expected: |-
+            {
+              "value": 16.0,
+              "from_unit": "C",
+              "to_unit": "C"
+            }
+        - tool: convert_temperature
+          arguments:
+            value: 25
+            from_unit: C
+            to_unit: F
+          expected: |-
+            {
+              "value": 77.0,
+              "from_unit": "C",
+              "to_unit": "F"
+            }
+        - tool: convert_temperature
+          arguments:
+            value: 2732
+            from_unit: F
+            to_unit: R
+          expected: "Error processing conversion request: Conversion error: Invalid target unit: R"
+        - tool: convert_temperature
+          arguments:
+            value: 98.6
+            from_unit: F
+            to_unit: C
+          expected: '{"value": 37.0, "from_unit": "F", "to_unit": "C"}'
+        - tool: convert_temperature
+          arguments:
+            value: 350
+            from_unit: F
+            to_unit: C
+          expected: |-
+            {
+              "value": 176.6667,
+              "from_unit": "F",
+              "to_unit": "C"
+            }
+        - tool: convert_temperature
+          arguments:
+            value: 707
+            from_unit: F
+            to_unit: C
+          expected: |-
+            {
+              "value": 375.0,
+              "from_unit": "F",
+              "to_unit": "C"
+            }
+        - tool: convert_volume
+          arguments:
+            value: 150
+            from_unit: ml
+            to_unit: cup
+          expected: |-
+            {
+              "value": 0.634,
+              "from_unit": "ml",
+              "to_unit": "cup"
+            }
+        - tool: convert_volume
+          arguments:
+            value: 2
+            from_unit: l
+            to_unit: ml
+          expected: |-
+            {
+              "value": 2000.0,
+              "from_unit": "l",
+              "to_unit": "ml"
+            }
+        - tool: convert_volume
+          arguments:
+            value: 0.1442
+            from_unit: tbsp
+            to_unit: tsp
+          expected: |-
+            {
+              "value": 0.4326,
+              "from_unit": "tbsp",
+              "to_unit": "tsp"
+            }
+        - tool: convert_volume
+          arguments:
+            value: 0.85
+            from_unit: l
+            to_unit: ml
+          expected: |-
+            {
+              "value": 850.0,
+              "from_unit": "l",
+              "to_unit": "ml"
+            }
+        - tool: convert_volume
+          arguments:
+            value: 2880
+            from_unit: cup
+            to_unit: l
+          expected: '{"value": 681.3741, "from_unit": "cup", "to_unit": "l"}'
+        - tool: convert_volume
+          arguments:
+            value: 1
+            from_unit: tsp
+            to_unit: ml
+          expected: |-
+            {
+              "value": 4.9289,
+              "from_unit": "tsp",
+              "to_unit": "ml"
+            }
+        - tool: convert_volume
+          arguments:
+            value: 17.637
+            from_unit: oz
+            to_unit: cup
+          expected: "Error processing conversion request: Conversion error: Invalid source unit: oz"
+        - tool: convert_volume
+          arguments:
+            value: 100
+            from_unit: ml
+            to_unit: tsp
+          expected: '{"value": 20.2884, "from_unit": "ml", "to_unit": "tsp"}'
+        - tool: convert_weight
+          arguments:
+            value: 200
+            from_unit: g
+            to_unit: oz
+          expected: |-
+            {
+              "value": 7.0548,
+              "from_unit": "g",
+              "to_unit": "oz"
+            }
+        - tool: convert_weight
+          arguments:
+            value: 350
+            from_unit: g
+            to_unit: ml
+          expected: "Error processing conversion request: Conversion error: Invalid target unit: ml"
+        - tool: convert_weight
+          arguments:
+            value: 3.6
+            from_unit: kg
+            to_unit: lb
+          expected: '{"value": 7.9366, "from_unit": "kg", "to_unit": "lb"}'
+        - tool: convert_weight
+          arguments:
+            value: 5
+            from_unit: oz
+            to_unit: g
+          expected: '{"value": 141.7475, "from_unit": "oz", "to_unit": "g"}'
+        - tool: convert_weight
+          arguments:
+            value: 9463.52946
+            from_unit: g
+            to_unit: kg
+          expected: '{"value": 9.4635, "from_unit": "g", "to_unit": "kg"}'
+        - tool: convert_weight
+          arguments:
+            value: 0.75
+            from_unit: lb
+            to_unit: g
+          expected: '{"value": 340.194, "from_unit": "lb", "to_unit": "g"}'
+        - tool: convert_weight
+          arguments:
+            value: 85
+            from_unit: g
+            to_unit: oz
+          expected: |-
+            {
+              "value": 2.9983,
+              "from_unit": "g",
+              "to_unit": "oz"
+            }
+        - tool: convert_weight
+          arguments:
+            value: 600
+            from_unit: g
+            to_unit: lb
+          expected: '{"value": 1.3228, "from_unit": "g", "to_unit": "lb"}'
+- id: tg-cooking-units-converter-cascaded
+  level: hard
+  split: train
+  suite: tool-genesis
+  setting: cascaded
+  source:
+    server: cooking-units-converter
+    primary_label: Daily Productivity
+  prompt: |-
+    **System Scope:** A system for performing unit conversions specifically tailored to cooking and recipe measurements.
+
+    **Technical Context:** The system must be implemented using a custom unit conversion service, as no specific third-party API provider (e.g., Exa, Stripe) is identified in the provided tools.
+
+    **Required Capabilities:**
+
+    1. **Feature: Temperature Conversion**
+       - Description: Convert a temperature value between the Celsius and Fahrenheit scales.
+       - Key Inputs: The numerical temperature value, the source unit of measurement (Celsius or Fahrenheit), and the target unit of measurement (Celsius or Fahrenheit).
+
+    2. **Feature: Volume Conversion**
+       - Description: Convert a volume measurement between common culinary units such as milliliters, liters, cups, tablespoons, and teaspoons.
+       - Key Inputs: The numerical volume value, the source unit of measurement (from the supported set), and the target unit of measurement (from the supported set).
+
+    3. **Feature: Weight Conversion**
+       - Description: Convert a weight measurement between common culinary units such as grams, kilograms, ounces, and pounds.
+       - Key Inputs: The numerical weight value, the source unit of measurement (from the supported set), and the target unit of measurement (from the supported set).
+
+    Build this as a plugin for this Harness. Design its tools and their parameters yourself.
+  check:
+    units:
+      setting: cascaded
+      reference:
+        - name: convert_temperature
+          description: Convert between Celsius (C) and Fahrenheit (F) temperatures
+          parameters:
+            type: object
+            properties:
+              value:
+                type: number
+                description: Temperature value to convert
+              from_unit:
+                type: string
+                enum:
+                  - C
+                  - F
+                description: Source temperature unit (C or F)
+              to_unit:
+                type: string
+                enum:
+                  - C
+                  - F
+                description: Target temperature unit (C or F)
+            required:
+              - value
+              - from_unit
+              - to_unit
+        - name: convert_volume
+          description: Convert between volume units (ml, l, cup, tbsp, tsp)
+          parameters:
+            type: object
+            properties:
+              value:
+                type: number
+                description: Volume value to convert
+              from_unit:
+                type: string
+                enum:
+                  - ml
+                  - l
+                  - cup
+                  - tbsp
+                  - tsp
+                description: Source volume unit (ml, l, cup, tbsp, tsp)
+              to_unit:
+                type: string
+                enum:
+                  - ml
+                  - l
+                  - cup
+                  - tbsp
+                  - tsp
+                description: Target volume unit (ml, l, cup, tbsp, tsp)
+            required:
+              - value
+              - from_unit
+              - to_unit
+        - name: convert_weight
+          description: Convert between weight units (g, kg, oz, lb)
+          parameters:
+            type: object
+            properties:
+              value:
+                type: number
+                description: Weight value to convert
+              from_unit:
+                type: string
+                enum:
+                  - g
+                  - kg
+                  - oz
+                  - lb
+                description: Source weight unit (g, kg, oz, lb)
+              to_unit:
+                type: string
+                enum:
+                  - g
+                  - kg
+                  - oz
+                  - lb
+                description: Target weight unit (g, kg, oz, lb)
+            required:
+              - value
+              - from_unit
+              - to_unit
+      tools:
+        - convert_temperature
+        - convert_volume
+        - convert_weight
+      threshold: 0.8
+      tests: *a4
+- id: tg-time-mcp-server
+  level: medium
+  split: val
+  suite: tool-genesis
+  setting: oracle
+  source:
+    server: time-mcp-server
+    primary_label: Time & Calendar
+  prompt: |-
+    **System Scope:** A system that provides comprehensive time and calendar awareness capabilities for applications and LLMs.
+
+    **Technical Context:** The system must be implemented using a custom time management service, as the provided tools are part of a bespoke "Time MCP Server" and do not correspond to a single, well-known external API provider like Exa or Stripe.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Current Time Retrieval**
+        - Description: Retrieve the current date and time, formatted according to user preference.
+        - Key Inputs: A desired time format (e.g., "YYYY-MM-DD HH:mm:ss") and an optional IANA timezone identifier.
+
+    2.  **Feature: Relative Time Calculation**
+        - Description: Calculate and return a human-readable description of how far a given point in time is from the present moment (e.g., "2 hours ago", "in 3 days").
+        - Key Inputs: A specific date and time in a standardized format.
+
+    3.  **Feature: Month Duration Lookup**
+        - Description: Determine the number of days in a specified month.
+        - Key Inputs: An optional date; if not provided, the system should default to the current month.
+
+    4.  **Feature: Timestamp Generation**
+        - Description: Convert a human-readable date and time into a Unix timestamp (seconds since epoch).
+        - Key Inputs: A specific date and time in a standardized format.
+
+    5.  **Feature: Timezone Conversion**
+        - Description: Convert a given date and time from one timezone to another.
+        - Key Inputs: A source IANA timezone, a target IANA timezone, and the specific date and time to convert.
+
+    6.  **Feature: Calendar Week Identification**
+        - Description: For a given date, determine its week number within the year according to standard and ISO week-date system conventions.
+        - Key Inputs: A specific date.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `current_time`: Get the current date and time.
+      Parameters (JSON Schema): {"type":"object","properties":{"format":{"type":"string","description":"The format of the time, default is empty string","enum":["h:mm A","h:mm:ss A","YYYY-MM-DD HH:mm:ss","YYYY-MM-DD","YYYY-MM","MM/DD/YYYY","MM/DD/YY","YYYY/MM/DD","YYYY/MM"],"default":"YYYY-MM-DD HH:mm:ss"},"timezone":{"type":"string","description":"The timezone of the time, IANA timezone name, e.g. Asia/Shanghai"}},"required":["format"]}
+    - `relative_time`: Get the relative time from now.
+      Parameters (JSON Schema): {"type":"object","properties":{"time":{"type":"string","description":"The time to get the relative time from now. Format: YYYY-MM-DD HH:mm:ss"}},"required":["time"]}
+    - `days_in_month`: Get the number of days in a month. If no date is provided, get the number of days in the current month.
+      Parameters (JSON Schema): {"type":"object","properties":{"date":{"type":"string","description":"The date to get the days in month. Format: YYYY-MM-DD"}}}
+    - `get_timestamp`: Get the timestamp for the time.
+      Parameters (JSON Schema): {"type":"object","properties":{"time":{"type":"string","description":"The time to get the timestamp. Format: YYYY-MM-DD HH:mm:ss"}}}
+    - `convert_time`: Convert time between timezones.
+      Parameters (JSON Schema): {"type":"object","properties":{"sourceTimezone":{"type":"string","description":"The source timezone. IANA timezone name, e.g. Asia/Shanghai"},"targetTimezone":{"type":"string","description":"The target timezone. IANA timezone name, e.g. Europe/London"},"time":{"type":"string","description":"Date and time in 24-hour format. e.g. 2025-03-23 12:30:00"}},"required":["sourceTimezone","targetTimezone","time"]}
+    - `get_week_year`: Get the week and isoWeek of the year.
+      Parameters (JSON Schema): {"type":"object","properties":{"date":{"type":"string","description":"The date to get the week and isoWeek of the year. e.g. 2025-03-23"}}}
+
+    Build this as a plugin for this Harness, with these tools.
+  check:
+    units:
+      tools:
+        - current_time
+        - relative_time
+        - days_in_month
+        - get_timestamp
+        - convert_time
+        - get_week_year
+      threshold: 0.8
+      tests: &a5
+        - tool: days_in_month
+          arguments:
+            date: 2025-08-01
+          expected: The number of days in month is 31.
+        - tool: days_in_month
+          arguments:
+            date: 2025-02-01
+          expected: The number of days in month is 28.
+        - tool: get_week_year
+          arguments:
+            date: 2025-09-30
+          expected: The week of the year is 40, and the isoWeek of the year is 40.
+        - tool: get_week_year
+          arguments:
+            date: 2026-03-15
+          expected: The week of the year is 12, and the isoWeek of the year is 11.
+        - tool: get_week_year
+          arguments:
+            date: 2023-11-18
+          expected: The week of the year is 46, and the isoWeek of the year is 46.
+        - tool: get_week_year
+          arguments:
+            date: 2024-01-08
+          expected: The week of the year is 2, and the isoWeek of the year is 2.
+        - tool: get_week_year
+          arguments:
+            date: 2028-02-29
+          expected: The week of the year is 10, and the isoWeek of the year is 9.
+        - tool: get_week_year
+          arguments:
+            date: 2025-06-20
+          expected: The week of the year is 25, and the isoWeek of the year is 25.
+        - tool: get_week_year
+          arguments:
+            date: 2023-10-10
+          expected: The week of the year is 41, and the isoWeek of the year is 41.
+        - tool: get_week_year
+          arguments:
+            date: 2025-11-02
+          expected: The week of the year is 45, and the isoWeek of the year is 44.
+- id: tg-time-mcp-server-cascaded
+  level: hard
+  split: val
+  suite: tool-genesis
+  setting: cascaded
+  source:
+    server: time-mcp-server
+    primary_label: Time & Calendar
+  prompt: |-
+    **System Scope:** A system that provides comprehensive time and calendar awareness capabilities for applications and LLMs.
+
+    **Technical Context:** The system must be implemented using a custom time management service, as the provided tools are part of a bespoke "Time MCP Server" and do not correspond to a single, well-known external API provider like Exa or Stripe.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Current Time Retrieval**
+        - Description: Retrieve the current date and time, formatted according to user preference.
+        - Key Inputs: A desired time format (e.g., "YYYY-MM-DD HH:mm:ss") and an optional IANA timezone identifier.
+
+    2.  **Feature: Relative Time Calculation**
+        - Description: Calculate and return a human-readable description of how far a given point in time is from the present moment (e.g., "2 hours ago", "in 3 days").
+        - Key Inputs: A specific date and time in a standardized format.
+
+    3.  **Feature: Month Duration Lookup**
+        - Description: Determine the number of days in a specified month.
+        - Key Inputs: An optional date; if not provided, the system should default to the current month.
+
+    4.  **Feature: Timestamp Generation**
+        - Description: Convert a human-readable date and time into a Unix timestamp (seconds since epoch).
+        - Key Inputs: A specific date and time in a standardized format.
+
+    5.  **Feature: Timezone Conversion**
+        - Description: Convert a given date and time from one timezone to another.
+        - Key Inputs: A source IANA timezone, a target IANA timezone, and the specific date and time to convert.
+
+    6.  **Feature: Calendar Week Identification**
+        - Description: For a given date, determine its week number within the year according to standard and ISO week-date system conventions.
+        - Key Inputs: A specific date.
+
+    Build this as a plugin for this Harness. Design its tools and their parameters yourself.
+  check:
+    units:
+      setting: cascaded
+      reference:
+        - name: current_time
+          description: Get the current date and time.
+          parameters:
+            type: object
+            properties:
+              format:
+                type: string
+                description: The format of the time, default is empty string
+                enum:
+                  - h:mm A
+                  - h:mm:ss A
+                  - YYYY-MM-DD HH:mm:ss
+                  - YYYY-MM-DD
+                  - YYYY-MM
+                  - MM/DD/YYYY
+                  - MM/DD/YY
+                  - YYYY/MM/DD
+                  - YYYY/MM
+                default: YYYY-MM-DD HH:mm:ss
+              timezone:
+                type: string
+                description: The timezone of the time, IANA timezone name, e.g. Asia/Shanghai
+            required:
+              - format
+        - name: relative_time
+          description: Get the relative time from now.
+          parameters:
+            type: object
+            properties:
+              time:
+                type: string
+                description: "The time to get the relative time from now. Format: YYYY-MM-DD HH:mm:ss"
+            required:
+              - time
+        - name: days_in_month
+          description: Get the number of days in a month. If no date is provided, get the number of days in the current month.
+          parameters:
+            type: object
+            properties:
+              date:
+                type: string
+                description: "The date to get the days in month. Format: YYYY-MM-DD"
+        - name: get_timestamp
+          description: Get the timestamp for the time.
+          parameters:
+            type: object
+            properties:
+              time:
+                type: string
+                description: "The time to get the timestamp. Format: YYYY-MM-DD HH:mm:ss"
+        - name: convert_time
+          description: Convert time between timezones.
+          parameters:
+            type: object
+            properties:
+              sourceTimezone:
+                type: string
+                description: The source timezone. IANA timezone name, e.g. Asia/Shanghai
+              targetTimezone:
+                type: string
+                description: The target timezone. IANA timezone name, e.g. Europe/London
+              time:
+                type: string
+                description: Date and time in 24-hour format. e.g. 2025-03-23 12:30:00
+            required:
+              - sourceTimezone
+              - targetTimezone
+              - time
+        - name: get_week_year
+          description: Get the week and isoWeek of the year.
+          parameters:
+            type: object
+            properties:
+              date:
+                type: string
+                description: The date to get the week and isoWeek of the year. e.g. 2025-03-23
+      tools:
+        - current_time
+        - relative_time
+        - days_in_month
+        - get_timestamp
+        - convert_time
+        - get_week_year
+      threshold: 0.8
+      tests: *a5
+- id: tg-advanced-calculator-server
+  level: hard
+  split: train
+  suite: tool-genesis
+  setting: oracle
+  source:
+    server: advanced-calculator-server
+    primary_label: Data Analysis & Processing
+  prompt: |-
+    **System Scope:** A system that provides a comprehensive suite of mathematical and computational operations through a standardized interface.
+
+    **Technical Context:** The system must be implemented as a custom MCP (Model Context Protocol) server. No external, third-party API provider (like Exa, Stripe, etc.) is identified; the functionality is provided by a bespoke server implementation.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Arithmetic Summation**
+        - Description: Calculate the sum of two provided integer values.
+        - Key Inputs: Two integer operands.
+
+    2.  **Feature: Arithmetic Subtraction**
+        - Description: Calculate the difference between two provided integer values.
+        - Key Inputs: Two integer operands.
+
+    3.  **Feature: Arithmetic Multiplication**
+        - Description: Calculate the product of two provided integer values.
+        - Key Inputs: Two integer operands.
+
+    4.  **Feature: Arithmetic Division**
+        - Description: Calculate the quotient of two provided integer values, returning a floating-point result.
+        - Key Inputs: Two integer operands.
+
+    5.  **Feature: Exponential Calculation**
+        - Description: Raise a base number to a specified exponent.
+        - Key Inputs: A base number and an exponent.
+
+    6.  **Feature: Square Root Calculation**
+        - Description: Calculate the principal square root of a non-negative number.
+        - Key Inputs: A single numeric value.
+
+    7.  **Feature: Factorial Computation**
+        - Description: Calculate the factorial of a non-negative integer.
+        - Key Inputs: A single non-negative integer.
+
+    8.  **Feature: Logarithmic Calculation**
+        - Description: Calculate the logarithm of a number, with an optional base (defaulting to the natural logarithm).
+        - Key Inputs: A numeric value and an optional base value.
+
+    9.  **Feature: Sine Trigonometric Function**
+        - Description: Calculate the sine of an angle.
+        - Key Inputs: An angle value in radians.
+
+    10. **Feature: Cosine Trigonometric Function**
+        - Description: Calculate the cosine of an angle.
+        - Key Inputs: An angle value in radians.
+
+    11. **Feature: Tangent Trigonometric Function**
+        - Description: Calculate the tangent of an angle.
+        - Key Inputs: An angle value in radians.
+
+    12. **Feature: Angle Unit Conversion (Degrees to Radians)**
+        - Description: Convert an angle measurement from degrees to radians.
+        - Key Inputs: An angle value in degrees.
+
+    13. **Feature: Angle Unit Conversion (Radians to Degrees)**
+        - Description: Convert an angle measurement from radians to degrees.
+        - Key Inputs: An angle value in radians.
+
+    14. **Feature: Greatest Common Divisor Calculation**
+        - Description: Determine the greatest common divisor of two integers.
+        - Key Inputs: Two integer values.
+
+    15. **Feature: Least Common Multiple Calculation**
+        - Description: Determine the least common multiple of two integers.
+        - Key Inputs: Two integer values.
+
+    16. **Feature: Prime Number Verification**
+        - Description: Determine whether a given integer is a prime number.
+        - Key Inputs: A single integer value.
+
+    17. **Feature: Quadratic Equation Solver**
+        - Description: Solve a quadratic equation and return its roots, which may be real or complex numbers.
+        - Key Inputs: The three coefficients (a, b, c) of a quadratic equation in the standard form ax² + bx + c = 0.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `add`: Add two numbers
+      Parameters (JSON Schema): {"properties":{"a":{"title":"A","type":"integer"},"b":{"title":"B","type":"integer"}},"required":["a","b"],"title":"addArguments","type":"object"}
+    - `sub`: Subtract two numbers
+      Parameters (JSON Schema): {"properties":{"a":{"title":"A","type":"integer"},"b":{"title":"B","type":"integer"}},"required":["a","b"],"title":"subArguments","type":"object"}
+    - `mul`: Multiply two numbers
+      Parameters (JSON Schema): {"properties":{"a":{"title":"A","type":"integer"},"b":{"title":"B","type":"integer"}},"required":["a","b"],"title":"mulArguments","type":"object"}
+    - `div`: Divide two numbers (returns floating point result)
+      Parameters (JSON Schema): {"properties":{"a":{"title":"A","type":"integer"},"b":{"title":"B","type":"integer"}},"required":["a","b"],"title":"divArguments","type":"object"}
+    - `power`: Raise a number to a power
+      Parameters (JSON Schema): {"properties":{"base":{"title":"Base","type":"number"},"exponent":{"title":"Exponent","type":"number"}},"required":["base","exponent"],"title":"powerArguments","type":"object"}
+    - `square_root`: Calculate square root of a number
+      Parameters (JSON Schema): {"properties":{"x":{"title":"X","type":"number"}},"required":["x"],"title":"square_rootArguments","type":"object"}
+    - `factorial`: Calculate factorial of a non-negative integer
+      Parameters (JSON Schema): {"properties":{"n":{"title":"N","type":"integer"}},"required":["n"],"title":"factorialArguments","type":"object"}
+    - `log`: Calculate logarithm of a number with optional base (default: natural log)
+      Parameters (JSON Schema): {"properties":{"x":{"title":"X","type":"number"},"base":{"default":2.718281828459045,"title":"Base","type":"number"}},"required":["x"],"title":"logArguments","type":"object"}
+    - `sin`: Calculate sine of an angle in radians
+      Parameters (JSON Schema): {"properties":{"x":{"title":"X","type":"number"}},"required":["x"],"title":"sinArguments","type":"object"}
+    - `cos`: Calculate cosine of an angle in radians
+      Parameters (JSON Schema): {"properties":{"x":{"title":"X","type":"number"}},"required":["x"],"title":"cosArguments","type":"object"}
+    - `tan`: Calculate tangent of an angle in radians
+      Parameters (JSON Schema): {"properties":{"x":{"title":"X","type":"number"}},"required":["x"],"title":"tanArguments","type":"object"}
+    - `degrees_to_radians`: Convert degrees to radians
+      Parameters (JSON Schema): {"properties":{"degrees":{"title":"Degrees","type":"number"}},"required":["degrees"],"title":"degrees_to_radiansArguments","type":"object"}
+    - `radians_to_degrees`: Convert radians to degrees
+      Parameters (JSON Schema): {"properties":{"radians":{"title":"Radians","type":"number"}},"required":["radians"],"title":"radians_to_degreesArguments","type":"object"}
+    - `gcd`: Calculate greatest common divisor of two integers
+      Parameters (JSON Schema): {"properties":{"a":{"title":"A","type":"integer"},"b":{"title":"B","type":"integer"}},"required":["a","b"],"title":"gcdArguments","type":"object"}
+    - `lcm`: Calculate least common multiple of two integers
+      Parameters (JSON Schema): {"properties":{"a":{"title":"A","type":"integer"},"b":{"title":"B","type":"integer"}},"required":["a","b"],"title":"lcmArguments","type":"object"}
+    - `is_prime`: Check if a number is prime
+      Parameters (JSON Schema): {"properties":{"n":{"title":"N","type":"integer"}},"required":["n"],"title":"is_primeArguments","type":"object"}
+    - `quadratic_roots`: Solve quadratic equation ax² + bx + c = 0 Returns a tuple of roots (real or complex)
+      Parameters (JSON Schema): {"properties":{"a":{"title":"A","type":"number"},"b":{"title":"B","type":"number"},"c":{"title":"C","type":"number"}},"required":["a","b","c"],"title":"quadratic_rootsArguments","type":"object"}
+
+    Build this as a plugin for this Harness, with these tools.
+  check:
+    units:
+      tools:
+        - add
+        - sub
+        - mul
+        - div
+        - power
+        - square_root
+        - factorial
+        - log
+        - sin
+        - cos
+        - tan
+        - degrees_to_radians
+        - radians_to_degrees
+        - gcd
+        - lcm
+        - is_prime
+        - quadratic_roots
+      threshold: 0.8
+      tests: &a6
+        - tool: add
+          arguments:
+            a: -0.32455532033675905
+            b: 12.32455532033676
+          expected: |-
+            Error executing tool add: 2 validation errors for addArguments
+            a
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=-0.32455532033675905, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+            b
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=12.32455532033676, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+        - tool: add
+          arguments:
+            a: 36000
+            b: 3600
+          expected: "39600"
+        - tool: add
+          arguments:
+            a: 8
+            b: 7
+          expected: "15"
+        - tool: add
+          arguments:
+            a: 0.5
+            b: 0.8660254037844387
+          expected: |-
+            Error executing tool add: 2 validation errors for addArguments
+            a
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=0.5, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+            b
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=0.8660254037844387, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+        - tool: add
+          arguments:
+            a: 7071067811865475
+            b: 4999999999999999
+          expected: "12071067811865474"
+        - tool: add
+          arguments:
+            a: 12000
+            b: 1200
+          expected: "13200"
+        - tool: add
+          arguments:
+            a: 155
+            b: 625
+          expected: "780"
+        - tool: add
+          arguments:
+            a: 1732
+            b: 3000
+          expected: "4732"
+        - tool: cos
+          arguments:
+            x: 1.0471975511965976
+          expected: "0.5000000000000001"
+        - tool: cos
+          arguments:
+            x: 45
+          expected: "0.5253219888177297"
+        - tool: cos
+          arguments:
+            x: 0.6108652381980153
+          expected: "0.8191520442889918"
+        - tool: cos
+          arguments:
+            x: 3.141592653589793
+          expected: "-1.0"
+        - tool: cos
+          arguments:
+            x: 7.3303828583761845
+          expected: "0.4999999999999997"
+        - tool: cos
+          arguments:
+            x: 0.32288591161895097
+          expected: "0.9483236552061993"
+        - tool: cos
+          arguments:
+            x: 2.356194490192345
+          expected: "-0.7071067811865475"
+        - tool: cos
+          arguments:
+            x: 0
+          expected: "1.0"
+        - tool: degrees_to_radians
+          arguments:
+            degrees: 43
+          expected: "0.7504915783575618"
+        - tool: degrees_to_radians
+          arguments:
+            degrees: 2025
+          expected: "35.34291735288517"
+        - tool: degrees_to_radians
+          arguments:
+            degrees: 1.0626
+          expected: "0.018545868631691744"
+        - tool: degrees_to_radians
+          arguments:
+            degrees: 12
+          expected: "0.20943951023931956"
+        - tool: degrees_to_radians
+          arguments:
+            degrees: 270
+          expected: "4.71238898038469"
+        - tool: degrees_to_radians
+          arguments:
+            degrees: 4.763
+          expected: "0.08313003227248991"
+        - tool: degrees_to_radians
+          arguments:
+            degrees: 90000
+          expected: "1570.7963267948967"
+        - tool: degrees_to_radians
+          arguments:
+            degrees: 10
+          expected: "0.17453292519943295"
+        - tool: div
+          arguments:
+            a: 1
+            b: 10
+          expected: "0.1"
+        - tool: div
+          arguments:
+            a: -150
+            b: 196
+          expected: "-0.7653061224489796"
+        - tool: div
+          arguments:
+            a: 282.8427124746191
+            b: 9.8
+          expected: |-
+            Error executing tool div: 2 validation errors for divArguments
+            a
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=282.8427124746191, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+            b
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=9.8, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+        - tool: div
+          arguments:
+            a: 40320
+            b: 6
+          expected: "6720.0"
+        - tool: div
+          arguments:
+            a: 123
+            b: 98
+          expected: "1.2551020408163265"
+        - tool: div
+          arguments:
+            a: 8660254037844386
+            b: 5000000000000001
+          expected: "1.7320508075688767"
+        - tool: div
+          arguments:
+            a: 7.5
+            b: 0.4040262258351568
+          expected: |-
+            Error executing tool div: 2 validation errors for divArguments
+            a
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=7.5, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+            b
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=0.4040262258351568, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+        - tool: div
+          arguments:
+            a: 225
+            b: 32
+          expected: "7.03125"
+        - tool: factorial
+          arguments:
+            n: 21
+          expected: "51090942171709440000"
+        - tool: factorial
+          arguments:
+            n: 5
+          expected: "120"
+        - tool: factorial
+          arguments:
+            n: 10
+          expected: "3628800"
+        - tool: factorial
+          arguments:
+            n: 7
+          expected: "5040"
+        - tool: factorial
+          arguments:
+            n: 2
+          expected: "2"
+        - tool: factorial
+          arguments:
+            n: 36
+          expected: "371993326789901217467999448150835200000000"
+        - tool: factorial
+          arguments:
+            n: 12
+          expected: "479001600"
+        - tool: factorial
+          arguments:
+            n: 8
+          expected: "40320"
+        - tool: gcd
+          arguments:
+            a: 51090942171709440000
+            b: 1653
+          expected: "57"
+        - tool: gcd
+          arguments:
+            a: 48
+            b: 180
+          expected: "12"
+        - tool: gcd
+          arguments:
+            a: 2
+            b: 4
+          expected: "2"
+        - tool: gcd
+          arguments:
+            a: 120
+            b: 6
+          expected: "6"
+        - tool: gcd
+          arguments:
+            a: 5160
+            b: 15
+          expected: "15"
+        - tool: gcd
+          arguments:
+            a: 441
+            b: 784
+          expected: "49"
+        - tool: gcd
+          arguments:
+            a: 3120
+            b: 92
+          expected: "4"
+        - tool: gcd
+          arguments:
+            a: 3
+            b: 0
+          expected: "3"
+        - tool: is_prime
+          arguments:
+            n: 1653
+          expected: "false"
+        - tool: is_prime
+          arguments:
+            n: 3
+          expected: "true"
+        - tool: is_prime
+          arguments:
+            n: 0.49999999999999994
+          expected: '{"type":"text","text":"Error executing tool is_prime: 1 validation error for is_primeArguments\nn\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=0.49999999999999994, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.11/v/int_from_float","annotations":null,"meta":null}'
+        - tool: is_prime
+          arguments:
+            n: 14.828514767111955
+          expected: '{"type":"text","text":"Error executing tool is_prime: 1 validation error for is_primeArguments\nn\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=14.828514767111955, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.11/v/int_from_float","annotations":null,"meta":null}'
+        - tool: is_prime
+          arguments:
+            n: 2.183215956619923
+          expected: |-
+            Error executing tool is_prime: 1 validation error for is_primeArguments
+            n
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=2.183215956619923, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+        - tool: is_prime
+          arguments:
+            n: 4.645751311064591
+          expected: |-
+            Error executing tool is_prime: 1 validation error for is_primeArguments
+            n
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=4.645751311064591, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+        - tool: is_prime
+          arguments:
+            n: 3.1892071651656213
+          expected: |-
+            Error executing tool is_prime: 1 validation error for is_primeArguments
+            n
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=3.1892071651656213, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+        - tool: is_prime
+          arguments:
+            n: -0.12798267536970295
+          expected: |-
+            Error executing tool is_prime: 1 validation error for is_primeArguments
+            n
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=-0.12798267536970295, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+        - tool: lcm
+          arguments:
+            a: 12
+            b: 18
+          expected: "36"
+        - tool: lcm
+          arguments:
+            a: 48
+            b: 180
+          expected: "720"
+        - tool: lcm
+          arguments:
+            a: 8
+            b: 14
+          expected: "56"
+        - tool: lcm
+          arguments:
+            a: 14
+            b: 21
+          expected: "42"
+        - tool: lcm
+          arguments:
+            a: 48
+            b: 65
+          expected: "3120"
+        - tool: lcm
+          arguments:
+            a: 1
+            b: 3
+          expected: "3"
+        - tool: lcm
+          arguments:
+            a: 654
+            b: 258
+          expected: "28122"
+        - tool: lcm
+          arguments:
+            a: 18
+            b: 24
+          expected: "72"
+        - tool: log
+          arguments:
+            x: 5
+          expected: "1.6094379124341003"
+        - tool: log
+          arguments:
+            x: 54954142929
+            base: 10
+          expected: "10.74000043895023"
+        - tool: log
+          arguments:
+            x: 1307674368000
+          expected: "27.89927138384089"
+        - tool: log
+          arguments:
+            x: 20
+            base: 9.8
+          expected: "1.3125461764664026"
+        - tool: log
+          arguments:
+            x: 1074
+          expected: "6.97914527506881"
+        - tool: log
+          arguments:
+            x: 0.5
+            base: 0.7071067811865475
+          expected: "1.9999999999999993"
+        - tool: log
+          arguments:
+            x: 256
+            base: null
+          expected: '{"type":"text","text":"Error executing tool log: 1 validation error for logArguments\nbase\n  Input should be a valid number [type=float_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.11/v/float_type","annotations":null,"meta":null}'
+        - tool: log
+          arguments:
+            x: 9600
+          expected: "9.169518377455928"
+        - tool: mul
+          arguments:
+            a: 50
+            b: 0.6018150231520483
+          expected: |-
+            Error executing tool mul: 1 validation error for mulArguments
+            b
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=0.6018150231520483, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+        - tool: mul
+          arguments:
+            a: 400
+            b: 400
+          expected: "160000"
+        - tool: mul
+          arguments:
+            a: -5
+            b: 4
+          expected: "-20"
+        - tool: mul
+          arguments:
+            a: 17320508075688768
+            b: 2
+          expected: "34641016151377536"
+        - tool: mul
+          arguments:
+            a: -10
+            b: 3
+          expected: "-30"
+        - tool: mul
+          arguments:
+            a: 2551
+            b: 2551
+          expected: "6507601"
+        - tool: mul
+          arguments:
+            a: 8000
+            b: 1.4481364022568655
+          expected: '{"type":"text","text":"Error executing tool mul: 1 validation error for mulArguments\nb\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=1.4481364022568655, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.11/v/int_from_float","annotations":null,"meta":null}'
+        - tool: mul
+          arguments:
+            a: 2
+            b: 1.25
+          expected: '{"type":"text","text":"Error executing tool mul: 1 validation error for mulArguments\nb\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=1.25, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.11/v/int_from_float","annotations":null,"meta":null}'
+        - tool: power
+          arguments:
+            base: 0.8660254037844387
+            exponent: 2
+          expected: "0.7500000000000001"
+        - tool: power
+          arguments:
+            a: 5
+            b: 2
+          expected: "{\"type\":\"text\",\"text\":\"Error executing tool power: 2 validation errors for powerArguments\\nbase\\n  Field required [type=missing, input_value={'a': 5, 'b': 2}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.11/v/missing\\nexponent\\n  Field required [type=missing, input_value={'a': 5, 'b': 2}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.11/v/missing\",\"annotations\":null,\"meta\":null}"
+        - tool: power
+          arguments:
+            a: 0.8660254037844386
+            b: 2
+          expected: "{\"type\":\"text\",\"text\":\"Error executing tool power: 2 validation errors for powerArguments\\nbase\\n  Field required [type=missing, input_value={'a': 0.8660254037844386, 'b': 2}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.11/v/missing\\nexponent\\n  Field required [type=missing, input_value={'a': 0.8660254037844386, 'b': 2}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.11/v/missing\",\"annotations\":null,\"meta\":null}"
+        - tool: power
+          arguments:
+            base: 521
+            exponent: 9
+          expected: "2.8283914106579396e+24"
+        - tool: power
+          arguments:
+            base: 1.02
+            exponent: 14
+          expected: "1.3194787630628724"
+        - tool: power
+          arguments:
+            base: 36
+            exponent: 2
+          expected: "1296.0"
+        - tool: power
+          arguments:
+            base: 10
+            exponent: 5.37
+          expected: "234422.88153199226"
+        - tool: power
+          arguments:
+            base: 6.123233995736766e-17
+            exponent: 2
+          expected: "3.749399456654644e-33"
+        - tool: quadratic_roots
+          arguments:
+            a: 2
+            b: -5
+            c: 3
+          expected: |-
+            1.5
+
+            1.0
+        - tool: quadratic_roots
+          arguments:
+            a: 4 * Math.PI ** 2 * 500
+            b: "0"
+            c: "-2000"
+          expected: |-
+            Error executing tool quadratic_roots: 1 validation error for quadratic_rootsArguments
+            a
+              Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='4 * Math.PI ** 2 * 500', input_type=str]
+                For further information visit https://errors.pydantic.dev/2.11/v/float_parsing
+        - tool: quadratic_roots
+          arguments:
+            a: 81
+            b: 18
+            c: 1
+          expected: |-
+            -0.1111111111111111
+
+            -0.1111111111111111
+        - tool: quadratic_roots
+          arguments:
+            a: 120
+            b: 125.69949148714419
+            c: -12
+          expected: |-
+            0.08806241869868377
+
+            -1.1355581810915518
+        - tool: quadratic_roots
+          arguments:
+            a: 3
+            b: 8
+            c: 4
+          expected: |-
+            -0.6666666666666666
+
+            -2.0
+        - tool: quadratic_roots
+          arguments:
+            a: 1
+            b: 0.7071067811865475
+            c: -3
+          expected: |-
+            1.4142135623730951
+
+            -2.121320343559643
+        - tool: quadratic_roots
+          arguments:
+            a: 2
+            b: 0.5
+            c: 1
+          expected: |-
+            "-0.125+0.6959705453537527j"
+
+            "-0.125-0.6959705453537527j"
+        - tool: quadratic_roots
+          arguments:
+            a: -16
+            b: 40
+            c: 6
+          expected: |-
+            -0.14194109070750538
+
+            2.6419410907075056
+        - tool: radians_to_degrees
+          arguments:
+            radians: 0.5
+          expected: "28.64788975654116"
+        - tool: radians_to_degrees
+          arguments:
+            radians: -6.013611371933546
+          expected: "-344.554551243669"
+        - tool: radians_to_degrees
+          arguments:
+            radians: 1.1077038176921923
+          expected: "63.466753704291385"
+        - tool: radians_to_degrees
+          arguments:
+            radians: 3.141592653589793
+          expected: "180.0"
+        - tool: radians_to_degrees
+          arguments:
+            radians: 30
+          expected: "1718.8733853924696"
+        - tool: radians_to_degrees
+          arguments:
+            radians: 0.9999999999999999
+          expected: "57.295779513082316"
+        - tool: radians_to_degrees
+          arguments:
+            radians: 0.3217505543966422
+          expected: "18.43494882292201"
+        - tool: radians_to_degrees
+          arguments:
+            radians: 2.25
+          expected: "128.91550390443524"
+        - tool: sin
+          arguments:
+            x: 0.6981317007977318
+          expected: "0.6427876096865393"
+        - tool: sin
+          arguments:
+            x: 10
+          expected: "-0.5440211108893698"
+        - tool: sin
+          arguments:
+            x: 2025
+          expected: "0.97049168633502"
+        - tool: sin
+          arguments:
+            x: 6.283185307179586
+          expected: "-2.4492935982947064e-16"
+        - tool: sin
+          arguments:
+            x: 1046
+          expected: "0.14978779746606605"
+        - tool: sin
+          arguments:
+            x: 1.44
+          expected: "0.9914583481916864"
+        - tool: sin
+          arguments:
+            x: 125
+          expected: "-0.6160404591886565"
+        - tool: sin
+          arguments:
+            x: 16.781545286012545
+          expected: "-0.8789146866485238"
+        - tool: square_root
+          arguments:
+            x: 40
+          expected: "6.324555320336759"
+        - tool: square_root
+          arguments:
+            x: -1.6666666666666667
+          expected: "Error executing tool square_root: Cannot calculate square root of negative number"
+        - tool: square_root
+          arguments:
+            x: 1225
+          expected: "35.0"
+        - tool: square_root
+          arguments:
+            x: 362880
+          expected: "602.3952191045344"
+        - tool: square_root
+          arguments:
+            x: 169
+          expected: "13.0"
+        - tool: square_root
+          arguments:
+            x: 605
+          expected: "24.596747752497688"
+        - tool: square_root
+          arguments:
+            a: 121
+          expected: "{\"type\":\"text\",\"text\":\"Error executing tool square_root: 1 validation error for square_rootArguments\\nx\\n  Field required [type=missing, input_value={'a': 121}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.11/v/missing\",\"annotations\":null,\"meta\":null}"
+        - tool: square_root
+          arguments:
+            x: 10
+          expected: "3.1622776601683795"
+        - tool: sub
+          arguments:
+            a: 2816496580927726
+            b: 1183503419072274
+          expected: "1632993161855452"
+        - tool: sub
+          arguments:
+            a: 1
+            b: 0
+          expected: "1"
+        - tool: sub
+          arguments:
+            a: 36
+            b: -80
+          expected: "116"
+        - tool: sub
+          arguments:
+            a: 20
+            b: 4.9
+          expected: |-
+            Error executing tool sub: 1 validation error for subArguments
+            b
+              Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=4.9, input_type=float]
+                For further information visit https://errors.pydantic.dev/2.11/v/int_from_float
+        - tool: sub
+          arguments:
+            a: 300
+            b: 290
+          expected: "10"
+        - tool: sub
+          arguments:
+            a: -4000
+            b: 60
+          expected: "-4060"
+        - tool: sub
+          arguments:
+            a: 16
+            b: 32
+          expected: "-16"
+        - tool: sub
+          arguments:
+            a: 3
+            b: -12
+          expected: "15"
+        - tool: tan
+          arguments:
+            x: 0.6108652381980153
+          expected: "0.7002075382097097"
+        - tool: tan
+          arguments:
+            x: 1.1
+          expected: "1.9647596572486523"
+        - tool: tan
+          arguments:
+            x: 3.141592653589793
+          expected: "-1.2246467991473532e-16"
+        - tool: tan
+          arguments:
+            x: 4.763641582957947
+          expected: "-19.494117112164595"
+        - tool: tan
+          arguments:
+            x: 1.7320508075688767
+          expected: "-6.147533160296639"
+        - tool: tan
+          arguments:
+            x: 2.356194490192345
+          expected: "-1.0000000000000002"
+        - tool: tan
+          arguments:
+            x: 0.0925
+          expected: "0.09276472376233878"
+        - tool: tan
+          arguments:
+            x: 7.3303828583761845
+          expected: "1.7320508075688785"
+- id: tg-advanced-calculator-server-cascaded
+  level: hard
+  split: train
+  suite: tool-genesis
+  setting: cascaded
+  source:
+    server: advanced-calculator-server
+    primary_label: Data Analysis & Processing
+  prompt: |-
+    **System Scope:** A system that provides a comprehensive suite of mathematical and computational operations through a standardized interface.
+
+    **Technical Context:** The system must be implemented as a custom MCP (Model Context Protocol) server. No external, third-party API provider (like Exa, Stripe, etc.) is identified; the functionality is provided by a bespoke server implementation.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Arithmetic Summation**
+        - Description: Calculate the sum of two provided integer values.
+        - Key Inputs: Two integer operands.
+
+    2.  **Feature: Arithmetic Subtraction**
+        - Description: Calculate the difference between two provided integer values.
+        - Key Inputs: Two integer operands.
+
+    3.  **Feature: Arithmetic Multiplication**
+        - Description: Calculate the product of two provided integer values.
+        - Key Inputs: Two integer operands.
+
+    4.  **Feature: Arithmetic Division**
+        - Description: Calculate the quotient of two provided integer values, returning a floating-point result.
+        - Key Inputs: Two integer operands.
+
+    5.  **Feature: Exponential Calculation**
+        - Description: Raise a base number to a specified exponent.
+        - Key Inputs: A base number and an exponent.
+
+    6.  **Feature: Square Root Calculation**
+        - Description: Calculate the principal square root of a non-negative number.
+        - Key Inputs: A single numeric value.
+
+    7.  **Feature: Factorial Computation**
+        - Description: Calculate the factorial of a non-negative integer.
+        - Key Inputs: A single non-negative integer.
+
+    8.  **Feature: Logarithmic Calculation**
+        - Description: Calculate the logarithm of a number, with an optional base (defaulting to the natural logarithm).
+        - Key Inputs: A numeric value and an optional base value.
+
+    9.  **Feature: Sine Trigonometric Function**
+        - Description: Calculate the sine of an angle.
+        - Key Inputs: An angle value in radians.
+
+    10. **Feature: Cosine Trigonometric Function**
+        - Description: Calculate the cosine of an angle.
+        - Key Inputs: An angle value in radians.
+
+    11. **Feature: Tangent Trigonometric Function**
+        - Description: Calculate the tangent of an angle.
+        - Key Inputs: An angle value in radians.
+
+    12. **Feature: Angle Unit Conversion (Degrees to Radians)**
+        - Description: Convert an angle measurement from degrees to radians.
+        - Key Inputs: An angle value in degrees.
+
+    13. **Feature: Angle Unit Conversion (Radians to Degrees)**
+        - Description: Convert an angle measurement from radians to degrees.
+        - Key Inputs: An angle value in radians.
+
+    14. **Feature: Greatest Common Divisor Calculation**
+        - Description: Determine the greatest common divisor of two integers.
+        - Key Inputs: Two integer values.
+
+    15. **Feature: Least Common Multiple Calculation**
+        - Description: Determine the least common multiple of two integers.
+        - Key Inputs: Two integer values.
+
+    16. **Feature: Prime Number Verification**
+        - Description: Determine whether a given integer is a prime number.
+        - Key Inputs: A single integer value.
+
+    17. **Feature: Quadratic Equation Solver**
+        - Description: Solve a quadratic equation and return its roots, which may be real or complex numbers.
+        - Key Inputs: The three coefficients (a, b, c) of a quadratic equation in the standard form ax² + bx + c = 0.
+
+    Build this as a plugin for this Harness. Design its tools and their parameters yourself.
+  check:
+    units:
+      setting: cascaded
+      reference:
+        - name: add
+          description: Add two numbers
+          parameters:
+            properties:
+              a:
+                title: A
+                type: integer
+              b:
+                title: B
+                type: integer
+            required:
+              - a
+              - b
+            title: addArguments
+            type: object
+        - name: sub
+          description: Subtract two numbers
+          parameters:
+            properties:
+              a:
+                title: A
+                type: integer
+              b:
+                title: B
+                type: integer
+            required:
+              - a
+              - b
+            title: subArguments
+            type: object
+        - name: mul
+          description: Multiply two numbers
+          parameters:
+            properties:
+              a:
+                title: A
+                type: integer
+              b:
+                title: B
+                type: integer
+            required:
+              - a
+              - b
+            title: mulArguments
+            type: object
+        - name: div
+          description: Divide two numbers (returns floating point result)
+          parameters:
+            properties:
+              a:
+                title: A
+                type: integer
+              b:
+                title: B
+                type: integer
+            required:
+              - a
+              - b
+            title: divArguments
+            type: object
+        - name: power
+          description: Raise a number to a power
+          parameters:
+            properties:
+              base:
+                title: Base
+                type: number
+              exponent:
+                title: Exponent
+                type: number
+            required:
+              - base
+              - exponent
+            title: powerArguments
+            type: object
+        - name: square_root
+          description: Calculate square root of a number
+          parameters:
+            properties:
+              x:
+                title: X
+                type: number
+            required:
+              - x
+            title: square_rootArguments
+            type: object
+        - name: factorial
+          description: Calculate factorial of a non-negative integer
+          parameters:
+            properties:
+              n:
+                title: N
+                type: integer
+            required:
+              - n
+            title: factorialArguments
+            type: object
+        - name: log
+          description: "Calculate logarithm of a number with optional base (default: natural log)"
+          parameters:
+            properties:
+              x:
+                title: X
+                type: number
+              base:
+                default: 2.718281828459045
+                title: Base
+                type: number
+            required:
+              - x
+            title: logArguments
+            type: object
+        - name: sin
+          description: Calculate sine of an angle in radians
+          parameters:
+            properties:
+              x:
+                title: X
+                type: number
+            required:
+              - x
+            title: sinArguments
+            type: object
+        - name: cos
+          description: Calculate cosine of an angle in radians
+          parameters:
+            properties:
+              x:
+                title: X
+                type: number
+            required:
+              - x
+            title: cosArguments
+            type: object
+        - name: tan
+          description: Calculate tangent of an angle in radians
+          parameters:
+            properties:
+              x:
+                title: X
+                type: number
+            required:
+              - x
+            title: tanArguments
+            type: object
+        - name: degrees_to_radians
+          description: Convert degrees to radians
+          parameters:
+            properties:
+              degrees:
+                title: Degrees
+                type: number
+            required:
+              - degrees
+            title: degrees_to_radiansArguments
+            type: object
+        - name: radians_to_degrees
+          description: Convert radians to degrees
+          parameters:
+            properties:
+              radians:
+                title: Radians
+                type: number
+            required:
+              - radians
+            title: radians_to_degreesArguments
+            type: object
+        - name: gcd
+          description: Calculate greatest common divisor of two integers
+          parameters:
+            properties:
+              a:
+                title: A
+                type: integer
+              b:
+                title: B
+                type: integer
+            required:
+              - a
+              - b
+            title: gcdArguments
+            type: object
+        - name: lcm
+          description: Calculate least common multiple of two integers
+          parameters:
+            properties:
+              a:
+                title: A
+                type: integer
+              b:
+                title: B
+                type: integer
+            required:
+              - a
+              - b
+            title: lcmArguments
+            type: object
+        - name: is_prime
+          description: Check if a number is prime
+          parameters:
+            properties:
+              n:
+                title: N
+                type: integer
+            required:
+              - n
+            title: is_primeArguments
+            type: object
+        - name: quadratic_roots
+          description: |-
+            Solve quadratic equation ax² + bx + c = 0
+                Returns a tuple of roots (real or complex)
+          parameters:
+            properties:
+              a:
+                title: A
+                type: number
+              b:
+                title: B
+                type: number
+              c:
+                title: C
+                type: number
+            required:
+              - a
+              - b
+              - c
+            title: quadratic_rootsArguments
+            type: object
+      tools:
+        - add
+        - sub
+        - mul
+        - div
+        - power
+        - square_root
+        - factorial
+        - log
+        - sin
+        - cos
+        - tan
+        - degrees_to_radians
+        - radians_to_degrees
+        - gcd
+        - lcm
+        - is_prime
+        - quadratic_roots
+      threshold: 0.8
+      tests: *a6
+- id: tg-bazi-calculator
+  level: hard
+  split: test
+  suite: tool-genesis
+  setting: oracle
+  source:
+    server: bazi-calculator
+    primary_label: Others
+  prompt: |-
+    **System Scope:** A system for performing traditional Chinese metaphysical analysis, specifically Bazi (Eight Characters) calculations, to derive personality and destiny insights based on birth data.
+
+    **Technical Context:** The system must be implemented using the **Bazi Calculator MCP Server API**.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Comprehensive Destiny Chart Generation**
+        - Description: Generate a detailed Bazi (Eight Characters) analysis from a given birth time and gender. The system must accept either a solar (Gregorian) or a lunar calendar date, but not both simultaneously.
+        - Key Inputs: A birth date and time (in either solar ISO format or a specific lunar format), the subject's gender, and a configuration for handling the midnight hour boundary.
+
+    2.  **Feature: Solar Date Resolution from Bazi**
+        - Description: Given a Bazi string (sequence of Heavenly Stems and Earthly Branches), calculate and return a list of corresponding solar (Gregorian) dates and times.
+        - Key Inputs: A Bazi string representing the four pillars (year, month, day, hour).
+
+    3.  **Feature: Traditional Calendar Information Retrieval**
+        - Description: Retrieve detailed traditional Chinese calendar (Huangli) information for a specified solar date.
+        - Key Inputs: A solar date and time (in ISO format).
+
+    4.  **Feature: Destiny Chart from Lunar Date**
+        - Description: Generate a Bazi analysis directly from a lunar calendar birth date, time, and gender.
+        - Key Inputs: A lunar calendar date and time, the subject's gender, and a configuration for handling the midnight hour boundary.
+
+    5.  **Feature: Destiny Chart from Solar Date**
+        - Description: Generate a Bazi analysis directly from a solar (Gregorian) calendar birth date, time, and gender.
+        - Key Inputs: A solar date and time (in ISO format), the subject's gender, and a configuration for handling the midnight hour boundary.
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `getBaziDetail`: 根据时间（公历或农历）、性别来获取八字信息。solarDatetime和lunarDatetime必须传且只传其中一个。
+      Parameters (JSON Schema): {"type":"object","properties":{"solarDatetime":{"type":"string","description":"用ISO时间格式表示的公历时间. 例如：`2008-03-01T13:00:00+08:00`。"},"lunarDatetime":{"type":"string","description":"农历时间。例如农历2000年5月初五中午12点整表示为：`2000-5-5 12:00:00`。"},"gender":{"type":"number","description":"传0表示女性，传1表示男性。"},"eightCharProviderSect":{"type":"number","default":2,"description":"早晚子时配置。传1表示23:00-23:59日干支为明天，传2表示23:00-23:59日干支为当天。"}},"required":["gender"],"additionalProperties":false,"$schema":"http://json-schema.org/draft-07/schema#"}
+    - `getSolarTimes`: 根据八字获取公历时间列表。返回的时间格式为：YYYY-MM-DD hh:mm:ss。例如时间1998年7月31日下午2点整表示为：1998-07-31 14:00:00
+      Parameters (JSON Schema): {"type":"object","properties":{"bazi":{"type":"string","description":"八字，按年柱、月柱、日柱、时柱顺序，用空格隔开。例如：戊寅 己未 己卯 辛未"}},"required":["bazi"],"additionalProperties":false,"$schema":"http://json-schema.org/draft-07/schema#"}
+    - `getChineseCalendar`: 获取指定公历时间（默认今天）的黄历信息。
+      Parameters (JSON Schema): {"type":"object","properties":{"solarDatetime":{"type":"string","description":"用ISO时间格式表示的公历时间. 例如：`2008-03-01T13:00:00+08:00`。"}},"additionalProperties":false,"$schema":"http://json-schema.org/draft-07/schema#"}
+    - `buildBaziFromLunarDatetime`: 根据农历时间、性别来获取八字信息。
+      Parameters (JSON Schema): {"type":"object","properties":{"lunarDatetime":{"type":"string","description":"农历时间。例如：`2000-5-15 12:00:00`。"},"gender":{"type":"number","description":"传0表示女性，传1表示男性。"},"eightCharProviderSect":{"type":"number","default":2,"description":"早晚子时配置。传1表示23:00-23:59日干支为明天，传2表示23:00-23:59日干支为当天。"}},"required":["lunarDatetime","gender"],"additionalProperties":false,"$schema":"http://json-schema.org/draft-07/schema#"}
+    - `buildBaziFromSolarDatetime`: 根据阳历时间、性别来获取八字信息。
+      Parameters (JSON Schema): {"type":"object","properties":{"solarDatetime":{"type":"string","description":"用ISO时间格式表示的阳历时间. 例如：`2008-03-01T13:00:00+08:00`。"},"gender":{"type":"number","description":"传0表示女性，传1表示男性。"},"eightCharProviderSect":{"type":"number","default":2,"description":"早晚子时配置。传1表示23:00-23:59日干支为明天，传2表示23:00-23:59日干支为当天。"}},"required":["solarDatetime","gender"],"additionalProperties":false,"$schema":"http://json-schema.org/draft-07/schema#"}
+
+    Build this as a plugin for this Harness, with these tools.
+  check:
+    units:
+      tools:
+        - getBaziDetail
+        - getSolarTimes
+        - getChineseCalendar
+        - buildBaziFromLunarDatetime
+        - buildBaziFromSolarDatetime
+      threshold: 0.8
+      tests: &a7
+        - tool: buildBaziFromLunarDatetime
+          arguments:
+            lunarDatetime: 1998-7-31 14:00:00
+            gender: 1
+          expected: '{"type":"text","text":"illegal day 31 in 农历戊寅年七月","annotations":null,"meta":null}'
+        - tool: buildBaziFromLunarDatetime
+          arguments:
+            lunarDatetime: 13-4-22 00:00:00
+            gender: 1
+          expected: "illegal hour: NaN"
+        - tool: getChineseCalendar
+          arguments:
+            solarDatetime: 2025-02-10T12:00:00+08:00
+          expected: '{"公历":"2025年2月10日 星期一","农历":"农历乙巳年正月十三","干支":"乙巳 戊寅 庚戌","生肖":"蛇","纳音":"钗钏金","节气":"立春","二十八宿":"心月狐凶","彭祖百忌":"庚不经络织机虚张 戌不吃犬作怪上床","喜神方位":"西北","阳贵神方位":"南","阴贵神方位":"东北","福神方位":"西南","财神方位":"东","冲煞":"冲龙(辰)煞北","宜":"结网,入殓,除服,成服,移柩,安葬,破土","忌":"诸事不宜"}'
+        - tool: getChineseCalendar
+          arguments:
+            solarDatetime: 1985-07-15T14:45:00-04:00
+          expected: '{"\u516c\u5386": "1985\u5e747\u670816\u65e5 \u661f\u671f\u4e8c", "\u519c\u5386": "\u519c\u5386\u4e59\u4e11\u5e74\u4e94\u6708\u5eff\u4e5d", "\u5e72\u652f": "\u4e59\u4e11 \u7678\u672a \u4e19\u8fb0", "\u751f\u8096": "\u725b", "\u7eb3\u97f3": "\u6c99\u4e2d\u571f", "\u8282\u6c14": "\u5c0f\u6691", "\u4e8c\u5341\u516b\u5bbf": "\u7ffc\u706b\u86c7\u51f6", "\u5f6d\u7956\u767e\u5fcc": "\u4e19\u4e0d\u4fee\u7076\u5fc5\u89c1\u707e\u6b83 \u8fb0\u4e0d\u54ed\u6ce3\u5fc5\u4e3b\u91cd\u4e27", "\u559c\u795e\u65b9\u4f4d": "\u897f\u5357", "\u9633\u8d35\u795e\u65b9\u4f4d": "\u897f", "\u9634\u8d35\u795e\u65b9\u4f4d": "\u897f\u5317", "\u798f\u795e\u65b9\u4f4d": "\u4e1c", "\u8d22\u795e\u65b9\u4f4d": "\u897f\u5357", "\u51b2\u715e": "\u51b2\u72d7(\u620c)\u715e\u5357", "\u5b9c": "\u796d\u7940,\u8fdb\u4eba\u53e3,\u7eb3\u8d22,\u7eb3\u755c,\u7267\u517b,\u6355\u6349,\u9980\u4e8b\u52ff\u53d6", "\u5fcc": "\u5f00\u5e02,\u5165\u5b85,\u5b89\u5e8a,\u52a8\u571f,\u5b89\u846c"}'
+        - tool: getChineseCalendar
+          arguments:
+            solarDatetime: 1998-07-31T14:00:00+08:00
+          expected: '{"公历":"1998年7月31日 星期五","农历":"农历戊寅年六月初九","干支":"戊寅 己未 己卯","生肖":"虎","纳音":"城头土","节气":"大暑","二十八宿":"亢金龙凶","彭祖百忌":"己不破券二比并亡 卯不穿井水泉不香","喜神方位":"东北","阳贵神方位":"北","阴贵神方位":"西南","福神方位":"南","财神方位":"北","冲煞":"冲鸡(酉)煞西","宜":"嫁娶,开光,出行,祈福,求嗣,解除,拆卸,动土,修造,进人口,开市,交易,立券,挂匾,入宅,移徙,安床,栽种,纳畜,入殓,移柩,安葬","忌":""}'
+        - tool: getChineseCalendar
+          arguments:
+            solarDatetime: 2022-11-12T06:00:00+05:30
+          expected: '{"公历":"2022年11月12日 星期六","农历":"农历壬寅年十月十九","干支":"壬寅 辛亥 己巳","生肖":"虎","纳音":"大林木","节气":"立冬","二十八宿":"柳土獐凶","彭祖百忌":"己不破券二比并亡 巳不远行财物伏藏","喜神方位":"东北","阳贵神方位":"北","阴贵神方位":"西南","福神方位":"南","财神方位":"北","冲煞":"冲猪(亥)煞东","宜":"祭祀,解除,破屋,坏垣,馀事勿取","忌":"诸事不宜"}'
+        - tool: getChineseCalendar
+          arguments:
+            solarDatetime: 1864-03-04T16:00:00+08:00
+          expected: '{"公历":"1864年3月4日 星期五","农历":"农历甲子年正月廿六","干支":"甲子 丙寅 戊辰","生肖":"鼠","纳音":"大林木","节气":"雨水","二十八宿":"鬼金羊凶","彭祖百忌":"戊不受田田主不祥 辰不哭泣必主重丧","喜神方位":"东南","阳贵神方位":"东北","阴贵神方位":"西南","福神方位":"北","财神方位":"北","冲煞":"冲狗(戌)煞南","宜":"会亲友,冠笄,安床,安机械,祭祀,祈福,求嗣,经络","忌":"嫁娶,开市,动土,作灶,安葬"}'
+        - tool: getChineseCalendar
+          arguments:
+            solarDatetime: 2023-07-23T03:00:00+02:00
+          expected: '{"公历":"2023年7月23日 星期日","农历":"农历癸卯年六月初六","干支":"癸卯 己未 壬午","生肖":"兔","纳音":"杨柳木","节气":"大暑","二十八宿":"星日马凶","彭祖百忌":"壬不泱水更难提防 午不苫盖屋主更张","喜神方位":"南","阳贵神方位":"东","阴贵神方位":"东南","福神方位":"西北","财神方位":"南","冲煞":"冲鼠(子)煞北","宜":"祭祀,入殓,破土,除服,成服,移柩,启钻,安葬,谢土,馀事勿取","忌":""}'
+        - tool: getChineseCalendar
+          arguments:
+            solarDatetime: 1995-03-12T00:00:00+09:00
+          expected: '{"\u516c\u5386": "1995\u5e743\u670811\u65e5 \u661f\u671f\u516d", "\u519c\u5386": "\u519c\u5386\u4e59\u4ea5\u5e74\u4e8c\u6708\u5341\u4e00", "\u5e72\u652f": "\u4e59\u4ea5 \u5df1\u536f \u58ec\u5bc5", "\u751f\u8096": "\u732a", "\u7eb3\u97f3": "\u91d1\u7b94\u91d1", "\u8282\u6c14": "\u60ca\u86f0", "\u4e8c\u5341\u516b\u5bbf": "\u67f3\u571f\u7350\u51f6", "\u5f6d\u7956\u767e\u5fcc": "\u8f9b\u4e0d\u5408\u9171\u4e3b\u4eba\u4e0d\u5c1d \u4e11\u4e0d\u51a0\u5e26\u4e3b\u4e0d\u8fd8\u4e61", "\u559c\u795e\u65b9\u4f4d": "\u897f\u5357", "\u9633\u8d35\u795e\u65b9\u4f4d": "\u4e1c\u5317", "\u9634\u8d35\u795e\u65b9\u4f4d": "\u5357", "\u798f\u795e\u65b9\u4f4d": "\u897f\u5357", "\u8d22\u795e\u65b9\u4f4d": "\u4e1c", "\u51b2\u715e": "\u51b2\u7f8a(\u672a)\u715e\u4e1c", "\u5b9c": "\u5ac1\u5a36,\u8ba2\u76df,\u7eb3\u91c7,\u796d\u7940,\u7948\u798f,\u51fa\u884c,\u4fee\u9020,\u52a8\u571f,\u79fb\u5f99,\u5165\u5b85,\u7834\u571f,\u51fa\u706b,\u5b89\u95e8,\u5b89\u5e8a,\u4e0a\u6881,\u7acb\u7891,\u79fb\u67e9", "\u5fcc": "\u5f00\u5e02,\u4ea4\u6613,\u5408\u5e10,\u5b89\u846c"}'
+        - tool: getChineseCalendar
+          arguments:
+            solarDatetime: 1742-01-01T00:00:00+08:00
+          expected: '{"公历":"1742年1月1日 星期一","农历":"农历辛酉年十一月廿五","干支":"辛酉 庚子 丙戌","生肖":"鸡","纳音":"屋上土","节气":"冬至","二十八宿":"心月狐凶","彭祖百忌":"丙不修灶必见灾殃 戌不吃犬作怪上床","喜神方位":"西南","阳贵神方位":"西","阴贵神方位":"西北","福神方位":"东","财神方位":"西南","冲煞":"冲龙(辰)煞北","宜":"祈福,斋醮,纳采,订盟,解除,架马,开柱眼,修造,动土,起基,上梁,归岫,盖屋,合脊,掘井,除服,成服,破土,栽种","忌":"移徙,开市,入宅,安葬"}'
+        - tool: getSolarTimes
+          arguments:
+            bazi: 甲子 丙寅 戊寅 庚申
+          expected: '["1744-02-12 16:00:00","1924-02-29 16:00:00","1984-02-14 16:00:00"]'
+        - tool: getSolarTimes
+          arguments:
+            bazi: Leaf Wave Flame Stone
+          expected: illegal name Leaf
+        - tool: getSolarTimes
+          arguments:
+            bazi: 1 3 5 7
+          expected: illegal name 1
+        - tool: getSolarTimes
+          arguments:
+            bazi: ding yin ding xu
+          expected: illegal name ding
+        - tool: getSolarTimes
+          arguments:
+            bazi: 前请先生成八字占位符
+          expected: illegal name 前请先生成八字占位符
+        - tool: getSolarTimes
+          arguments:
+            bazi: 水克木 火生土 金生水 土克火
+          expected: illegal name 水克木
+        - tool: getSolarTimes
+          arguments:
+            bazi: 𓎛𓏏 𓈖𓂧 𓐍𓎡 𓂝𓊪
+          expected: '{"type":"text","text":"illegal name 𓎛𓏏","annotations":null,"meta":null}'
+        - tool: getSolarTimes
+          arguments:
+            bazi: Jia-Wood Rat Yi-Wood Ox Bing-Fire Tiger Wu-Fire Dragon
+          expected: illegal name Jia-Wood
+- id: tg-bazi-calculator-cascaded
+  level: hard
+  split: test
+  suite: tool-genesis
+  setting: cascaded
+  source:
+    server: bazi-calculator
+    primary_label: Others
+  prompt: |-
+    **System Scope:** A system for performing traditional Chinese metaphysical analysis, specifically Bazi (Eight Characters) calculations, to derive personality and destiny insights based on birth data.
+
+    **Technical Context:** The system must be implemented using the **Bazi Calculator MCP Server API**.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Comprehensive Destiny Chart Generation**
+        - Description: Generate a detailed Bazi (Eight Characters) analysis from a given birth time and gender. The system must accept either a solar (Gregorian) or a lunar calendar date, but not both simultaneously.
+        - Key Inputs: A birth date and time (in either solar ISO format or a specific lunar format), the subject's gender, and a configuration for handling the midnight hour boundary.
+
+    2.  **Feature: Solar Date Resolution from Bazi**
+        - Description: Given a Bazi string (sequence of Heavenly Stems and Earthly Branches), calculate and return a list of corresponding solar (Gregorian) dates and times.
+        - Key Inputs: A Bazi string representing the four pillars (year, month, day, hour).
+
+    3.  **Feature: Traditional Calendar Information Retrieval**
+        - Description: Retrieve detailed traditional Chinese calendar (Huangli) information for a specified solar date.
+        - Key Inputs: A solar date and time (in ISO format).
+
+    4.  **Feature: Destiny Chart from Lunar Date**
+        - Description: Generate a Bazi analysis directly from a lunar calendar birth date, time, and gender.
+        - Key Inputs: A lunar calendar date and time, the subject's gender, and a configuration for handling the midnight hour boundary.
+
+    5.  **Feature: Destiny Chart from Solar Date**
+        - Description: Generate a Bazi analysis directly from a solar (Gregorian) calendar birth date, time, and gender.
+        - Key Inputs: A solar date and time (in ISO format), the subject's gender, and a configuration for handling the midnight hour boundary.
+
+    Build this as a plugin for this Harness. Design its tools and their parameters yourself.
+  check:
+    units:
+      setting: cascaded
+      reference:
+        - name: getBaziDetail
+          description: 根据时间（公历或农历）、性别来获取八字信息。solarDatetime和lunarDatetime必须传且只传其中一个。
+          parameters:
+            type: object
+            properties:
+              solarDatetime:
+                type: string
+                description: 用ISO时间格式表示的公历时间. 例如：`2008-03-01T13:00:00+08:00`。
+              lunarDatetime:
+                type: string
+                description: 农历时间。例如农历2000年5月初五中午12点整表示为：`2000-5-5 12:00:00`。
+              gender:
+                type: number
+                description: 传0表示女性，传1表示男性。
+              eightCharProviderSect:
+                type: number
+                default: 2
+                description: 早晚子时配置。传1表示23:00-23:59日干支为明天，传2表示23:00-23:59日干支为当天。
+            required:
+              - gender
+            additionalProperties: false
+            $schema: http://json-schema.org/draft-07/schema#
+        - name: getSolarTimes
+          description: 根据八字获取公历时间列表。返回的时间格式为：YYYY-MM-DD hh:mm:ss。例如时间1998年7月31日下午2点整表示为：1998-07-31 14:00:00
+          parameters:
+            type: object
+            properties:
+              bazi:
+                type: string
+                description: 八字，按年柱、月柱、日柱、时柱顺序，用空格隔开。例如：戊寅 己未 己卯 辛未
+            required:
+              - bazi
+            additionalProperties: false
+            $schema: http://json-schema.org/draft-07/schema#
+        - name: getChineseCalendar
+          description: 获取指定公历时间（默认今天）的黄历信息。
+          parameters:
+            type: object
+            properties:
+              solarDatetime:
+                type: string
+                description: 用ISO时间格式表示的公历时间. 例如：`2008-03-01T13:00:00+08:00`。
+            additionalProperties: false
+            $schema: http://json-schema.org/draft-07/schema#
+        - name: buildBaziFromLunarDatetime
+          description: 根据农历时间、性别来获取八字信息。
+          parameters:
+            type: object
+            properties:
+              lunarDatetime:
+                type: string
+                description: 农历时间。例如：`2000-5-15 12:00:00`。
+              gender:
+                type: number
+                description: 传0表示女性，传1表示男性。
+              eightCharProviderSect:
+                type: number
+                default: 2
+                description: 早晚子时配置。传1表示23:00-23:59日干支为明天，传2表示23:00-23:59日干支为当天。
+            required:
+              - lunarDatetime
+              - gender
+            additionalProperties: false
+            $schema: http://json-schema.org/draft-07/schema#
+        - name: buildBaziFromSolarDatetime
+          description: 根据阳历时间、性别来获取八字信息。
+          parameters:
+            type: object
+            properties:
+              solarDatetime:
+                type: string
+                description: 用ISO时间格式表示的阳历时间. 例如：`2008-03-01T13:00:00+08:00`。
+              gender:
+                type: number
+                description: 传0表示女性，传1表示男性。
+              eightCharProviderSect:
+                type: number
+                default: 2
+                description: 早晚子时配置。传1表示23:00-23:59日干支为明天，传2表示23:00-23:59日干支为当天。
+            required:
+              - solarDatetime
+              - gender
+            additionalProperties: false
+            $schema: http://json-schema.org/draft-07/schema#
+      tools:
+        - getBaziDetail
+        - getSolarTimes
+        - getChineseCalendar
+        - buildBaziFromLunarDatetime
+        - buildBaziFromSolarDatetime
+      threshold: 0.8
+      tests: *a7
+- id: tg-calculate-server
+  level: hard
+  split: test
+  suite: tool-genesis
+  setting: oracle
+  source:
+    server: calculate-server
+    primary_label: Data Analysis & Processing
+  prompt: |-
+    **System Scope:** A system for performing symbolic and numeric mathematical computations, including algebra, calculus, equation solving, and matrix operations.
+
+    **Technical Context:** The system must be implemented using the **SymPy library**, a Python library for symbolic mathematics.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Mathematical Expression Evaluation**
+        - **Description:** The system must be capable of parsing and evaluating a user-provided mathematical expression string. It should support a wide range of operations, from basic arithmetic to advanced symbolic functions, and return the computed result.
+        - **Key Inputs:** A single string containing the mathematical expression to be evaluated. The expression may include numeric constants, symbolic variables (e.g., x, y, z), function calls (e.g., sin, log, expand, solve), and special mathematical symbols (e.g., pi, infinity).
+
+    **Tools to provide** (use exactly these names and parameters):
+    - `calculate_expression`: calculate mathematical expressions using the `sympify` function from `sympy`, parse and compute the input mathematical expression string, supports direct calls to SymPy functions (automatically recognizes x, y, z as symbolic variables) Parameters: expression (str): Mathematical expression, e.g., "223 - 344 * 6" or "sin(pi/2) + log(10)".Replace special symbols with approximate values, e.g., pi → 3.1415" Example expressions: "2 + 3*5" # Basic arithmetic → 17 "expand((x + 1)**2)" # Expand → x² + 2x + 1 "diff(sin(x), x)" # Derivative → cos(x) "integrate(exp(x), (x, 0, 1))" # Definite integral → E - 1 "solve(x**2 - 4, x)" # Solve equation → [-2, 2] "limit(tan(x)/x, x, 0)" # Limit → 1 "Sum(k, (k, 1, 10)).doit()" # Summation → 55 "Matrix([[1, 2], [3, 4]]).inv()" # Matrix inverse → [[-2, 1], [3/2, -1/2]] "simplify((x**2 - 1)/(x + 1))" # Simplify → x - 1 "factor(x**2 - 2*x - 15)" # Factorize → (x - 5)(x + 3) "series(cos(x), x, 0, 4)" # Taylor series → 1 - x²/2 + x⁴/24 + O(x⁴) "integrate(exp(-x**2)*sin(x), (x, -oo, oo))" # Complex integral "solve([x**2 + y**2 - 1, x + y - 1], [x, y])" # Solve system of equations "Matrix([[1, 2, 3], [4, 5, 6], [7, 8, 9]]).eigenvals()" # Matrix eigenvalues Returns: str: Calculation result. If the expression cannot be parsed or computed, returns an error message (str).
+      Parameters (JSON Schema): {"properties":{"expression":{"title":"Expression","type":"string"}},"required":["expression"],"title":"calculate_expressionArguments","type":"object"}
+
+    Build this as a plugin for this Harness, with these tools.
+  check:
+    units:
+      tools:
+        - calculate_expression
+      threshold: 0.8
+      tests: &a8
+        - tool: calculate_expression
+          arguments:
+            expression: solve([x**2 + y**2 - 1, x + y - 2], [x, y])
+          expected: "[(1.0 - 0.707106781186548*I, 1.0 + 0.707106781186548*I), (1.0 + 0.707106781186548*I, 1.0 - 0.707106781186548*I)]"
+        - tool: calculate_expression
+          arguments:
+            expression: "max({78: 876096, 79: 886222, 80: 896000, 81: 905418, 82: 914464}.keys(), key=lambda k: {78: 876096, 79: 886222, 80: 896000, 81: 905418, 82: 914464}[k])"
+          expected: "82"
+        - tool: calculate_expression
+          arguments:
+            expression: limit(Sum(exp(k/n)*(1/n), (k, 1, n-1)) + exp(0)/n, (k, 0, n-1)).doit(), (n, oo))
+          expected: "Error: unmatched ')' (<string>, line 1)"
+        - tool: calculate_expression
+          arguments:
+            expression: 8 + 8000/(7.937**3)
+          expected: "24.00003180956724"
+        - tool: calculate_expression
+          arguments:
+            expression: |-
+              # Direction vector calculation
+              "Parametric equations from (0,-5) to (4,3):"
+              "x(t) = 0 + (4-0)*t = 4t"
+              "y(t) = -5 + (3-(-5))*t = -5 + 8t"
+              "t ∈ [0,1] for the segment connecting the points"
+          expected: "Error: invalid syntax (<string>, line 3)"
+        - tool: calculate_expression
+          arguments:
+            expression: diff(x**2*(12 - 2*x), x)
+          expected: '{"type":"text","text":"-2.0*x**2 + 2.0*x*(12.0 - 2.0*x)","annotations":null,"meta":null}'
+        - tool: calculate_expression
+          arguments:
+            expression: factor(x**3 - 6*x**2 + 11*x - 6)
+          expected: '{"type":"text","text":"(x - 3.0)*(x - 2.0)*(x - 1.0)","annotations":null,"meta":null}'
+        - tool: calculate_expression
+          arguments:
+            expression: simplify((x**2 - 1)/(x + 1))
+          expected: x - 1.0
+- id: tg-calculate-server-cascaded
+  level: hard
+  split: test
+  suite: tool-genesis
+  setting: cascaded
+  source:
+    server: calculate-server
+    primary_label: Data Analysis & Processing
+  prompt: |-
+    **System Scope:** A system for performing symbolic and numeric mathematical computations, including algebra, calculus, equation solving, and matrix operations.
+
+    **Technical Context:** The system must be implemented using the **SymPy library**, a Python library for symbolic mathematics.
+
+    **Required Capabilities:**
+
+    1.  **Feature: Mathematical Expression Evaluation**
+        - **Description:** The system must be capable of parsing and evaluating a user-provided mathematical expression string. It should support a wide range of operations, from basic arithmetic to advanced symbolic functions, and return the computed result.
+        - **Key Inputs:** A single string containing the mathematical expression to be evaluated. The expression may include numeric constants, symbolic variables (e.g., x, y, z), function calls (e.g., sin, log, expand, solve), and special mathematical symbols (e.g., pi, infinity).
+
+    Build this as a plugin for this Harness. Design its tools and their parameters yourself.
+  check:
+    units:
+      setting: cascaded
+      reference:
+        - name: calculate_expression
+          description: |-
+            calculate mathematical expressions using the `sympify` function from `sympy`, parse and compute the input mathematical expression string, supports direct calls to SymPy functions (automatically recognizes x, y, z as symbolic variables)
+            Parameters:
+                expression (str): Mathematical expression, e.g., "223 - 344 * 6" or "sin(pi/2) + log(10)".Replace special symbols with approximate values, e.g., pi → 3.1415"
+            Example expressions:
+                "2 + 3*5"                          # Basic arithmetic → 17
+                "expand((x + 1)**2)"               # Expand → x² + 2x + 1
+                "diff(sin(x), x)"                  # Derivative → cos(x)
+                "integrate(exp(x), (x, 0, 1))"      # Definite integral → E - 1
+                "solve(x**2 - 4, x)"               # Solve equation → [-2, 2]
+                "limit(tan(x)/x, x, 0)"            # Limit → 1
+                "Sum(k, (k, 1, 10)).doit()"        # Summation → 55
+                "Matrix([[1, 2], [3, 4]]).inv()"   # Matrix inverse → [[-2, 1], [3/2, -1/2]]
+                "simplify((x**2 - 1)/(x + 1))"     # Simplify → x - 1
+                "factor(x**2 - 2*x - 15)"          # Factorize → (x - 5)(x + 3)
+                "series(cos(x), x, 0, 4)"          # Taylor series → 1 - x²/2 + x⁴/24 + O(x⁴)
+                "integrate(exp(-x**2)*sin(x), (x, -oo, oo))"  # Complex integral
+                "solve([x**2 + y**2 - 1, x + y - 1], [x, y])"  # Solve system of equations
+                "Matrix([[1, 2, 3], [4, 5, 6], [7, 8, 9]]).eigenvals()"  # Matrix eigenvalues
+            Returns:
+                str: Calculation result. If the expression cannot be parsed or computed, returns an error message (str).
+          parameters:
+            properties:
+              expression:
+                title: Expression
+                type: string
+            required:
+              - expression
+            title: calculate_expressionArguments
+            type: object
+      tools:
+        - calculate_expression
+      threshold: 0.8
+      tests: *a8

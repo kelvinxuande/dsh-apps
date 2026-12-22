@@ -1,0 +1,62 @@
+# An example Desktop profile patch: the model provider, the default model, and live reload of
+# this repo's plugins. The provider and model are the ones this repository is tried with (BytePlus
+# ModelArk, ap-southeast); replace both rows (llm-pi-ai, agent-default-model) with your own. `npm run profile:push` copies it to profiles/desktop/ the first time, and
+# from there into ~/.dsh; CHECKOUT is replaced by where this repo is cloned. Your own copy in
+# profiles/desktop/ is not tracked by git: it names your setup.
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      byteplus-modelark:
+        displayName: Byteplus Modelark
+        apiKeyEnv: BYTEPLUS_MODELARK_API_KEY
+        api: openai-completions
+        baseURL: https://ark.ap-southeast.bytepluses.com/api/v3
+        models:
+          # A model the provider serves under its own ID needs only that ID. One you serve from
+          # an endpoint of your account is listed by the endpoint's ID (ep-...), which is yours:
+          # add it in your own copy, not here.
+          - id: deepseek-v4-1-flash-261214
+            name: DeepSeek-V4.1-Flash
+            # What the model takes is read from here, and a model that declares nothing is refused
+            # every picture, so an app's screen cannot be looked at (read_image, apps_look).
+            inputModalities: [text, image]
+            # Leave out `compat: { thinkingFormat: deepseek }` on this route: it shows reasoning as
+            # text. Add a `reasoningEfforts` map (each key a level, its value the spelling sent as
+            # reasoning_effort) to offer an Effort menu; dsh's own Providers guide holds the shapes.
+# How the chat is shown: a preference, yours to change.
+- id: ui-chat
+  name: "@deepseek-ai/dsh-client-ui-chat"
+  config:
+    transcriptView: standard
+    performanceUsage: detailed
+- id: ui-settings
+  name: "@deepseek-ai/dsh-client-ui-settings"
+  config:
+    enabled: true
+# The state dsh's first-run screens leave behind, so a profile started from this file skips them.
+- id: ui-settings-account
+  name: "@deepseek-ai/dsh-client-ui-settings-account"
+  config:
+    version: 1
+    step: done
+    usage: detailed
+    developerTools: true
+    purpose: null
+    process: standard
+    completion: api-key
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: byteplus-modelark
+    model: deepseek-v4-1-flash-261214
+- id: hmr
+  config:
+    root:
+      - CHECKOUT/plugins/whitelabel/lib
+      - CHECKOUT/plugins/apps/lib
+# Light or dark: a preference, yours to change.
+- id: ui-theme
+  name: "@deepseek-ai/dsh-client-ui-theme"
+  config:
+    preference: system

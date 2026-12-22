@@ -1,0 +1,91 @@
+# Runs on every push to main, every pull request and every version tag (v*): each plugin's
+# tests, the checks that no tracked file holds a private detail, that the docs match the tree and
+# that the plugins share one version (the tag's, on a tag), and the installer's test.
+#
+# Two jobs, because they need different machines or setups:
+#   plugins    Linux. The tests need no model key and no Desktop app. bubblewrap is installed,
+#              so the tests of the trial's Linux sandbox run here and those of its macOS
+#              sandbox skip. The tests of the benchmark sandbox skip too (they need macOS's
+#              sandbox-exec); run `npm test` on a Mac before changing
+#              plugins/apps/bench/integration/ or plugins/apps/src/sandbox.ts.
+#   installer  macOS on Apple silicon, since installer/test.sh drives the dsh command inside
+#              the DeepSeek Harness app. Homebrew installs the app's current stable version,
+#              which can be newer than the version the plugins are pinned to.
+#
+# Node 22 is the lowest release line the plugins support (engines.node asks for 22.19 or later),
+# so a newer API fails here first.
+#
+# No secret is used, and pull_request (not pull_request_target) gives a fork's pull request
+# a read-only token, so running its code here is safe.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plugins:
+    name: Plugin tests and public check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: plugins/*/package-lock.json
+      - name: No private detail in a tracked file
+        run: npm run check:public
+      - name: The docs match the tree and say what is true now
+        run: npm run check:docs
+      - name: One version for both plugins, and the tag's when a tag was pushed
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: npm run check:version -- $TAG
+      - name: Install each plugin's locked dependencies
+        run: |
+          npm --prefix plugins/whitelabel ci --no-audit --no-fund
+          npm --prefix plugins/apps ci --no-audit --no-fund
+      # The trial's Linux sandbox: bubblewrap, and leave to make the namespaces it works with,
+      # which Ubuntu withholds from a program that has no AppArmor profile of its own.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Test the plugins
+        run: npm test
+
+  installer:
+    name: Installer test
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: plugins/*/package-lock.json
+      - name: Install each plugin's locked dependencies
+        run: |
+          npm --prefix plugins/whitelabel ci --no-audit --no-fund
+          npm --prefix plugins/apps ci --no-audit --no-fund
+      - name: Build the plugins
+        run: npm run build
+      - name: Install DeepSeek Harness
+        run: |
+          brew install --cask deepseek-harness
+          defaults read "/Applications/DeepSeek Harness.app/Contents/Info.plist" CFBundleShortVersionString
+      - name: Test the installer
+        run: npm run test:installer

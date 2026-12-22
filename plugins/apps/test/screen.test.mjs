@@ -1,0 +1,341 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { contractProblems, CONTRACT_STEP, describeStep, driveScreen, findChrome, SHOTS, stepsProblem } from '../lib/screen.js'
+import { screensDir, SHOTS_NEXT, trialText, trialWhy } from '../lib/tools.js'
+import { lookedAt } from '../lib/plan.js'
+import { explainLoadFailure } from '../lib/lint.js'
+
+const good = [{ action: 'type', selector: '#words', text: 'a b c' }, { action: 'click', text: 'Count' }, { action: 'expect', selector: '#out', text: '3 words' }]
+
+test('screen steps must act as a user would and end by saying what is shown', () => {
+  assert.equal(stepsProblem(good), undefined)
+  assert.match(stepsProblem(undefined), /needs `screen`/)
+  assert.match(stepsProblem([]), /needs `screen`/)
+  assert.match(stepsProblem([{ action: 'expect', text: 'Word panel' }]), /do nothing a user would do/)
+  assert.match(stepsProblem([{ action: 'click', text: 'Count' }]), /end without an "expect"/)
+  assert.match(stepsProblem([{ action: 'expect', text: 'ready' }, { action: 'click', text: 'Count' }]), /end without an "expect"/, 'an expect before the last action checks nothing it did')
+  assert.match(stepsProblem([{ action: 'type', selector: '#words' }, ...good]), /"type" step needs/)
+  assert.match(stepsProblem([{ action: 'click' }, ...good]), /"click" step needs/)
+  assert.match(stepsProblem([...good, { action: 'expect', text: ' ' }]), /"expect" step needs `text`/)
+  assert.match(stepsProblem([{ action: 'hover', selector: '#x' }, ...good]), /not one of open, click, type, upload, expect/)
+  assert.equal(stepsProblem([{ action: 'open', path: '/settings' }, ...good]), undefined)
+  assert.equal(stepsProblem([{ action: 'type', label: 'Words to count', text: 'a b' }, { action: 'click', text: 'Count' }, { action: 'expect', text: '2 words' }]), undefined, 'a field is named by its label, as a user would')
+  assert.equal(describeStep({ action: 'type', label: 'Bill', text: '80' }), 'type "80" into the field "Bill"')
+})
+
+test('a file is chosen as a user would, and a result may be given time', () => {
+  const file = [{ action: 'upload', label: 'Recording', file: '/b/test/hello.wav' }, { action: 'click', text: 'Transcribe' }, { action: 'expect', text: 'hello world', within: 90 }]
+  assert.equal(stepsProblem(file), undefined)
+  assert.equal(stepsProblem(file.slice(0, 1).concat(file.slice(2))), undefined, 'choosing a file is something a user does')
+  assert.match(stepsProblem([{ action: 'upload', label: 'Recording' }, ...file.slice(1)]), /"upload" step needs `file`/)
+  assert.match(stepsProblem([{ action: 'upload', file: '/b/test/hello.wav' }, ...file.slice(1)]), /`label` or `selector`/, 'dsh\'s own page has a file field, so the step names its own')
+  assert.match(stepsProblem([...file.slice(0, 2), { action: 'expect', text: 'x', within: 600 }]), /up to 180/)
+  assert.match(stepsProblem([{ action: 'click', text: 'Go', within: 20 }, { action: 'expect', text: 'x' }]), /`within` is for an "expect" step/)
+  assert.deepEqual(file.map(describeStep), ['upload hello.wav to the file field "Recording"', 'click "Transcribe"', 'expect "hello world" within 90 s'])
+})
+
+test('an expect must name what only the result shows, not a button\'s own text', () => {
+  const steps = [{ action: 'upload', label: 'Photo to analyze', file: '/b/test/people.jpg' }, { action: 'click', text: 'Find heads' }]
+  assert.match(stepsProblem([...steps, { action: 'expect', text: 'head', within: 180 }]), /part of a button's or a field's own text/)
+  assert.match(stepsProblem([...steps, { action: 'expect', text: 'Photo' }]), /part of a button's or a field's own text/)
+  assert.equal(stepsProblem([...steps, { action: 'expect', text: 'heads found in' }]), undefined)
+  assert.equal(stepsProblem([...steps, { action: 'expect', text: 'head', selector: '#head-count' }]), undefined, 'a selector names where the result is')
+  assert.equal(stepsProblem([...steps, { action: 'expect', text: 'head' }, { action: 'expect', text: '3 heads found' }]), undefined, 'another expect checks the result')
+})
+
+test('steps read as what a user did', () => {
+  assert.deepEqual(good.map(describeStep), ['type "a b c" into #words', 'click "Count"', 'expect "3 words" in #out'])
+  assert.equal(describeStep({ action: 'open' }), 'open /')
+})
+
+test('a browser is found from APPS_CHROME, and a missing one is not invented', () => {
+  assert.equal(findChrome({ APPS_CHROME: process.execPath }), process.execPath)
+  const found = findChrome({ APPS_CHROME: '/no/such/browser' })
+  assert.ok(found === undefined || found !== '/no/such/browser')
+})
+
+test('a failed screen step is in the result and in the reason kept for the continuation', () => {
+  const r = { ok: false, loaded: true, loadFailures: [], completed: true, finalReason: 'loaded', toolsCalled: [], bundleTools: [], issues: [], durationMs: 13000, modes: [],
+    setupError: 'the screen failed at "expect "3 words" in #out": not shown within 10 s. Shown instead: (nothing)',
+    screen: [{ step: 'click "Count"', ok: true }, { step: 'expect "3 words" in #out', ok: false, detail: 'not shown within 10 s. Shown instead: (nothing)' }], pageErrors: ['TypeError: x is not a function'] }
+  const text = trialText(r)
+  assert.match(text, /✓ screen: click "Count"/)
+  assert.match(text, /✗ screen: expect "3 words" in #out: not shown within 10 s/)
+  assert.match(text, /! the page threw: TypeError/)
+  assert.match(trialWhy(r), /✗ screen: expect "3 words"/)
+})
+
+test('a missing service points to a web profile or to the connector that provides it', () => {
+  assert.match(explainLoadFailure('pending (waiting for service: credentials)'), /credentials: a dsh service that the headless profile of a task trial lacks\. Run the trial with `profile: "web"`/)
+  assert.doesNotMatch(explainLoadFailure('pending (waiting for service: credentials)'), /Take .* out of `inject` \(a tool plugin/)
+  assert.match(explainLoadFailure('pending (waiting for service: stockService)'), /give that bundle's folder in apps_trial's `with`/)
+  assert.match(explainLoadFailure('pending (waiting for services: config, webServer)'), /Take 'config' out of `inject`/)
+})
+
+test('a turn that ended in an error is told apart from one that ended', async () => {
+  const { factsOf } = await import('../lib/trial.js')
+  const ok = factsOf([{ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } }])
+  assert.equal(ok.turnEnded, true)
+  assert.equal(ok.turnError, undefined)
+  const bad = factsOf([{ type: 'turn/start' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: "Cannot read properties of undefined (reading 'indexOf')", code: 'UNKNOWN' } } } }])
+  assert.match(bad.turnError, /reading 'indexOf'/)
+})
+
+test('a page that fails to load because of a single-occupant slot says which slots to use', async () => {
+  const { loadFailureLines } = await import('../lib/lint.js')
+  // what dsh's page showed when a live Apps Agent build registered in "sidebar"
+  const lines = loadFailureLines('Failed to load plugins\nweb boot: 1 required entry did not activate\n@deepseek-ai/dsh-client-ui-sidebar (required): failed: Error: single slot "sidebar" already has a registration at priority 0 (registered by WC) — register at a different priority to shadow it (lowest renders)')
+  assert.match(lines.join('\n'), /single slot "sidebar"/)
+  assert.match(lines.join('\n'), /→ the slot "sidebar" holds one occupant.*`sidebar\.footer\.action`/)
+})
+
+test('a trial of an app on the Apps page first does what a user does to reach it, and says so in words', async () => {
+  const { openAppSteps, describeStep, stepsProblem } = await import('../lib/screen.js')
+  const steps = openAppSteps('word-app')
+  assert.deepEqual(steps.map(s => s.action), ['click', 'click'])
+  assert.equal(steps[0].selector, 'button[aria-label="Apps"]')
+  assert.equal(steps[1].selector, '[data-apps-app="word-app"]')
+  assert.deepEqual(steps.map(describeStep), ['open the Apps page from the sidebar', 'open the app from its tile on the Apps page'])
+  assert.equal(describeStep({ action: 'click', text: 'Count' }), 'click "Count"', 'a step without `says` reads from its text')
+})
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+const page = body => `<!doctype html><html><head><style>${body}</style></head><body><input id="words"><button onclick="out.textContent = words.value.split(' ').length + ' words'">Count</button><p id="out"></p></body></html>`
+const serve = async html => {
+  const server = createServer((_, res) => { res.setHeader('content-type', 'text/html'); res.end(html) })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  return { url: `http://127.0.0.1:${server.address().port}/`, close: () => new Promise(r => server.close(r)) }
+}
+
+test('a screen trial takes a picture wide in light, wide in dark and narrow, of the screen as the steps left it', { skip: !findChrome() }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'apps-shots-'))
+  const site = await serve(page('@media (prefers-color-scheme: dark) { body { background: #111; color: #eee } }'))
+  try {
+    const r = await driveScreen({ chrome: findChrome(), url: site.url, steps: good, shots: join(dir, 'shots') })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.deepEqual(r.shots.map(s => [s.name, s.width, s.scheme]), SHOTS.map(s => [s.name, s.width, s.scheme]))
+    assert.equal(r.shotsNote, undefined)
+    for (const s of r.shots) assert.deepEqual((await readFile(s.path)).subarray(0, 4), PNG, s.name)
+    const size = async name => { const b = await readFile(join(dir, 'shots', `${name}.png`)); return [b.readUInt32BE(16), b.readUInt32BE(20)] }
+    assert.deepEqual(await size('wide-dark'), [1280, 850])
+    assert.deepEqual(await size('narrow-light'), [480, 850])
+  } finally { await site.close(); await rm(dir, { recursive: true, force: true }) }
+})
+
+test('a page that does not turn dark gets no picture called dark, and the trial says so', { skip: !findChrome() }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'apps-shots-'))
+  const site = await serve(page('body { background: #fff }'))
+  try {
+    const r = await driveScreen({ chrome: findChrome(), url: site.url, steps: good, shots: join(dir, 'shots') })
+    assert.deepEqual(r.shots.map(s => s.name), ['wide-light', 'narrow-light'])
+    assert.match(r.shotsNote, /did not turn dark/)
+    // and a trial asked for no pictures takes none
+    const plain = await driveScreen({ chrome: findChrome(), url: site.url, steps: good })
+    assert.equal(plain.shots, undefined)
+  } finally { await site.close(); await rm(dir, { recursive: true, force: true }) }
+})
+
+test('a trial names its pictures and what to do with them, and the checklist reads a look from the record', () => {
+  const dir = screensDir('s/1', '/w/leads')
+  assert.ok(dir.startsWith(tmpdir()) && dir.endsWith(join('apps-screens', 's_1', 'leads')), dir)
+  const shot = { name: 'wide-dark', path: join(dir, 'wide-dark.png'), width: 1280, height: 850, scheme: 'dark' }
+  const r = { ok: true, loaded: true, loadFailures: [], completed: true, finalReason: 'loaded', toolsCalled: [], bundleTools: [], issues: [], durationMs: 9000, modes: [], screen: [{ step: 'click "Count"', ok: true }], shots: [shot] }
+  const text = trialText(r)
+  assert.ok(text.includes(`wide-dark (1280 wide, dark) ${shot.path}`), text)
+  assert.ok(text.includes(SHOTS_NEXT))
+  assert.match(trialText({ ...r, shots: undefined, shotsNote: 'the page did not turn dark' }), /pictures: the page did not turn dark/)
+  assert.ok(!trialText({ ...r, shots: undefined }).includes('read_image'))
+  // a look is a read_image of one of that bundle's pictures, made after the trial, that did not fail
+  const read = (at, path, isError) => ({ tools: [{ at, tool: 'read_image', args: { path }, ...(isError ? { isError } : {}) }] })
+  assert.equal(lookedAt(read('5', shot.path), 'leads', '4'), true)
+  assert.equal(lookedAt(read('3', shot.path), 'leads', '4'), false)
+  assert.equal(lookedAt(read('5', shot.path, true), 'leads', '4'), false)
+  assert.equal(lookedAt(read('5', shot.path), 'lead', '4'), false)
+  assert.equal(lookedAt(read('5', join('/w/leads', 'icon.png')), 'leads', '4'), false)
+  assert.equal(lookedAt({ tools: [{ at: '5', tool: 'read', args: { path: shot.path } }] }, 'leads', '4'), false)
+  // or a model that reads pictures was asked to look in the builder's place (look.ts)
+  const look = (at, dir, isError) => ({ tools: [{ at, tool: 'apps_look', args: { dir }, ...(isError ? { isError } : {}) }] })
+  assert.equal(lookedAt(look('5', '/w/leads'), 'leads', '4'), true)
+  assert.equal(lookedAt(look('5', '/w/leads', true), 'leads', '4'), false)
+  assert.equal(lookedAt(look('3', '/w/leads'), 'leads', '4'), false)
+  assert.equal(lookedAt(look('5', '/w/notes'), 'leads', '4'), false)
+})
+
+test('with a dialog open, a step acts on what the dialog holds before the page behind it', { skip: !findChrome() }, async () => {
+  // As on the Apps page: a tile named "Greet" behind the opened app, whose own button is "Greet" too.
+  const html = `<!doctype html><html><body>
+    <button aria-label="Greet" onclick="gone.textContent = 'tile pressed'">Greet</button><input aria-label="Name" id="behind">
+    <div role="dialog" aria-modal="true"><input aria-label="Name" id="name"><button onclick="out.textContent = 'Hello, ' + document.getElementById('name').value + '!'">Greet</button><p id="out"></p><button onclick="this.closest('[role=dialog]').remove(); gone.textContent = 'closed'">Close app</button></div>
+    <button onclick="gone.textContent = 'page button pressed'">Elsewhere</button><p id="gone"></p></body></html>`
+  const site = await serve(html)
+  try {
+    const r = await driveScreen({ chrome: findChrome(), url: site.url, steps: [{ action: 'type', label: 'Name', text: 'Ada' }, { action: 'click', text: 'Greet' }, { action: 'expect', text: 'Hello, Ada!' }] })
+    assert.equal(r.ok, true, JSON.stringify(r.steps))
+    // what the dialog does not hold is still found on the page, and so is everything once the dialog is gone
+    const out = await driveScreen({ chrome: findChrome(), url: site.url, steps: [{ action: 'click', text: 'Elsewhere' }, { action: 'expect', text: 'page button pressed' }, { action: 'click', text: 'Close app' }, { action: 'click', text: 'Greet' }, { action: 'expect', text: 'tile pressed' }] })
+    assert.equal(out.ok, true, JSON.stringify(out.steps))
+  } finally { await site.close() }
+})
+
+test('a button of the open app that reads like the Harness\'s notice is left for a step to press', { skip: !findChrome() }, async () => {
+  const html = `<!doctype html><html><body>
+    <div class="appspage-dialog" role="dialog" aria-modal="true"><input aria-label="Name" id="name"><button onclick="n.textContent = Number(n.textContent) + 1 + ' pressed'">OK</button><button onclick="out.textContent = 'Saved ' + document.getElementById('name').value">Save</button><p id="n">0</p><p id="out"></p></div></body></html>`
+  const site = await serve(html)
+  try {
+    const r = await driveScreen({ chrome: findChrome(), url: site.url, steps: [{ action: 'type', label: 'Name', text: 'Ada' }, { action: 'click', text: 'Save' }, { action: 'expect', text: 'Saved Ada' }, { action: 'click', text: 'OK' }, { action: 'expect', text: '1 pressed' }] })
+    assert.equal(r.ok, true, JSON.stringify(r.steps))
+  } finally { await site.close() }
+})
+
+test('a step waits for what the step before it set off: a field the page empties when its request is answered keeps what is typed next', { skip: !findChrome() }, async () => {
+  // A notes panel that sends the note, greys its button meanwhile, and empties the field when the answer is in.
+  const html = `<!doctype html><html><body><input aria-label="New note" id="note"><button id="add">Add note</button><p id="count">0 notes</p><ul id="list"></ul><script>
+    const notes = []
+    add.onclick = async () => { const text = note.value.trim(); if (!text) return; add.disabled = true; await fetch('/slow'); notes.push(text); note.value = ''; add.disabled = false
+      count.textContent = notes.length + (notes.length === 1 ? ' note' : ' notes'); list.innerHTML = notes.map(n => '<li>' + n + '</li>').join('') }
+  </script></body></html>`
+  const server = createServer((req, res) => { if (req.url === '/slow') return setTimeout(() => res.end('ok'), 600); res.setHeader('content-type', 'text/html'); res.end(html) })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  try {
+    const add = text => [{ action: 'type', label: 'New note', text }, { action: 'click', text: 'Add note' }]
+    const r = await driveScreen({ chrome: findChrome(), url: `http://127.0.0.1:${server.address().port}/`, steps: [...add('buy oat milk'), ...add('call the bank'), { action: 'expect', text: '2 notes' }, { action: 'expect', text: 'call the bank' }] })
+    assert.equal(r.ok, true, JSON.stringify(r.steps))
+  } finally { await new Promise(r => server.close(r)) }
+})
+
+test('a "type" step leaves the field holding its text, in place of what the field held', { skip: !findChrome() }, async () => {
+  // A form that starts filled in, as a page that remembers its last search does.
+  const html = `<!doctype html><html><body><input aria-label="Place" id="place" value="Orchard Road"><textarea aria-label="Notes" id="notes">old note</textarea><button id="go">Go</button><p id="out"></p><script>
+    go.onclick = () => { out.textContent = '[' + place.value + '] [' + notes.value + ']' }
+  </script></body></html>`
+  const server = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(html) })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  try {
+    const r = await driveScreen({ chrome: findChrome(), url: `http://127.0.0.1:${server.address().port}/`, steps: [{ action: 'type', label: 'Place', text: 'Bugis' }, { action: 'type', label: 'Notes', text: 'new' }, { action: 'click', text: 'Go' }, { action: 'expect', text: '[Bugis] [new]' }] })
+    assert.equal(r.ok, true, JSON.stringify(r.steps))
+  } finally { await new Promise(r => server.close(r)) }
+})
+
+test('a "type" of no text clears the field, so a journey can take a filter off again', { skip: !findChrome() }, async () => {
+  // A list the field filters: clearing it is the step that brings the rest back.
+  const html = `<!doctype html><html><body><input aria-label="Label" id="label" value="bug"><ul id="out"></ul><script>
+    const all = ['crash on save', 'dark mode forgets', 'export drops a row']
+    const draw = () => { out.innerHTML = all.filter(x => label.value === '' || x.includes('crash')).map(x => '<li>' + x + '</li>').join('') + '<li>' + (label.value === '' ? all.length : 1) + ' issues</li>' }
+    label.oninput = draw; draw()
+  </script></body></html>`
+  const server = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(html) })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  try {
+    const r = await driveScreen({ chrome: findChrome(), url: `http://127.0.0.1:${server.address().port}/`, steps: [
+      { action: 'expect', text: '1 issues' },
+      { action: 'type', label: 'Label', text: '' },
+      { action: 'expect', text: '3 issues' },
+    ] })
+    assert.equal(r.ok, true, JSON.stringify(r.steps))
+    assert.match(r.steps[1].step, /clear the field "Label"/, 'the step reads as what the user did')
+  } finally { await new Promise(r => server.close(r)) }
+})
+
+test('opening the app is something a user does: once the trial has opened it, steps may only read what it shows', () => {
+  const reads = [{ action: 'expect', text: 'Acme Corp' }, { action: 'expect', text: '5 jobs' }]
+  assert.match(stepsProblem(reads), /do nothing a user would do/, 'a page nobody opened shows no result')
+  assert.equal(stepsProblem(reads, { opened: true }), undefined)
+  assert.match(stepsProblem([{ action: 'click', text: 'Refresh' }], { opened: true }), /end without an "expect"/)
+  // The same text expected twice is on the page the second time: refused before a browser is started.
+  assert.match(stepsProblem([{ action: 'expect', text: '20 summaries' }, { action: 'click', text: 'Refresh' }, { action: 'expect', text: '20 summaries' }], { opened: true }), /expect "20 summaries" twice/)
+  assert.equal(stepsProblem([{ action: 'expect', text: '20 summaries' }, { action: 'open', path: '/' }, { action: 'click', text: 'Refresh' }, { action: 'expect', text: '20 summaries' }], { opened: true }), undefined, 'a page opened again starts again')
+  // A task with no screen steps is a task trial: the refusal says so.
+  assert.match(stepsProblem(undefined, { task: true }), /needs `screen`.*To run a task with no screen.*`kind: "task"`/s)
+  assert.doesNotMatch(stepsProblem(undefined), /kind: "task"/)
+})
+
+test('a click on an option\'s words chooses it from a list, and a file field takes no typing', { skip: !findChrome() }, async () => {
+  const html = `<!doctype html><html><body>
+    <label>Prompt <textarea id="words"></textarea></label>
+    <label>Size <select id="size"><option>2K</option><option>16:9</option></select></label>
+    <label>Reference images <input type="file" id="refs"></label>
+    <button onclick="out.textContent = 'Made at ' + size.value + ' from ' + words.value">Generate</button><p id="out"></p></body></html>`
+  const site = await serve(html)
+  try {
+    const r = await driveScreen({ chrome: findChrome(), url: site.url, stepMs: 2_000, steps: [{ action: 'type', label: 'Prompt', text: 'a fox' }, { action: 'click', text: '16:9' }, { action: 'click', text: 'Generate' }, { action: 'expect', text: 'Made at 16:9 from a fox' }] })
+    assert.equal(r.ok, true, JSON.stringify(r.steps))
+    // Typed at a file field, the text must not land in the field the user was in before.
+    const typed = await driveScreen({ chrome: findChrome(), url: site.url, stepMs: 2_000, steps: [{ action: 'type', label: 'Prompt', text: 'a fox' }, { action: 'type', label: 'Reference images', text: 'two.png' }, { action: 'click', text: 'Generate' }, { action: 'expect', text: 'Made at' }] })
+    assert.equal(typed.ok, false)
+    assert.match(typed.steps[1].detail, /is a file field: nothing can be typed into it\. A file is chosen with an "upload" step/)
+    const none = await driveScreen({ chrome: findChrome(), url: site.url, stepMs: 1_000, steps: [{ action: 'click', text: '21:9' }, { action: 'expect', text: 'x' }] })
+    assert.match(none.steps[0].detail, /nothing visible on the page matches the text "21:9"/)
+  } finally { await site.close() }
+})
+
+test('text the page showed before a step counts as its result only where the step shows it once more', { skip: !findChrome() }, async () => {
+  const html = `<!doctype html><html><body>
+    <label>Size <select id="size"><option>2K (2048x2048)</option><option>16:9 (2816x1584)</option></select></label>
+    <button onclick="out.textContent = size.value.match(/\\((.*)\\)/)[1]">Generate</button>
+    <button onclick="">Nothing</button><p id="out"></p></body></html>`
+  const site = await serve(html)
+  try {
+    const r = await driveScreen({ chrome: findChrome(), url: site.url, stepMs: 2_000, steps: [{ action: 'click', text: 'Generate' }, { action: 'expect', text: '2048x2048' }, { action: 'type', label: 'Size', text: '16:9 (2816x1584)' }, { action: 'click', text: 'Generate' }, { action: 'expect', text: '2816x1584' }] })
+    assert.equal(r.ok, true, JSON.stringify(r.steps))
+    const idle = await driveScreen({ chrome: findChrome(), url: site.url, stepMs: 1_000, steps: [{ action: 'click', text: 'Nothing' }, { action: 'expect', text: '2048x2048' }] })
+    assert.equal(idle.ok, false)
+    assert.match(idle.steps.at(-1).detail, /was already on the page before the step that came before this one, and is not shown anywhere new/)
+  } finally { await site.close() }
+})
+
+test('a click whose words two controls have presses the first, and says so', { skip: !findChrome() }, async () => {
+  const html = `<!doctype html><html><body>
+    <header><button onclick="out.textContent = 'Reloaded'">Retry</button></header>
+    <ul><li>Post 1004: Summary unavailable <button onclick="out.textContent = 'Summary saved'">Retry</button></li></ul>
+    <button onclick="one.textContent = 'Done'">Save</button><p id="out"></p><p id="one"></p></body></html>`
+  const site = await serve(html)
+  try {
+    const r = await driveScreen({ chrome: findChrome(), url: site.url, stepMs: 2_000, steps: [{ action: 'click', text: 'Retry' }, { action: 'expect', text: 'Summary saved' }] })
+    assert.equal(r.ok, false, 'the first Retry, in the head, is the one pressed')
+    assert.match(r.steps[0].note, /^2 controls on the screen read "Retry", and the first of them in the page's order was pressed/)
+    const one = await driveScreen({ chrome: findChrome(), url: site.url, stepMs: 2_000, steps: [{ action: 'click', text: 'Save' }, { action: 'expect', text: 'Done' }] })
+    assert.equal(one.ok, true)
+    assert.equal(one.steps[0].note, undefined, 'one control with the words: nothing to note')
+  } finally { await site.close() }
+})
+
+test('what is wrong between the screen the plan names and the screen as it is', () => {
+  const controls = [{ label: 'Keywords', kind: 'field' }, { label: 'Size', kind: 'list', options: ['1:1', '16:9'] }, { label: 'Generate', kind: 'button' }]
+  assert.deepEqual(contractProblems([{ label: 'Keywords', kind: 'field', is: 'field' }, { label: 'Size', kind: 'list', is: 'list', options: ['1:1', '16:9'] }, { label: 'Generate', kind: 'button', is: 'button' }], controls), [])
+  assert.deepEqual(contractProblems([{ label: 'Keywords', kind: 'field' }], controls), ['the screen has nothing labelled "Keywords", which the plan says is a field'])
+  assert.deepEqual(contractProblems([{ label: 'Generate', kind: 'button', is: 'field' }], controls), ['"Generate" is a field on the screen, and the plan says a button'])
+  assert.deepEqual(contractProblems([{ label: 'Size', kind: 'list', is: 'list', options: ['1:1'] }], controls), ['the list "Size" does not offer "16:9", which the plan says it offers (it offers "1:1")'])
+})
+
+const contractPage = `<!doctype html><html><body>
+  <label>Keywords <input id="words"></label>
+  <label>Size <select><option>1:1</option><option>16:9</option></select></label>
+  <label>Remote only <input type="checkbox"></label>
+  <button onclick="out.textContent = '1 post'">Generate</button>
+  <p id="out"></p>
+</body></html>`
+
+test('a screen trial checks the screen against the controls the plan names, and stops when one is missing', { skip: !findChrome() }, async () => {
+  const site = await serve(contractPage)
+  const steps = [{ action: 'click', text: 'Generate' }, { action: 'expect', text: '1 post' }]
+  try {
+    const controls = [{ label: 'Keywords', kind: 'field' }, { label: 'Size', kind: 'list', options: ['1:1', '16:9'] }, { label: 'Remote only', kind: 'checkbox' }, { label: 'Generate', kind: 'button' }]
+    const r = await driveScreen({ chrome: findChrome(), url: site.url, steps, contract: { controls, after: 0 } })
+    assert.equal(r.ok, true, JSON.stringify(r.steps))
+    assert.equal(r.steps[0].step, CONTRACT_STEP)
+    assert.deepEqual(r.steps.map(s => s.ok), [true, true, true])
+    // A control the plan names that the screen does not have: the trial stops there, with the control as the reason.
+    const short = await driveScreen({ chrome: findChrome(), url: site.url, steps, contract: { controls: [...controls, { label: 'Pin it', kind: 'checkbox' }], after: 0 } })
+    assert.equal(short.ok, false)
+    assert.equal(short.steps.length, 1)
+    assert.match(short.steps[0].detail, /nothing labelled "Pin it"/)
+    // A control that is there as another kind, and a list short of an option the plan says it offers.
+    const wrong = await driveScreen({ chrome: findChrome(), url: site.url, steps, contract: { controls: [{ label: 'Keywords', kind: 'button' }, { label: 'Size', kind: 'list', options: ['1:1', '4:3'] }], after: 0 } })
+    assert.match(wrong.steps[0].detail, /"Keywords" is a field on the screen, and the plan says a button/)
+    assert.match(wrong.steps[0].detail, /the list "Size" does not offer "4:3"/)
+  } finally { await site.close() }
+})

@@ -1,0 +1,3 @@
+- insert:
+    - id: slack-good
+      name: 'slack-good'
