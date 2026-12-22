@@ -335,6 +335,7 @@ test('the plan shows the user the steps each example will be checked by, and wha
   const text = planForUser(plan, [], [], checks)
   assert.match(text, /On the screen of notes, these steps are done in a browser[\s\S]*- E1: type "milk" in New note → press Add note → see "1 note"\n  - E2: choose test\/a\.png in Photo → see "2 notes"\n  - and one more check, not shown/)
   assert.doesNotMatch(text, /Secret|hidden/, 'the held-out journey is not shown')
+  assert.doesNotMatch(planForUser(plan, [], [], [{ ...checks[0], journeys: checks[0].journeys.filter(j => !j.held) }]), /one more check, not shown/, 'none is promised when none was written')
   assert.match(text, /\*\*What the plan does not say yet\*\*[^\n]*\n- what does an empty note do\?/)
   assert.doesNotMatch(planForUser(plan, [], []), /done in a browser|does not say yet/)
 })

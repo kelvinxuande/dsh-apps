@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { readFile } from 'node:fs/promises'
-import { checkFault, describesScreen, ensureWritten, writeAhead, quotedSpans, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorPrompt, evaluatorText, journeyProblem, journeyed, parseWritten, planKey, planWords, readWritten, rewriteJourney, runJourneys, ungrounded } from '../lib/evaluator.js'
+import { checkFault, describesScreen, ensureWritten, writeAhead, quotedSpans, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorPrompt, evaluatorText, journeyProblem, journeyed, parseWritten, pastOf, planKey, planWords, readWritten, rewriteJourney, runJourneys, settingsKey, ungrounded } from '../lib/evaluator.js'
 
 const plan = {
   at: '2026-12-10T09:00:00.000Z',
@@ -67,10 +67,16 @@ test('an answer is refused when an example has no journey, the held-out one is m
   // An example the panel does not show is left out only when a question names it.
   const dropped = { journeys: JSON.parse(answer()).journeys.filter(j => j.example !== 'e2' || j.held) }
   assert.match(parseWritten(JSON.stringify(dropped), plan).problem, /no usable journey for example e2/)
-  // Named there, the example is let go, and what is then refused is the held-out journey: it joins
-  // two examples, and only one of these two is left for it to join.
+  // Named there, the example is let go. The held-out journey may still do its steps: the panel can,
+  // though the plan gives no text to end a journey of its own on.
   const askedAbout = parseWritten(JSON.stringify({ ...dropped, questions: ['e2 is the user asking the agent in the chat, which the panel does not show'] }), plan)
-  assert.match(askedAbout.problem, /no held-out journey/)
+  assert.ok(!('problem' in askedAbout), JSON.stringify(askedAbout))
+  assert.deepEqual(askedAbout.written.journeys.map(j => [j.example, Boolean(j.held)]), [['e1', false], ['e1', true]])
+  // One whose setup the panel cannot reach is never joined. With one journey left there are no two to
+  // join, so none is asked for: an answer no wording of it could mend would be refused for ever.
+  const alone = parseWritten(JSON.stringify({ ...dropped, questions: ['e2 starts from another account'], outside: ['e2'] }), plan)
+  assert.ok(!('problem' in alone), JSON.stringify(alone))
+  assert.deepEqual(alone.written.journeys.map(j => [j.example, Boolean(j.held)]), [['e1', false]])
   // With another example left to join, the same answer is usable and the question comes back with it.
   const three = { ...plan, examples: [...plan.examples, { id: 'e3', input: 'the user asks the agent "what are my notes?" in the chat', expect: 'the agent lists both notes' }], next: 4 }
   const chat = parseWritten(JSON.stringify({ ...JSON.parse(answer()), questions: ['e3 is the user asking the agent in the chat, which the panel does not show'] }), three)
@@ -88,6 +94,11 @@ test('an answer is refused when an example has no journey, the held-out one is m
   const spared = parseWritten(JSON.stringify(far), four)
   assert.ok(!('problem' in spared), JSON.stringify(spared))
   assert.deepEqual(spared.written.journeys.map(j => j.example), ['e1', 'e2', 'e1'], 'the examples the panel does reach still carry journeys, the held-out one among them')
+  // With two journeys it is asked for, and the refusal says what is wrong with the one written and what it may join.
+  const joins = ids => { const v = structuredClone(far); v.journeys.find(j => j.held).joins = ids; return parseWritten(JSON.stringify(v), four).problem }
+  assert.match(joins(['e1', 'e3']), /its held-out journey joins e1, e3, and must join two different examples.*The examples it may join: e1, e2$/)
+  assert.match(joins(['e1', 'e1']), /must join two different examples/)
+  assert.match(parseWritten(JSON.stringify({ ...far, journeys: far.journeys.filter(j => !j.held) }), four).problem, /no held-out journey.*The examples it may join: e1, e2$/)
   // Naming it there is not enough on its own: a question must say what it needs set, so the user hears it.
   assert.match(parseWritten(JSON.stringify({ ...far, questions: ['e3 starts from a key the service refuses, set outside the panel'] }), four).problem, /no usable journey for example e4/)
   // The allowance of one stands beside it, and no more: of three left out with one named in
@@ -512,7 +523,7 @@ test('the held-out journey\'s failure is told, not a stop; a journey that stops 
   const twice = await runJourneys(written, fails(x => x.example === 'E2' && !x.held), { stoppedBefore: { E2: 'expect "Done"' } })
   assert.equal(evaluatorPassed(twice), true)
   assert.deepEqual(twice.faults.map(f => [f.example, f.outcome]), [['E2', 'disputed']])
-  assert.match(twice.written.journeys[1].aside, /stopped at expect "Done" in two runs in a row/)
+  assert.match(twice.written.journeys[1].aside, /stopped at expect "Done" the last two times it ran/)
   assert.deepEqual(journeyed(twice.written, twice), ['E1'])
   assert.match(evaluatorText(twice), /the journey for E2 was set aside.*E2 is owed to a trial of your own.*Say in your report that the evaluator's check of E2 never passed/)
   // A different step is a new failure, not the same one.
@@ -524,4 +535,40 @@ test('the held-out journey\'s failure is told, not a stop; a journey that stops 
   assert.equal(none.journeys, 0)
   assert.equal(evaluatorPassed(none), true)
   assert.deepEqual(journeyed(none.written, none), [])
+})
+
+test('two journeys that need different data in the service do not block an app that passes each: the one that passed with other settings is set aside', async () => {
+  const j = (example, text) => ({ example, steps: [{ action: 'expect', text }] })
+  const written = { plan: 'p', journeys: [j('E1', '12 charges'), j('E5', '1 charge')] }
+  const app = shows => async x => { const ok = x.steps[0].text === shows; return { ok, steps: [{ step: `expect "${x.steps[0].text}"`, ok }] } }
+  const at = baseUrl => settingsKey(undefined, [{ dir: '/c/stripe', settings: { baseUrl } }])
+  assert.notEqual(at('http://127.0.0.1:1'), at('http://127.0.0.1:1/single'))
+  assert.doesNotMatch(at('http://127.0.0.1:1'), /127/, 'a key, never a value')
+  const ids = ['E1', 'E5']
+  const kept = (run, fingerprint, given) => ({ fingerprint, with: [], evaluator: { plan: 'p', given, answered: run.answered, stops: Object.fromEntries(run.failures.map(f => [f.example, f.step])), ...(run.notRun ? { notRun: run.notRun } : {}) } })
+  const first = await runJourneys(written, app('12 charges'))
+  assert.equal(evaluatorPassed(first), false)
+  const earlier = [kept(first, 'f1', at('many'))]
+  const now = { plan: 'p', fingerprint: 'f1', with: [], given: at('one') }
+  const past = pastOf(earlier, now, ids)
+  assert.deepEqual(past, { stoppedBefore: {}, passedOtherwise: ['E1'] })
+  const second = await runJourneys(written, app('1 charge'), { failedBefore: ['E5'], ...past })
+  assert.equal(evaluatorPassed(second), true)
+  assert.deepEqual(second.faults.map(f => [f.example, f.outcome]), [['E1', 'other settings']])
+  assert.deepEqual(journeyed(second.written, second), ['E5'], 'E1 stays owed to a trial of the builder\'s own')
+  assert.match(evaluatorText(second), /the journey for E1 was set aside: it passed on this folder as it is with other settings.*change nothing in the app for it\. E1 is owed to a trial of your own/)
+  assert.doesNotMatch(evaluatorText(second), /never passed/)
+  // Only that evidence lets one go: the same settings, a changed folder or connector, or another plan do not.
+  for (const other of [{ given: at('many') }, { fingerprint: 'f2' }, { with: [{ dir: '/c/stripe', fingerprint: 'c2' }] }, { plan: 'q' }]) assert.deepEqual(pastOf(earlier, { ...now, ...other }, ids).passedOtherwise, [], JSON.stringify(other))
+})
+
+test('a journey is compared with the last run it ran in, over a run that stopped before it', () => {
+  const run = (fingerprint, evaluator) => ({ fingerprint, evaluator: { plan: 'p', ...evaluator } })
+  const now = { plan: 'p', fingerprint: 'f3', given: 'g' }
+  const failed = run('f1', { stops: { E2: 'click "Go"', E3: 'expect "Done"' }, answered: ['E1'] })
+  assert.deepEqual(pastOf([failed, run('f2', { stops: { E2: 'click "Go"' }, answered: [], notRun: 2 })], now, ['E1', 'E2', 'E3']).stoppedBefore, { E2: 'click "Go"', E3: 'expect "Done"' })
+  // One that passed since is a new failure when it fails again.
+  assert.deepEqual(pastOf([failed, run('f2', { stops: { E2: 'click "Go"' }, answered: ['E3'], notRun: 1 })], now, ['E3']).stoppedBefore, {})
+  // The folder unchanged since it stopped there: nothing was tried.
+  assert.deepEqual(pastOf([failed], { ...now, fingerprint: 'f1' }, ['E3']).stoppedBefore, {})
 })

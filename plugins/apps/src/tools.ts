@@ -42,7 +42,7 @@ import { loadIndex, lookup } from './integrations.js'
 import { playbookEntryProblems } from './playbook.js'
 import { trialNumber, verifyEvidence, writeReceipt } from './evidence.js'
 import { lookPrompt, lookText, parseFindings, LOOK_SYSTEM, type Look } from './look.js'
-import { ensureWritten as ensureJourneys, writeAhead, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorText, journeyed, rewriteJourney, runJourneys, saveWritten, type Journey, type JourneyRun } from './evaluator.js'
+import { ensureWritten as ensureJourneys, writeAhead, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorText, journeyed, pastOf, rewriteJourney, runJourneys, saveWritten, settingsKey, type Journey, type JourneyRun } from './evaluator.js'
 import { runWritten, specRun, verifierDir, verifierPassed, verifierText, verifierTrial, VERIFIER_KEY, VERIFIER_URL, type Ask, type Spec, type SpecRun } from './verifier.js'
 import { countKills, killCounts, killsEnough, killsText, mutantsOf, type Kills, type Mutant } from './mutants.js'
 import { sandboxProblem, startSandbox } from './sandbox.js'
@@ -849,9 +849,11 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         // The journeys that failed in the last run of this folder for the same plan go first, and a failure among them ends the run.
         const last = [...earlier].reverse().find(t => t.evaluator)
         const failedBefore = last && !last.ok && last.evaluator?.plan === written.written.plan ? (last.evaluator.failed ?? []).filter(f => f !== 'held') : []
-        // A journey that stops where it stopped last time, on a folder changed since, is set aside: the builder could not make the screen answer it.
-        const stoppedBefore = last && !last.ok && last.evaluator?.plan === written.written.plan && last.fingerprint !== fingerprint ? last.evaluator.stops : undefined
-        const run = await runJourneys(written.written, journeyTrial(dir, true), { ...(failedBefore.length ? { failedBefore } : {}), ...(stoppedBefore ? { stoppedBefore } : {}), repair: (journey, stopped) => rewriteJourney({ dir: evaluatorHome, bundle, plan, ask: options.ask ?? askModel, journey, ...stopped }) })
+        // A journey that stops where it stopped the last time it ran, on a folder changed since, is set aside, and so is
+        // one that passed on this folder with other settings: no change to the app answers either (evaluator.ts, pastOf).
+        const given = settingsKey(settings, others)
+        const past = pastOf(earlier, { plan: written.written.plan, fingerprint, with: beside, given }, written.written.journeys.filter(j => !j.held).map(j => j.example))
+        const run = await runJourneys(written.written, journeyTrial(dir, true), { ...(failedBefore.length ? { failedBefore } : {}), ...past, repair: (journey, stopped) => rewriteJourney({ dir: evaluatorHome, bundle, plan, ask: options.ask ?? askModel, journey, ...stopped }) })
         const ranAt = Date.now()
         if (run.faults.length) await saveWritten(evaluatorHome, run.written).catch(() => undefined)
         const journeys = run.written
@@ -871,7 +873,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const owed = plan.examples.map(e => e.id).filter(id => !journeys.journeys.some(j => !j.held && !j.aside && j.example === id))
         const aside = journeys.journeys.filter(j => j.aside).length
         const timing = { writeMs: wroteAt - started, journeysMs: ranAt - wroteAt, ...(kills ? { copiesMs: Date.now() - ranAt } : {}) }
-        const counts = { journeys: run.journeys, passed: run.passed, plan: journeys.plan, timing, ...(aside ? { aside } : {}), ...(run.failures.length ? { failed: run.failures.map(f => f.held ? 'held' : f.example), stops: Object.fromEntries(run.failures.filter(f => !f.held && f.step).map(f => [f.example, f.step!])) } : {}), ...(run.notRun ? { notRun: run.notRun } : {}), ...(kills ? { kills: killCounts(kills) } : {}) }
+        const counts = { journeys: run.journeys, passed: run.passed, plan: journeys.plan, timing, given, answered: run.answered, ...(aside ? { aside } : {}), ...(run.failures.length ? { failed: run.failures.map(f => f.held ? 'held' : f.example), stops: Object.fromEntries(run.failures.filter(f => !f.held && f.step).map(f => [f.example, f.step!])) } : {}), ...(run.notRun ? { notRun: run.notRun } : {}), ...(kills ? { kills: killCounts(kills) } : {}) }
         const result: TrialResult = { ok: evaluatorPassed(run) && unchanged, loaded: !run.unloadable, loadFailures: [], completed: true, finalReason: 'evaluator', toolsCalled: [], bundleTools: [], issues: [], durationMs: Date.now() - started, evaluator: { text: `${evaluatorText(run)}${kills ? `\n${killsText(kills, { what: 'app', checks: 'journeys', proves: false })}` : ''}${owed.length ? `\nNo journey covers ${owed.join(', ')}, so this run does not count for it. Show it with a trial of your own that names it in \`examples\`: for an example the user asks for in the chat, kind "task" with the task, \`expect_tool\` and \`expect_text\`.` : ''}`, ...counts }, sandbox: { on: sandbox }, ...(evidence ? { evidence } : {}) }
         if (!unchanged) result.setupError = 'the bundle\'s files changed while the trial ran, so the result is of neither version: run it again once the folder is still'
         if (evidence) await mkdir(evidence, { recursive: true }).then(() => writeFile(join(evidence, 'summary.json'), `${JSON.stringify({ kind: 'evaluator', ok: result.ok, ...counts, failures: run.failures, faults: run.faults, ...(kills ? { missed: kills.missed } : {}), sandbox: result.sandbox }, null, 2)}\n`)).catch(() => undefined)

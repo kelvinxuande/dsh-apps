@@ -30,8 +30,10 @@
  * no change to the app answers it. The model is asked once to write that journey again, told what
  * was wrong with it; one that fails the same way again is set aside for this plan, with the reason
  * kept, and its example is owed to a trial of the builder's own. The run then goes by the rest.
- * A journey that stops at the same step in two runs in a row, the app changed between them, is set
- * aside the same way: the builder could not make the screen answer it, so the user hears of it.
+ * A journey that stops at the same step the last two times it ran, the app changed between them, is
+ * set aside the same way: the builder could not make the screen answer it, so the user hears of it.
+ * So is one that passed on this very folder with other settings: every journey of a run is given the
+ * same settings, so two that need different data in the service can never both pass in one run.
  *
  * What the model was asked and what it answered is kept beside the journeys (asks.jsonl), with
  * every set of journeys by the plan it was written for, so a run can be read back afterwards.
@@ -99,7 +101,7 @@ The app is already open when a journey starts: the host opens it from its tile. 
 
    An example about what the app shows as soon as it is opened needs no click or typing: its journey is the "expect" steps alone.
 
-   Every step happens inside the app's own panel. Some examples are not about that panel at all: one where the user asks the agent in the chat, and the agent answers through a tool, is shown by the chat and not by a field of the app. Write no journey for such an example; name its id in "questions" and say the example is not one the panel shows. The same holds for an example that starts from something set outside the panel: a wrong, missing or refused key or token, a setting of a connector, a service that is down or slow. The panel cannot set that up, so no journey of it can pass however good the app is: write none, and name its id in "questions", saying what it needs set first. The builder shows such an example with a trial of its own, given those settings. Name each such example's id in "outside" as well as in "questions": an example whose setup the panel cannot reach is owed a trial and not a journey, however many of them the plan holds, and naming it says the journey is missing for that reason and not because the plan left the screen unsaid. Never type into a field the panel does not have, the chat's own box least of all. One example may be left to a question for any other reason and no more: write a journey for every other one, from what the plan does say.
+   Every step happens inside the app's own panel. Some examples are not about that panel at all: one where the user asks the agent in the chat, and the agent answers through a tool, is shown by the chat and not by a field of the app. Write no journey for such an example; name its id in "questions" and say the example is not one the panel shows. The same holds for an example that starts from something set outside the panel: a wrong, missing or refused key or token, a setting of a connector, a service that is down or slow, or other data in the service than the rest of the examples start from. Every journey is run against one and the same account with the same data in it, so where one example starts from twelve items and another from exactly one, or from none, write journeys for the examples that can share one account, as many as can, and treat the others as set outside the panel. The panel cannot set that up, so no journey of it can pass however good the app is: write none, and name its id in "questions", saying what it needs set first. The builder shows such an example with a trial of its own, given those settings. Name each such example's id in "outside" as well as in "questions": an example whose setup the panel cannot reach is owed a trial and not a journey, however many of them the plan holds, and naming it says the journey is missing for that reason and not because the plan left the screen unsaid. Never type into a field the panel does not have, the chat's own box least of all. One example may be left to a question for any other reason and no more: write a journey for every other one, from what the plan does say.
 
    What you expect must be something only the step before it put on the screen: a value the app worked out, or the result it added. Never the words of the button they pressed, never the text still standing in the field the user typed it into, and never text that was already on the screen before that step, which the screen refuses because it shows nothing about what the step did. So never expect the same text twice in one journey, and after a step that leaves a value as it was (a refresh that finds the same count), expect something else the plan says that step shows, or leave that step out.
 
@@ -107,7 +109,7 @@ The app is already open when a journey starts: the host opens it from its tile. 
 
 2. One more journey, marked "held": true, that does what two of the examples do in one run, one after the other. It adds nothing the examples do not already ask for. Its builder never sees it, so it tells an app that works from one that was fitted to the other journeys: a screen that loses the first example's result when the second is done fails it.
 
-   End it on text only the second part puts there. Where the plan names something that counts or adds up what is on the screen, and the second part changes that value, expect the new value: it is new text, and it is wrong unless the first part's result is still there. Never expect text that is on the screen already by then: not the first part's own result, and not a value that the second part leaves as it was, which is what an example that is refused does. Where the second part is refused, expect the words the plan says it answers with and nothing else. Join two examples whose second part changes what the screen shows; never two that end on the same text. The screen refuses an "expect" of text that was already there, and the steps after it never run, so one such step fails the journey however good the app is.
+   End it on text only the second part puts there. Where the plan names something that counts or adds up what is on the screen, and the second part changes that value, expect the new value: it is new text, and it is wrong unless the first part's result is still there. Never expect text that is on the screen already by then: not the first part's own result, and not a value that the second part leaves as it was, which is what an example that is refused does. Where the second part is refused, expect the words the plan says it answers with and nothing else. Join two examples whose second part changes what the screen shows; never two that end on the same text. It may join an example you left to a question for want of text to expect, as the first of the two, and never one named in "outside". When fewer than two examples have a journey of their own and you can join no two, leave it out. The screen refuses an "expect" of text that was already there, and the steps after it never run, so one such step fails the journey however good the app is.
 
 Answer with one JSON object and nothing else:
 {"journeys": [{"example": "<the example's id>", "steps": [...]}, {"example": "<the first of the two>", "held": true, "joins": ["<id>", "<id>"], "steps": [...]}], "questions": ["<anything the plan leaves unsaid>"], "outside": ["<the id of an example whose setup the panel cannot reach>"]}`
@@ -291,10 +293,22 @@ export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'example
   const outside = new Set((Array.isArray(v.outside) ? v.outside as unknown[] : []).map(str).filter(id => ids.has(id) && asked(id)))
   const chosen = uncovered.filter(id => !outside.has(id))
   if (chosen.length > 1) return { problem: `it wrote no journey for examples ${chosen.join(', ')}. Only one example may be left to a question, unless the panel cannot reach its setup and "outside" names it as well; write a journey for the rest` }
+  // The held-out journey may join the one example left to a question: its steps can be done on the
+  // panel though the plan gives no text to end a journey of its own on. It never joins one whose setup
+  // the panel cannot reach. With one example alone to do on the panel there may be no two to join, so
+  // it is asked for only when two have journeys of their own; its failure stops no install either way.
   const covered = new Set(shown.map(j => j.example))
-  const held = ends.find(j => j.held && (j.joins ?? []).filter(id => covered.has(id)).length >= 2)
-  if (!held) return { problem: 'it wrote no held-out journey (one more, "held": true, that does what two examples do in one run, naming them in "joins")' }
-  const journeys = [...shown, held]
+  const joinable = new Set([...covered, ...chosen])
+  const joined = (j: Journey) => new Set((j.joins ?? []).filter(id => joinable.has(id))).size >= 2
+  const held = ends.find(j => j.held && joined(j))
+  if (!held && covered.size >= 2) {
+    const wrote = all.find(j => j.held)
+    const may = `The examples it may join: ${[...joinable].join(', ')}`
+    return { problem: !wrote ? `it wrote no held-out journey (one more, "held": true, that does what two examples do in one run, naming them in "joins"). ${may}`
+      : joined(wrote) ? 'its held-out journey does not end in an "expect"'
+      : `its held-out journey joins ${(wrote.joins ?? []).join(', ') || 'no example'}, and must join two different examples that can be done on the panel. ${may}` }
+  }
+  const journeys = [...shown, ...(held ? [held] : [])]
   // Groundedness: the checks may hold the app to the plan the user agreed to, and to nothing else.
   const loose = journeys.flatMap(j => j.steps.flatMap(s => ungrounded(s, words).map(w => `"${w}"`)))
   if (loose.length) return { problem: `its steps name ${[...new Set(loose)].join(', ')}, which the plan does not say. A check may hold the app only to what the user agreed to` }
@@ -441,7 +455,9 @@ export interface EvaluatorRun {
   passed: number
   failures: Failure[]
   /** Journeys that failed for a reason of their own, and were written again or set aside: never the app's failures. */
-  faults: { example: string; held?: boolean; step?: string; fault: string; outcome: 'rewritten' | 'set aside' | 'disputed' }[]
+  faults: { example: string; held?: boolean; step?: string; fault: string; outcome: 'rewritten' | 'set aside' | 'disputed' | 'other settings' }[]
+  /** The examples whose own journey ran and passed, whatever the run came to. */
+  answered: string[]
   /** Some journey could not run because the app did not load. */
   unloadable: boolean
   /** What the screens showed, in a form two runs can be compared by (mutants.ts). */
@@ -456,11 +472,13 @@ export interface EvaluatorRun {
  * Run every journey through `trial`. A journey that fails for a reason of its own (checkFault) is
  * not the app's failure: with `repair`, it is written again once and that one is run; a journey
  * that fails the same way again, or cannot be written again, is set aside. A journey set aside
- * before is not run. One that stops at the step `stoppedBefore` gives for it is set aside as disputed.
+ * before is not run. One that stops at the step `stoppedBefore` gives for it is set aside as disputed,
+ * and one that `passedOtherwise` names, when it fails, as needing other settings than this run's.
  */
-export async function runJourneys(written: Written, trial: (journey: Journey) => Promise<JourneyRun>, opts: { /** Stop at the first journey that fails: enough to know the run failed. */ stopAtFailure?: boolean; /** The journeys that failed last time (an example's id, or `held`): run first, and the run stops when one fails again, the rest not run. */ failedBefore?: readonly string[]; /** Where each journey stopped in the last run, the app changed since: stopping there again sets it aside. */ stoppedBefore?: Readonly<Record<string, string>>; repair?: (journey: Journey, stopped: { step?: string; fault: string }) => Promise<Journey | undefined> } = {}): Promise<EvaluatorRun> {
+export async function runJourneys(written: Written, trial: (journey: Journey) => Promise<JourneyRun>, opts: { /** Stop at the first journey that fails: enough to know the run failed. */ stopAtFailure?: boolean; /** The journeys that failed last time (an example's id, or `held`): run first, and the run stops when one fails again, the rest not run. */ failedBefore?: readonly string[]; /** Where each journey stopped the last time it ran, the app changed since: stopping there again sets it aside. */ stoppedBefore?: Readonly<Record<string, string>>; /** The examples whose journey passed on this folder as it is, with other settings: failing now sets it aside. */ passedOtherwise?: readonly string[]; repair?: (journey: Journey, stopped: { step?: string; fault: string }) => Promise<Journey | undefined> } = {}): Promise<EvaluatorRun> {
   const failures: Failure[] = []
   const faults: EvaluatorRun['faults'] = []
+  const answered: string[] = []
   const trace: string[] = []
   let unloadable = false
   let counted = 0
@@ -499,13 +517,20 @@ export async function runJourneys(written: Written, trial: (journey: Journey) =>
     const stop = r.ok ? undefined : r.steps.find(s => !s.ok)?.step
     const again = stop !== undefined && !journey.held && opts.stoppedBefore?.[idOf(journey)] === stop
     if (again) {
-      const why = `it stopped at ${stop} in two runs in a row, with the app changed between them`
+      const why = `it stopped at ${stop} the last two times it ran, with the app changed between them`
       faults.push({ example: first.example, step: stop, fault: why, outcome: 'disputed' })
+      after.push({ ...journey, aside: why })
+      continue
+    }
+    if (stop !== undefined && !journey.held && opts.passedOtherwise?.includes(journey.example)) {
+      const why = `it passed on this folder as it is with other settings, and stopped at ${stop} with the settings of this run`
+      faults.push({ example: first.example, step: stop, fault: why, outcome: 'other settings' })
       after.push({ ...journey, aside: why })
       continue
     }
     after.push(journey)
     counted++
+    if (r.ok && !journey.held) answered.push(journey.example)
     if (r.unloadable) unloadable = true
     trace.push(`${journey.example}${journey.held ? ' (held)' : ''}: ${r.steps.map(s => `${s.ok ? '✓' : '✗'} ${s.step}`).join(' | ')}${r.why ? ` | ${r.why}` : ''}`)
     if (r.ok) continue
@@ -513,7 +538,33 @@ export async function runJourneys(written: Written, trial: (journey: Journey) =>
     const notes = r.steps.filter(s => s.ok && s.note).map(s => s.note!)
     failures.push({ example: journey.example, ...(notes.length ? { notes } : {}), ...(r.picture ? { picture: r.picture } : {}), ...(stopped ? { step: stopped.step, ...(stopped.detail ? { detail: stopped.detail } : {}) } : {}), ...(r.why ? { why: r.why } : {}), ...(journey.held ? { held: true, ...(journey.joins ? { joins: journey.joins } : {}) } : {}) })
   }
-  return { journeys: counted, passed: counted - failures.length, failures, faults, unloadable, trace: trace.join('\n'), written: { ...written, journeys: kept }, ...(notRun ? { notRun } : {}) }
+  return { journeys: counted, passed: counted - failures.length, failures, faults, answered, unloadable, trace: trace.join('\n'), written: { ...written, journeys: kept }, ...(notRun ? { notRun } : {}) }
+}
+
+/** An evaluator run as a trial's record keeps it: what a later run of the same folder is compared with. */
+type PastRun = { fingerprint?: string; with?: { dir: string; fingerprint: string }[]; evaluator?: { plan?: string; stops?: Record<string, string>; answered?: string[]; given?: string; notRun?: number } }
+
+/** The settings a run is given, its connectors' included, as a key: two runs can be told apart by it, and no value is kept. */
+export const settingsKey = (own: unknown, others: readonly { dir: string; settings?: unknown }[]): string =>
+  createHash('sha256').update(JSON.stringify([own ?? {}, others.map(o => [o.dir, o.settings ?? {}])])).digest('hex').slice(0, 12)
+
+/**
+ * What the earlier runs of a folder say of each journey, for the plan as it is now (`runJourneys`):
+ * where it stopped the last time it ran, when the folder changed since, and whether it passed on the
+ * folder and the connectors as they are now with other settings. A run that stopped early did not run
+ * every journey, so each is looked up in the last run that did.
+ */
+export function pastOf(earlier: readonly PastRun[], now: { plan: string; fingerprint: string; with?: { dir: string; fingerprint: string }[]; given: string }, ids: readonly string[]): { stoppedBefore: Record<string, string>; passedOtherwise: string[] } {
+  const runs = [...earlier].reverse().filter(t => t.evaluator?.plan === now.plan)
+  const stoppedBefore: Record<string, string> = {}
+  for (const id of ids) {
+    const last = runs.find(t => t.evaluator!.stops?.[id] !== undefined || t.evaluator!.answered?.includes(id) || !t.evaluator!.notRun)
+    const stop = last?.evaluator!.stops?.[id]
+    if (stop !== undefined && last!.fingerprint !== now.fingerprint) stoppedBefore[id] = stop
+  }
+  const beside = JSON.stringify(now.with ?? [])
+  const same = runs.filter(t => t.fingerprint === now.fingerprint && JSON.stringify(t.with ?? []) === beside && t.evaluator!.given !== undefined && t.evaluator!.given !== now.given)
+  return { stoppedBefore, passedOtherwise: ids.filter(id => same.some(t => t.evaluator!.answered?.includes(id))) }
 }
 
 /**
@@ -555,6 +606,7 @@ export function evaluatorText(run: EvaluatorRun): string {
   if (run.unloadable) lines.push('✗ the app did not load, so its screen could not be used.')
   if (run.notRun) lines.push(`– ${run.notRun} other journey${run.notRun === 1 ? ' was' : 's were'} not run: the journeys that failed last time ran first, and one failed again. Once the app is changed, the next run tries them first again, then all the others.`)
   for (const f of run.faults.filter(f => f.outcome === 'disputed')) lines.push(`– the journey for ${f.example} was set aside: ${f.fault}. ${f.example} is owed to a trial of your own that names it in \`examples\`. Say in your report that the evaluator's check of ${f.example} never passed, and what the screen showed at that step.`)
+  for (const f of run.faults.filter(f => f.outcome === 'other settings')) lines.push(`– the journey for ${f.example} was set aside: ${f.fault}. What it needs is in the settings and not in the app: change nothing in the app for it. ${f.example} is owed to a trial of your own, given the settings it needs, that names it in \`examples\`.`)
   for (const f of run.faults.filter(f => f.outcome === 'set aside')) lines.push(`– ${f.held ? 'the held-out journey' : `the journey for ${f.example}`} was set aside: ${f.fault}. That is the journey's fault, not the app's: change nothing in the app for it.${f.held ? '' : ` ${f.example} is owed to a trial of your own that names it in \`examples\`.`}`)
   if (run.failures.some(f => !f.held)) lines.push('what to do: these journeys were written from the plan the user agreed to, by a model that never saw this bundle. They do what a person does on the screen: type in the fields the plan names, choose from the lists it names, press the buttons it names, and read what the screen then shows. Make the screen do what the plan says, with the labels and the wording it gives. Keep each control the kind the plan says or the user would expect (a list stays a list, a file is chosen and not typed): the journeys work a list and a file field as a person does. Do not fit the screen to the words above, and do not change the plan to get past them: the plan changes only when the user asks.')
   else if (!evaluatorPassed(run) && !run.notRun) lines.push('No journey could be run that counts, so this run shows nothing about the app. Tell the user that the evaluator could not write a usable check from the plan, and ask whether to reword an example so that it names what the screen newly shows.')
