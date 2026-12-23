@@ -16,6 +16,7 @@ import { mkdir, readFile, readdir, writeFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { appsHome, redact } from './runtime.js'
 import type { Kills } from './mutants.js'
+import type { AddressExample } from './requests.js'
 
 /** What a record keeps of a mutant run (mutants.ts): the counts, not the breaks. */
 export type KillCount = Omit<Kills, 'missed'>
@@ -28,6 +29,8 @@ export interface ToolUse {
   isError?: boolean
   /** For a page read (web_fetch, apps_page): how much body its result held (plan.ts bodyWords). */
   words?: number
+  /** For a page read: what its example requests put in the address (requests.ts). */
+  inAddress?: AddressExample[]
 }
 
 export interface RunRecord {

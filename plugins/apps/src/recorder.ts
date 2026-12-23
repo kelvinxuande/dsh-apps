@@ -5,6 +5,7 @@
  */
 import type { RunRecord } from './runs.js'
 import { READERS, bodyWords } from './plan.js'
+import { addressExamples } from './requests.js'
 
 /** The session event fields the recorder reads (dsh session log v4). */
 export interface SessionEvent {
@@ -74,6 +75,8 @@ export function applyEvent(record: RunRecord, event: SessionEvent): void {
         const content = (message as { content?: unknown } | undefined)?.content
         const text = Array.isArray(content) ? content.map(c => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : '')).join('\n') : typeof content === 'string' ? content : ''
         use.words = bodyWords(text)
+        const inAddress = addressExamples(text)
+        if (inAddress.length) use.inAddress = inAddress
       }
       if (use?.tool === 'plugin_manager' && message?.isError) {
         const install = [...record.installs].reverse().find(i => i.at === use.at)

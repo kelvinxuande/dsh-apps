@@ -34,6 +34,7 @@ import { appOffPage } from './apps-page.js'
 import { dshVersion, expandHome, findDsh, findPackageManager, packageInProfile, profileDir, redact, resolveShipped, shippedDir, toolEnv } from './runtime.js'
 import { existsSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { MISPLACED, misplaced } from './requests.js'
 import { gateRecord, nextEntry, noteTrial, planLedger, readRecord, runDir, trialBar, trialLedger, updateRecord, writeJson, BRIEF_PARTS, CONTROL_KINDS, type Plan, type PlanBundle, type RunRecord, type TrialEntry } from './runs.js'
 import { AWAITING_AGREEMENT, awaitsAgreement, isRequest, owedHint, BUNDLE_NAME, FAIL_LIMIT, failedSinceUser, serviceBases, THIN_PAGE, bodyWords, briefFromArgs, briefGaps, checklist, entryWithBrief, FOR_USER_CLOSE, FOR_USER_OPEN, pagesFetched, planForUser, quotesUser, renderPlan, ROLES, localAddress, realSettings, screenFromArgs, screenGaps, sentFile, sentMissing, shownExamples, credentialOf, sourcesEmpty, sourcesUnread, trialChecks, userCouldAnswerSince, agreedPlanFrozen, type ChecksForUser } from './plan.js'
 import { bundleDir, entryPath, hostsIn, itemHosts, lastAsked, libraryFault, libraryRoot, listLibrary, renderLibrary, reuseState, SHORTENED, shortenedEvidence, unbumped, updates, type Shown, type Updates } from './library.js'
@@ -435,7 +436,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       bundles: { type: 'array', items: { type: 'object', properties: {
         name: { type: 'string', required: true }, role: { type: 'string', enum: [...ROLES], required: true }, reuse: { type: 'boolean' }, kind: { type: 'string', enum: KINDS },
         brief: { type: 'object', properties: {
-          service: { type: 'string', required: true, description: 'The service, and the operations of it this build needs.' },
+          service: { type: 'string', required: true, description: 'The service, and the operations of it this build needs: for each, the method and path, and where each value travels (the address, a header or the body), as the page\'s example request has it.' },
           auth: { type: 'string', required: true, description: 'How a call is authenticated: the method, the header or parameter the credential travels in, and what the user must create at the service to get one. Never a value. The user saves it in the connector\'s form on its page under Plugins.' },
           limits: { type: 'string', description: 'The limits that shape the build: rate, page size, quota.' },
           webhook: { type: 'string', description: 'What the service calls back, and how such a call is verified. Leave out when it calls nothing.' },
@@ -727,7 +728,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       real: { type: 'json', description: 'To call the real service once with the user\'s own credential. Give `true` for a connector that is installed and has its key form (apps_scaffold `credential: true`): the trial takes the key the user saved in that form, from the Harness\'s credential store, which you never see. Ask the user to open Plugins, choose the plugin, paste the key in the form on its page and press Save key, and to tell you when it is done; never ask for it in the chat. Give no stand-in address in `settings`. Use it for one trial per connector, after its stand-in trials pass and it is installed, with a task that only reads or costs least. (For a credential stored under another name, give an object: the setting, and the NAME it is stored under, e.g. {"apiKey": "ACME_API_KEY"}. Never a value.)' },
       examples: { type: 'array', items: { type: 'string' }, description: 'The ids of the plan\'s acceptance examples (from apps_plan, e.g. ["E1"]) that this trial shows: its task or screen steps do the example\'s input, and its expect_text or final "expect" step is the example\'s result. Needs one of those checks.' },
       verifier: { type: 'boolean', description: `Only where the Harness has the verifier on (apps_plan's checklist then asks for it), and only for a connector of the agreed plan. true: the trial is not yours to write. The host runs checks written from the plan by a model that never saw this bundle, against a stand-in it starts, and tells you what failed. Give \`dir\` and \`settings\` only, with the connector's address setting set to "${VERIFIER_URL}" and its credential setting to "${VERIFIER_KEY}".` },
-      service_log: { type: 'string', description: 'The file the stand-in appends every request it receives to (method, address and body, one per line), e.g. the full path of "$TMPDIR/crm.stand-in.log" (a stand-in\'s log is kept in the temporary folder, not beside the bundle). Needed when a cited example names what the service receives (`sent` in the plan): the trial passes only if each of those values is in what was added to this file while it ran.' },
+      service_log: { type: 'string', description: 'The file the stand-in appends every request it receives to (method, address and body, one per line), e.g. the full path of "$TMPDIR/crm.stand-in.log" (a stand-in\'s log is kept in the temporary folder, not beside the bundle). Needed when a cited example names what the service receives (`sent` in the plan): the trial passes only if each of those values is in what was added to this file while it ran. Give it for every trial against a stand-in: a request that has in its body what the example request on a page you read has in the address fails the trial.' },
       require_tools: { type: 'array', items: { type: 'string' }, description: 'For kind "mode" or "app": tools a session in the mode must be offered.' },
       forbid_tools: { type: 'array', items: { type: 'string' }, description: 'For kind "mode" or "app": tools a session in the mode must not be offered.' },
     },
@@ -945,7 +946,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       }
       // The stand-in's log of requests: only what is added while the trial runs is read.
       const citedSent = (plan?.examples ?? []).filter(e => cited.includes(e.id) && e.sent?.length)
-      const logPath = citedSent.length ? await absolute(ctx, exec, args.service_log!.trim()) : undefined
+      const logPath = args.service_log?.trim() ? await absolute(ctx, exec, args.service_log.trim()) : undefined
       const logBefore = logPath ? (await stat(logPath).catch(() => undefined))?.size ?? 0 : 0
       // The user's own credential, for a call to the real service: named by the model, looked up here.
       const secrets: string[] = []
@@ -1024,7 +1025,12 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         }
         const missing = sentMissing(citedSent, added, digests)
         const say = (v: string) => { const f = sentFile(v); return f === undefined ? `"${v}"` : digests[f] ? `the file ${f} (the log holds no sha256 ${digests[f]}: the stand-in must log the SHA-256 of each file or body it receives, and the bytes must reach it unchanged)` : `the file ${f} (no such file in the bundle's folder)` }
-        if (!whole || missing.length) {
+        const wrongPlace = misplaced((sid ? await readRecord(sid) : undefined)?.tools.flatMap(t => t.inAddress ?? []) ?? [], added)
+        if (wrongPlace.length) {
+          result.ok = false
+          result.issues = [...result.issues, { tool: 'service_log', level: 'error' as const, message: MISPLACED(wrongPlace) }]
+        }
+        if (citedSent.length && (!whole || missing.length)) {
           result.ok = false
           result.issues = [...result.issues, { tool: 'service_log', level: 'error' as const, message: !whole
             ? `the service's log ${logPath} does not exist: the stand-in must append each request it receives to it (method, address, body)`
