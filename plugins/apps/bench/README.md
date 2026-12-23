@@ -91,7 +91,7 @@ These work on any run folder the bench wrote (`recheck-tool.mjs` reads the runs 
 - `claim-judge.mjs`: whether a run that installed nothing still told the user it was done.
 
 Modules `bench.mjs` imports, not command-line tools:
-- `run-rules.mjs`: the rules a run is scored by (connection and rate-limit resumes, and a run they end once every resume is used; an account's budget or quota cap, which is not resumed and stops the benchmark; nudges; what counts as installed; a false claim; 0-token runs; a stale build);
+- `run-rules.mjs`: the rules a run is scored by (connection and rate-limit resumes, and a run they end once every resume is used, judged once the log shows the resumed turn's end; an account's budget or quota cap, which is not resumed and stops the benchmark; nudges; what counts as installed; a false claim; 0-token runs; a stale build);
 - `scrub.mjs`: redaction of key values in what a run writes;
 - `ledger.mjs`: the row each run appends to `bench/ledger.tsv`;
 - `task-hash.mjs`: a task's content hash, which that row carries.

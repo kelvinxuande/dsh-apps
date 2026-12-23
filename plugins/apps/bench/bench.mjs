@@ -54,7 +54,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import { scrubTree } from './scrub.mjs'
-import { lastTurnInfraError, zeroTokenError, infraEndedError, fingerprints, addedOrChanged, RESUME_LIMIT, buildState, recordedVerdict, shouldNudge, isFalseClaim, isSealed, stopAgent } from './run-rules.mjs'
+import { lastTurnInfraError, eventsOfEndedTurn, turnsEnded, zeroTokenError, infraEndedError, fingerprints, addedOrChanged, RESUME_LIMIT, buildState, recordedVerdict, shouldNudge, isFalseClaim, isSealed, stopAgent } from './run-rules.mjs'
 import { judgeCase } from './recheck-tool.mjs'
 import { append as appendLedger, row as ledgerRow } from './ledger.mjs'
 import { taskHash } from './task-hash.mjs'
@@ -458,6 +458,7 @@ async function runOne(task, mode, rep, chain) {
     let rateLimitResumes = 0
     let connectionResumes = 0
     let filterResumes = 0
+    let judgedTurns = 0
     let inputSince
     for (;;) {
       if (Date.now() - started > RUN_LIMIT_MS) { result.timedOut = true; break }
@@ -476,7 +477,9 @@ async function runOne(task, mode, rep, chain) {
         // A turn the provider's rate limit or a lost connection ended says nothing about the mode:
         // wait, then resume, without using up a nudge. Either can end a run of any mode: a provider's rate
         // limit, or a provider outage (turns ending with code TRANSPORT).
-        const infra = lastTurnInfraError(await p.events(sessionId))
+        const soFar = await eventsOfEndedTurn(() => p.events(sessionId), judgedTurns)
+        judgedTurns = turnsEnded(soFar)
+        const infra = lastTurnInfraError(soFar)
         // A content filter is resumed once, at once: the same context often passes the second time.
         if (infra === 'content-filter' && filterResumes < 1) {
           filterResumes++

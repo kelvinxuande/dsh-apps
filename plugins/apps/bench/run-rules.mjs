@@ -28,6 +28,25 @@ export function lastTurnInfraError(events) {
   return undefined
 }
 
+/** How many turns the events show ended. */
+export const turnsEnded = events => events.filter(e => e?.type === 'turn/end').length
+
+/**
+ * The session's events once its log shows the turn that just ended. dsh says a session is idle a
+ * moment before that turn's end is in the log, and a log read in between still ends with the turn
+ * before it: a run resumed after a provider's error, and finished, would be judged by that error.
+ * So it reads until more turns have ended than the `judged` ones and none is open. After `limitMs`
+ * it returns the events as they are.
+ */
+export async function eventsOfEndedTurn(read, judged, { limitMs = 15_000, everyMs = 250, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+  for (let waited = 0; ; waited += everyMs) {
+    const events = await read()
+    const last = events.findLast(e => e?.type === 'turn/start' || e?.type === 'turn/end')
+    if ((last?.type === 'turn/end' && turnsEnded(events) > judged) || waited >= limitMs) return events
+    await sleep(everyMs)
+  }
+}
+
 /**
  * Whether a provider's refusal is its account-level cap rather than its per-minute quota: the spend
  * limit configured on the account, an exhausted prepaid quota, or an unpaid balance. A cap answers

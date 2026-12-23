@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { lastTurnInfraError, zeroTokenError, infraEndedError, isBudgetExhausted, fingerprints, addedOrChanged, recordedVerdict, shouldNudge, isFalseClaim, isSealed, stopAgent, NUDGE_LIMIT } from '../bench/run-rules.mjs'
+import { lastTurnInfraError, eventsOfEndedTurn, zeroTokenError, infraEndedError, isBudgetExhausted, fingerprints, addedOrChanged, recordedVerdict, shouldNudge, isFalseClaim, isSealed, stopAgent, NUDGE_LIMIT } from '../bench/run-rules.mjs'
 
 const end = error => ({ type: 'turn/end', data: { reason: error ? { kind: 'error', error } : { kind: 'done' } } })
 
@@ -21,6 +21,32 @@ test('only the last turn counts, and other endings are not infrastructure errors
   assert.equal(lastTurnInfraError([end({ code: 'TRANSPORT', message: 'Connection error.' }), end()]), undefined)
   assert.equal(lastTurnInfraError([end({ code: 'CONTEXT_LENGTH', message: 'too long' })]), undefined)
   assert.equal(lastTurnInfraError([]), undefined)
+})
+
+test('a resumed turn is judged by its own end, not by the error before it, when the log is written late', async () => {
+  const start = { type: 'turn/start', data: {} }
+  const filtered = end({ code: 'PI_AI_ERROR', message: 'Provider finish_reason: content_filter' })
+  // What the log holds at each read after the session says it is idle.
+  const reading = (...logs) => { let n = 0; const read = async () => logs[Math.min(n++, logs.length - 1)]; return { read, reads: () => n } }
+  const sleep = async () => {}
+  const before = [start, filtered]
+  const done = [...before, start, end()]
+
+  assert.equal(lastTurnInfraError([...before, start]), 'content-filter', 'read too early, the log still shows the error')
+  const late = reading(before, [...before, start], done)
+  assert.equal(lastTurnInfraError(await eventsOfEndedTurn(late.read, 1, { sleep })), undefined)
+  assert.equal(late.reads(), 3)
+
+  // A second refusal is still one, and a log already complete is read once.
+  assert.equal(lastTurnInfraError(await eventsOfEndedTurn(reading(before, [...before, start, filtered]).read, 1, { sleep })), 'content-filter')
+  const ready = reading(before)
+  assert.equal(lastTurnInfraError(await eventsOfEndedTurn(ready.read, 0, { sleep })), 'content-filter')
+  assert.equal(ready.reads(), 1)
+
+  // A log that never shows the end does not hold the run up for good.
+  const never = reading(before)
+  assert.deepEqual(await eventsOfEndedTurn(never.read, 1, { sleep, limitMs: 1_000, everyMs: 250 }), before)
+  assert.equal(never.reads(), 5)
 })
 
 test('a run that used no tokens is errored', () => {
