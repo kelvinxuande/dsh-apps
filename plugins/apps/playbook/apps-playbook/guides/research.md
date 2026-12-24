@@ -1,11 +1,11 @@
 ---
 title: Researching an outside service
 use_when: a connector must be built and its brief is not yet written, or a part of a brief has no source read behind it
-checked: 2026-12-17
+checked: 2026-12-24
 dsh: '>=0.2.2-rc.3 <0.3.0'
 sources:
   - "How `apps_plan` checks a brief, in this plugin's own code and tests (`src/plan.ts`, `test/plan.test.mjs`). Marked [apps-agent]."
-  - "Live Apps Agent sessions researching services (HubSpot, a speech service, documentation sites that draw their pages in the browser). Marked [session]."
+  - "Live Apps Agent sessions researching services (HubSpot, a speech service, documentation sites that draw their pages in the browser, a reference whose prose writes an enum's value in capitals). Marked [session]."
   - "The HTTP and OAuth standards that say where a service puts these facts: RFC 9110 (status codes 401 and 403, the `Retry-After` header), RFC 6585 (status 429), RFC 6750 (Bearer tokens), RFC 6749 (OAuth 2.0), RFC 8288 (the `Link` header, used for a next page). Cited from the maintainers' knowledge of them. Marked [rfc]."
   - "The llms.txt proposal (llmstxt.org): a site's `/llms.txt`, a Markdown index of the pages written for models to read, and `/llms-full.txt`, the whole documentation in one file. Marked [llms]."
   - "Activepieces (github.com/activepieces/activepieces) and n8n (github.com/n8n-io/n8n): their integrations' source, at the commits `integrations/index.json` names, read for what it shows of how a service is called, and their licenses (MIT outside Activepieces' enterprise folders; n8n's Sustainable Use License). Marked [integrations]."
@@ -46,6 +46,7 @@ Research here has one product: the brief of a connector, in `apps_plan`'s form, 
 - Write each part as the build will use it: the two operations, not the whole API; the one limit that applies, not the table. [decided]
 - Say how the fields nest only when the page shows it: an example request or answer, or a schema. A list of field names read as text has lost its indentation, and guessing which object a field sits in gives a connector and a stand-in that agree with each other and not with the service. When no example shows it, look for one (an SDK sample linked from the page), and if there is none say in `service` that the nesting is assumed, and in the report that the first real call will settle it. [session]
 - Say where each value travels: in the address, in a header or in the body. Copy the first line of the page's example request into `service` when it has one (`POST /v1/items/query?fields=name&fields=owner`). A value named without its place is put in the body with the rest, the stand-in takes it there, and the service ignores it without an error. [session]
+- Take an enum's value from the page that lists the enum's values, or from the machine-readable description, not from the prose that names it. A reference generated from the service's own definitions writes the value in capitals where it stands in a sentence (`when format is METADATA`) while the service takes it as the enum lists it (`format=metadata`), on the type's own page beside the operation's. The prose is the nearer of the two, so a value read there is sent in capitals, the stand-in written from the same prose takes it, every trial passes, and the service refuses the first real call. [session]
 - Write an acceptance example only for what the brief says the service does. An example the service cannot give fails every trial. [decided]
 - Note the version or date of the page when it shows one, in the part's own words ("v3", "as of 2026-10"). A later build can then tell whether to read again. [decided]
 
