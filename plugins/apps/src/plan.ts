@@ -84,6 +84,14 @@ export const userCouldAnswerSince = (since: string, record: Pick<RunRecord, 'tur
   (record.turnEnds ?? []).some(at => at > since) || record.tools.some(t => t.tool === 'ask_user_question' && !t.isError && t.at > since)
 
 /**
+ * What `apps_plan` says of an app whose plan has no example seen on its screen: its evaluator would
+ * have nothing to run and the app could not be installed, and an agreed plan is not changed to get
+ * past that. `reasons` is what the evaluator said of each example.
+ */
+export const noScreenExample = (app: string, reasons: readonly string[]): string =>
+  `no example of this plan is seen on the screen of ${app}, so nothing could check that screen and ${app} could not be installed${reasons.length ? `. The evaluator, which writes those checks, said:\n${reasons.map(r => `  - ${r}`).join('\n')}\n` : '. '}Call apps_plan with \`examples\`: for each thing the request says the user sees or does in ${app}, one whose \`input\` is what they do there (opening it, when the request says it shows something) and whose \`expect\` is what its screen then shows, in the wording of its \`screen\`. They are added to the examples recorded; those about a connector stay`
+
+/**
  * Why an agreed plan may not change now, or undefined: the user agreed to it at `plan.at` and has had
  * no chance to speak since. A plan changed to get a trial or the evaluator past a failure is no longer
  * what the user agreed to, so it changes only once they have had a turn.

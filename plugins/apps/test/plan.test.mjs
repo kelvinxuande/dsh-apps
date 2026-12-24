@@ -4,7 +4,10 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { FAIL_LIMIT, failedSinceUser, backing, BRIEF_CLOSE, BRIEF_OPEN, briefBlock, briefGaps, checklist, entryWithBrief, planForUser, quotesUser, renderPlan, unshownAsks, ordered, scaffoldKind, screenFromArgs, screenGaps, screenLines, sourcesRead, trialKind } from '../lib/plan.js'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { FAIL_LIMIT, FOR_USER_OPEN, failedSinceUser, backing, BRIEF_CLOSE, BRIEF_OPEN, briefBlock, briefGaps, checklist, entryWithBrief, planForUser, quotesUser, renderPlan, unshownAsks, ordered, scaffoldKind, screenFromArgs, screenGaps, screenLines, sourcesRead, trialKind } from '../lib/plan.js'
 import { emptyRecord } from '../lib/runs.js'
 
 const DOCS = 'https://developers.hubspot.com/docs/api/crm/contacts'
@@ -664,4 +667,39 @@ test('after a passing trial of an app whose evaluator has not passed, the owed e
   assert.match(owedHint(['E1 (a → b)', 'E2 (c → d)'], 'image-studio'), /Do not trial them one by one: run the evaluator's trial on image-studio next \(`evaluator: true`\)/)
   assert.match(owedHint(['E1 (a → b)']), /Give each to a trial with `examples`/)
   assert.doesNotMatch(owedHint(['E1 (a → b)']), /evaluator/)
+})
+
+test('apps_plan holds back an app\'s plan with no example of its screen, and takes the agreement once one is added', async () => {
+  const { registerTools } = await import('../lib/tools.js')
+  const home = await mkdtemp(join(tmpdir(), 'apps-plan-'))
+  const was = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const run = async evaluator => {
+      const tools = new Map()
+      const journey = id => ({ example: id, steps: [{ action: 'expect', text: '12 events' }] })
+      const ask = async (_system, user) => JSON.stringify(user.includes('- E2: given')
+        ? { journeys: [journey('E2')], questions: ['E1 asks the connector.'], outside: ['E1'] }
+        : { journeys: [], questions: ['E1 asks the connector.'], outside: [] })
+      registerTools({ get: () => undefined, on: () => () => {}, effect: () => {}, tools: { register: t => { tools.set(t.name, t); return () => {} } } }, { evaluator, ask })
+      const exec = { agent: { id: `plan-${evaluator}` } }
+      return args => tools.get('apps_plan').execute(args, exec)
+    }
+    const app = { name: 'work-week', role: 'app', screen: { controls: [{ label: 'Apply', kind: 'button' }], shows: ['12 events'] } }
+    const first = { summary: 'A board.', bundles: [app], examples: [{ input: 'ask the connector for a week', expect: 'its events' }] }
+    const plan = await run('apps')
+    const held = (await plan(first)).summary
+    assert.match(held, /do not show it to the user yet: no example of this plan is seen on the screen of work-week[\s\S]*E1 asks the connector\./)
+    assert.ok(!held.includes(FOR_USER_OPEN))
+    // The user has had a turn since, so only the missing example stands in the way.
+    const { updateRecord } = await import('../lib/runs.js')
+    const turn = () => updateRecord('plan-apps', 'apps', r => { (r.turnEnds ??= []).push(new Date(Date.now() + 1000).toISOString()) })
+    await turn()
+    await assert.rejects(plan({ approved: true }), /agreement is not recorded: no example of this plan is seen on the screen of work-week/)
+    const shown = (await plan({ examples: [{ input: 'open Work Week', expect: '"12 events" above the list' }] })).summary
+    assert.ok(shown.includes(FOR_USER_OPEN), 'with one example on the screen the plan goes to the user')
+    await turn()
+    assert.equal((await plan({ approved: true })).plan.approved, true)
+    assert.ok((await (await run('off'))(first)).summary.includes(FOR_USER_OPEN), 'with the evaluator off nothing is asked')
+  } finally { if (was === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = was; await rm(home, { recursive: true, force: true }) }
 })

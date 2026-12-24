@@ -573,3 +573,17 @@ test('a journey is compared with the last run it ran in, over a run that stopped
   // The folder unchanged since it stopped there: nothing was tried.
   assert.deepEqual(pastOf([failed], { ...now, fingerprint: 'f1' }, ['E3']).stoppedBefore, {})
 })
+
+test('a plan none of whose examples is seen on the app\'s screen is told apart from an answer that is merely wrong', async () => {
+  const dir = () => mkdtemp(join(tmpdir(), 'apps-eval-'))
+  const none = JSON.stringify({ journeys: [], questions: plan.examples.map(e => `${e.id} is not one the panel shows: it asks the connector.`), outside: [] })
+  assert.equal(parseWritten(none, plan).unseen.length, plan.examples.length)
+  assert.equal(parseWritten(JSON.stringify({ journeys: [], questions: ['E1 is not one the panel shows.'] }), plan).unseen, undefined, 'an example with no reason is one it forgot')
+  assert.deepEqual((await ensureWritten({ dir: await dir(), bundle, plan, ask: async () => none })).unseen, parseWritten(none, plan).unseen)
+  // One try alone is sometimes wrong about it.
+  const twice = answers => async () => answers.shift()
+  assert.ok('written' in await ensureWritten({ dir: await dir(), bundle, plan, ask: twice([none, answer()]) }))
+  assert.equal((await ensureWritten({ dir: await dir(), bundle, plan, ask: twice([none, 'no JSON']) })).unseen, undefined)
+  assert.equal((await ensureWritten({ dir: await dir(), bundle, plan, ask: async () => { throw new Error('offline') } })).unseen, undefined, 'a model that cannot be asked says nothing about the plan')
+  assert.deepEqual((await ensureWritten({ dir: await dir(), bundle, plan: { ...plan, examples: [] }, ask: async () => { throw new Error('asked') } })).unseen, [])
+})

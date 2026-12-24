@@ -252,8 +252,12 @@ export function journeyProblem(steps: readonly ScreenStep[], app?: string): stri
   return stepsProblem(steps, { opened: true })
 }
 
-/** The evaluator's answer, checked; `problem` says why it cannot be used. `app` is the app's name, which no step may click. */
-export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'examples'>, app?: string, screen?: ScreenContract): { written: Written; questions: string[] } | { problem: string } {
+/**
+ * The evaluator's answer, checked; `problem` says why it cannot be used. `app` is the app's name, which no step may click.
+ * `unseen`, with a problem, is the evaluator's reasons when it wrote no journey at all and gave one for every
+ * example: nothing in the plan is seen on the app's screen, which only a change to the plan answers.
+ */
+export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'examples'>, app?: string, screen?: ScreenContract): { written: Written; questions: string[] } | { problem: string; unseen?: string[] } {
   const body = text.match(/\{[\s\S]*\}/)?.[0]
   let v: Record<string, unknown>
   try { v = JSON.parse(body ?? '') as Record<string, unknown> } catch { return { problem: 'its answer was not one JSON object' } }
@@ -283,7 +287,9 @@ export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'example
   const asked = (id: string) => questions.some(q => q.includes(id))
   const uncovered = [...ids].filter(id => !shown.some(j => j.example === id))
   const missing = uncovered.filter(id => !asked(id))
-  if (!shown.length || missing.length) return { problem: `it wrote no usable journey for ${missing.length ? `example ${missing.join(', ')}` : 'any example'} (each needs an "expect" last; an example the panel does not show needs its id in "questions")` }
+  const reasons = (Array.isArray(v.questions) ? v.questions as unknown[] : []).map(str).filter(Boolean)
+  const unseen = !raw.length && ids.size > 0 && [...ids].every(id => reasons.some(q => new RegExp(`\\b${id}\\b`).test(q))) ? reasons : undefined
+  if (!shown.length || missing.length) return { ...(unseen ? { unseen } : {}), problem: `it wrote no usable journey for ${missing.length ? `example ${missing.join(', ')}` : 'any example'} (each needs an "expect" last; an example the panel does not show needs its id in "questions")` }
   // An example whose setup lies outside the panel is let go however many the plan holds, so long as
   // a question names it too. A plan may put two behind settings the panel cannot reach — a key the
   // service refuses and a second spreadsheet — and one allowance between them forces a journey for
@@ -346,9 +352,11 @@ export async function saveWritten(dir: string, written: Written): Promise<void> 
 
 /**
  * The checks for one app of an agreed plan: read when they were written for what the plan says
- * now, else written now (two tries) and kept.
+ * now, else written now (two tries) and kept. `unseen` is given only when both tries say that no
+ * example is seen on the app's screen (parseWritten): one try alone is sometimes wrong about it.
  */
-export async function ensureWritten(opts: { dir: string; bundle: PlanBundle; plan: Plan; ask: Ask }): Promise<{ written: Written; questions?: string[] } | { problem: string }> {
+export async function ensureWritten(opts: { dir: string; bundle: PlanBundle; plan: Plan; ask: Ask }): Promise<WrittenOrNot> {
+  if (!opts.plan.examples.length) return { problem: 'the plan has no example', unseen: [] }
   // One writing at a time for a folder: a trial that comes while the journeys are being written
   // ahead (writeAhead) waits for them, then reads them back if they are for the plan as it is now.
   const key = planKey(opts.plan, opts.bundle.screen)
@@ -362,7 +370,8 @@ export async function ensureWritten(opts: { dir: string; bundle: PlanBundle; pla
   try { return await job } finally { if (writing.get(opts.dir) === job) writing.delete(opts.dir) }
 }
 
-const writing = new Map<string, Promise<{ written: Written; questions?: string[] } | { problem: string }>>()
+type WrittenOrNot = { written: Written; questions?: string[] } | { problem: string; unseen?: string[] }
+const writing = new Map<string, Promise<WrittenOrNot>>()
 
 /**
  * Start writing an agreed plan's journeys for one app, for its evaluator trial to find ready.
@@ -373,22 +382,23 @@ export function writeAhead(opts: { dir: string; bundle: PlanBundle; plan: Plan; 
   void ensureWritten(opts).catch(() => undefined)
 }
 
-async function writeOnce(opts: { dir: string; bundle: PlanBundle; plan: Plan; ask: Ask }): Promise<{ written: Written; questions?: string[] } | { problem: string }> {
+async function writeOnce(opts: { dir: string; bundle: PlanBundle; plan: Plan; ask: Ask }): Promise<WrittenOrNot> {
   const had = await readWritten(opts.dir)
   if (had && had.plan === planKey(opts.plan, opts.bundle.screen)) return { written: had, ...(had.questions?.length ? { questions: had.questions } : {}) }
   const { system, user } = evaluatorPrompt(opts.bundle, opts.plan)
   let problem = ''
+  const unseen: (string[] | undefined)[] = []
   for (let attempt = 0; attempt < 2; attempt++) {
     let answer: string
     const asked = attempt ? `${user}\n\nYour last answer could not be used: ${problem}. Answer again with the one JSON object.` : user
     try { answer = await opts.ask(system, asked) } catch (e) { await noteAsk(opts.dir, system, { plan: planKey(opts.plan, opts.bundle.screen), user: asked, failed: (e as Error).message }); return { problem: `the model could not be asked: ${(e as Error).message}` } }
     const parsed = parseWritten(answer, opts.plan, opts.bundle.name, opts.bundle.screen)
     await noteAsk(opts.dir, system, { plan: planKey(opts.plan, opts.bundle.screen), user: asked, answer, ...('problem' in parsed ? { problem: parsed.problem } : {}) })
-    if ('problem' in parsed) { problem = parsed.problem; continue }
+    if ('problem' in parsed) { problem = parsed.problem; unseen.push(parsed.unseen); continue }
     await saveWritten(opts.dir, parsed.written)
     return { written: parsed.written, ...(parsed.questions.length ? { questions: parsed.questions } : {}) }
   }
-  return { problem }
+  return { problem, ...(unseen.every(Boolean) ? { unseen: unseen.at(-1)! } : {}) }
 }
 
 /**
