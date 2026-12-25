@@ -40,6 +40,8 @@ export interface PlanFacts {
   verifier?: boolean
   /** The evaluator is on: an app to build needs a passing evaluator run (evaluator.ts). */
   evaluator?: boolean
+  /** No model here reads pictures: the look is not on the checklist. */
+  blind?: boolean
   /** What is wrong with a file the agent wrote, when it is a template or pattern of the playbook (playbook.ts); undefined for any other file, or one in order. */
   playbook?: (file: string) => Promise<string | undefined>
 }
@@ -282,6 +284,22 @@ export function backing(brief: Brief, tools: RunRecord['tools'], asked: readonly
 /** The two parts every connector is built on: what the service does and how a call is let in. */
 const CORE: readonly BriefPart[] = ['service', 'auth']
 
+/** What the user must provide that only a service outside needs: a credential, or its address. */
+const SERVICE_NEED = /\b(?:api[ -]?key|(?:access|refresh|api|bearer|personal|secret)[ -]?token|token|client ?(?:id|secret)|credentials?|password|base ?url|endpoint)\b/i
+/**
+ * Why a bundle that is no connector needs a brief, or undefined: with no connector in the plan and a
+ * credential or a service's address to provide, it calls the service itself, and is built on what was
+ * found out about it as a connector is. `asked`: the user's words, where an app's may name the
+ * service by an address.
+ */
+export function callsService(b: PlanBundle, plan: { bundles: readonly PlanBundle[]; needs?: readonly string[]; summary?: string }, asked: readonly string[]): string | undefined {
+  if (!b.build || b.brief || b.role === 'connector' || plan.bundles.some(x => x.role === 'connector') || /\bcalls no outside service\b/i.test(plan.summary ?? '')) return undefined
+  const need = [...(b.needs ?? []), ...(plan.needs ?? [])].find(n => SERVICE_NEED.test(n))
+  if (need) return `it needs "${need.slice(0, 120)}" from the user`
+  const named = b.role === 'app' ? asked.join('\n').match(/https?:\/\/[^\s"'<>)\]]+/)?.[0] : undefined
+  return named ? `the request names ${named}` : undefined
+}
+
 /** What a brief still lacks, in words the agent can act on; empty when it is complete. */
 export function briefGaps(brief: Brief | undefined): string[] {
   if (!brief) return ['a `brief`']
@@ -292,6 +310,8 @@ export function briefGaps(brief: Brief | undefined): string[] {
   const leaning = [...new Set(sources.filter(s => isIntegrationSource(s.at)).flatMap(s => s.covers))].filter(p => written.includes(p) && !covered.has(p) && !(p !== 'stand_in' && noneFound(textOf(brief, p))))
   return [
     ...leaning.map(p => `a page of the service's own reference that covers \`${p}\`: an integration's code (Activepieces or n8n) told you what to look for, and is named as a source only beside the page that confirms it`),
+    // The stand-in shares the connector's mistakes; the service's own description does not. Its address, or that none was found and where.
+    ...(/^https:\/\/\S+$/.test(brief.spec?.trim() ?? '') || (noneFound(brief.spec) && words(brief.spec!).split(' ').length >= 5) ? [] : ['`spec`: the https address of the service\'s own machine-readable description (an OpenAPI document, a Google discovery document or a GraphQL schema), or "None found:" and where you looked (the research guide, *The description*, says where they are)']),
     ...(brief.service.trim() ? [] : ['`service`']), ...(brief.auth.trim() ? [] : ['`auth`']),
     // What the service does and how a call is let in are never assumed: a connector built on a guess of either passes every trial against its own stand-in and fails at the user's first call.
     ...CORE.filter(p => noneFound(brief[p as 'service' | 'auth'])).map(p => `\`${p}\` from a page that tells it: it cannot be assumed. End your turn and ask the user for the address of the service's reference page, or a saved copy of it`),
@@ -355,7 +375,7 @@ export function briefFromArgs(v: unknown): Brief | undefined {
     .map(x => typeof x === 'string' ? { at: x, covers: [] as BriefPart[] } : { at: String((x as { at?: unknown } | null)?.at ?? ''), covers: list((x as { covers?: unknown } | null)?.covers).filter((c): c is BriefPart => (BRIEF_PARTS as readonly string[]).includes(c)), ...(String((x as { quote?: unknown } | null)?.quote ?? '').trim() ? { quote: String((x as { quote?: unknown }).quote).trim() } : {}) })
     // The address alone: a note after it would match no fetch.
     .map(x => ({ ...x, at: x.at.trim().split(/\s+/)[0] ?? '' })).filter(x => x.at)
-  return { service: opt('service'), auth: opt('auth'), ...(opt('limits') ? { limits: opt('limits') } : {}), ...(opt('webhook') ? { webhook: opt('webhook') } : {}), ...(opt('stand_in') ? { standIn: opt('stand_in') } : {}), sources }
+  return { service: opt('service'), auth: opt('auth'), ...(opt('limits') ? { limits: opt('limits') } : {}), ...(opt('webhook') ? { webhook: opt('webhook') } : {}), ...(opt('stand_in') ? { standIn: opt('stand_in') } : {}), ...(opt('spec') ? { spec: opt('spec') } : {}), sources }
 }
 
 /** A brief as it is kept beside its connector in the library, between two markers so that apps_plan can replace it. */
@@ -366,7 +386,7 @@ export function briefBlock(brief: Brief, date: string): string {
   return [
     BRIEF_OPEN, '## Brief', '',
     `As found on ${date}, before the build. What the build then proved is under the headings below.`, '',
-    ...row('Service', brief.service), ...row('Auth', brief.auth), ...row('Limits', brief.limits), ...row('Webhook', brief.webhook), ...row('Stand-in', brief.standIn),
+    ...row('Service', brief.service), ...row('Auth', brief.auth), ...row('Limits', brief.limits), ...row('Webhook', brief.webhook), ...row('Stand-in', brief.standIn), ...row('Description', brief.spec),
     '- **Sources:**', ...brief.sources.map(s => `  - ${s.at}${s.covers.length ? ` (${s.covers.join(', ')})` : ''}`),
     BRIEF_CLOSE,
   ].join('\n')
@@ -467,14 +487,15 @@ export async function checklist(plan: Plan, record: RunRecord, facts: PlanFacts)
     if (b.role === 'connector') {
       // It counts against any passing trial of the connector it was the same trial as (evidence.ts twinProblem).
       const passes = record.trials.filter(t => folderName(t.dir) === b.name && t.ok)
+      const own = passes.some(t => t.copies?.caught)
       const twins = record.trials.filter(t => folderName(t.dir) === twinName(b.name) && !t.ok)
       const twin = twins.some(t => passes.some(p => !twinProblem(record, p, t)))
       // The last twin's shortcoming, said once a twin was tried: an agent is otherwise left guessing why the item stays open.
       const short = !twin && passes.length && twins.length ? twinProblem(record, passes.filter(p => p.at <= twins.at(-1)!.at).at(-1) ?? passes[0]!, twins.at(-1)!) : undefined
-      items.push({ phase, text: `${b.name}: the same trial (the same task, expect_tool and expect_text) failed on a broken copy in ${facts.folder ? where.replace(/[^\\/]+$/, twinName(b.name)) : `./${twinName(b.name)}`}, before the install${short ? `. The last trial of the copy does not count: ${short}` : ''}`, done: twin })
+      items.push({ phase, text: passes.length && !own ? `${b.name}: the same trial (the same task, expect_tool and expect_text) failed on a broken copy in ${facts.folder ? where.replace(/[^\\/]+$/, twinName(b.name)) : `./${twinName(b.name)}`}, before the install${short ? `. The last trial of the copy does not count: ${short}` : ''}` : `${b.name}: a trial of it was shown to fail on a broken copy. The host makes the copies itself when a trial against the stand-in passes: nothing to do unless its result says none failed`, done: own || twin })
     }
     // A screen is looked at, not only driven: the trial's pictures, read after the trial that took them.
-    if (b.role === 'app' && passed) {
+    if (b.role === 'app' && passed && !facts.blind) {
       const looked = lookedAt(record, b.name, passed.at)
       items.push({ phase, optional: true, text: `${b.name}: its screen was looked at after that trial (read_image of the pictures the trial names, in light and in dark, or apps_look where a model that reads pictures is set up), and reviewed as the screens guide's *Look at it* says. Optional: a model that cannot read images, with no apps_look, says in the report that the look was not checked`, done: looked })
     }
@@ -550,6 +571,7 @@ export function planForUser(plan: Plan, tools: RunRecord['tools'] = [], asked: r
   // A connector whose brief says a call carries no credential has no key form, so the user is not asked for a key.
   const keyless = built.filter(b => takesNoKey(b.brief?.auth))
   const keyed = built.filter(b => !keyless.includes(b))
+  const described = built.filter(b => /^https:/.test(b.brief?.spec?.trim() ?? ''))
   const research = (b: PlanBundle): string => {
     if (!b.brief) return ''
     const back = backing(b.brief, tools, asked)
@@ -587,7 +609,7 @@ export function planForUser(plan: Plan, tools: RunRecord['tools'] = [], asked: r
     // agrees to these steps, so a wrong one is changed now and not found after the build.
     ...checks.flatMap(c => c.journeys.some(j => !j.held) ? [`- On the screen of ${c.app}, these steps are done in a browser, and each must end as it says:`, ...c.journeys.filter(j => !j.held).map(j => `  - ${j.example}: ${j.steps.map(stepWords).join(' → ')}`), ...(c.journeys.some(j => j.held) ? ['  - and one more check, not shown, does two of the examples one after the other.'] : [])] : []),
     ...(() => { const q = checks.flatMap(c => c.questions ?? []); return q.length ? ['', '**What the plan does not say yet** (answer these, or say they need no answer)', ...q.map(x => `- ${x}`)] : [] })(),
-    ...(built.length ? [`- Not checked against the real service: ${built.map(b => b.name).join(', ')} ${built.length === 1 ? 'is' : 'are'} tried against a stand-in written from the documentation. The report will say so again.`, ...(keyed.length ? [`- To check ${keyed.length === built.length ? 'it' : keyed.map(b => b.name).join(' and ')} for real: once it is installed, open Plugins, choose it, and save your own key in the form on its page (never in this chat). Tell me when it is done, and one trial will call the real service once.`] : []), ...(keyless.length ? [`- ${keyless.map(b => b.name).join(', ')} ${keyless.length === 1 ? 'needs' : 'need'} no key: the research found the service takes calls with no credential, so there is nothing for you to save.`] : []), '- A deliberately broken copy of each new connector must fail the same trial.'] : []),
+    ...(built.length ? [`- Not checked against the real service: ${built.map(b => b.name).join(', ')} ${built.length === 1 ? 'is' : 'are'} tried against a stand-in written from the documentation.${described.length ? ` What ${described.map(b => b.name).join(' and ')} ${described.length === 1 ? 'sends is' : 'send is'} also held to the service's own published description.` : ''} The report will say so again.`, ...(keyed.length ? [`- To check ${keyed.length === built.length ? 'it' : keyed.map(b => b.name).join(' and ')} for real: once it is installed, open Plugins, choose it, and save your own key in the form on its page (never in this chat). Tell me when it is done, and one trial will call the real service once.`] : []), ...(keyless.length ? [`- ${keyless.map(b => b.name).join(', ')} ${keyless.length === 1 ? 'needs' : 'need'} no key: the research found the service takes calls with no credential, so there is nothing for you to save.`] : []), '- A deliberately broken copy of each new connector must fail the same trial.'] : []),
     '',
     'Do you agree to this plan, or should anything change?',
   ].join('\n')
@@ -606,7 +628,7 @@ export function renderPlan(plan: Plan, items: readonly ChecklistItem[], tools: R
     const mark = (p: BriefPart) => back!.read.includes(p) ? ' [source read]' : back!.named.includes(p) ? ' [source named, not read in this session]' : assumed(r!, p) ? ' [not in the documentation: an assumption]' : ' [no source: from memory]'
     const part = (label: string, p: BriefPart, v: string | undefined): [string, string | undefined] => [label, v?.trim() ? `${v.trim()}${mark(p)}` : undefined]
     const read = r ? new Set(sourcesRead(r, tools, o.asked).map(s => s.at)) : new Set<string>()
-    const rows: [string, string | undefined][] = r ? [part('service', 'service', r.service), part('auth', 'auth', r.auth), part('limits', 'limits', r.limits), part('webhook', 'webhook', r.webhook), part('stand-in', 'stand_in', r.standIn), ['sources', r.sources.map(s => `${isRequest(s.at) ? `the user's request, "${s.quote ?? ''}"` : s.at} (${s.covers.join(', ') || 'covers nothing named'}; ${read.has(s.at) ? 'read' : 'not read'})`).join('; ')]] : []
+    const rows: [string, string | undefined][] = r ? [part('service', 'service', r.service), part('auth', 'auth', r.auth), part('limits', 'limits', r.limits), part('webhook', 'webhook', r.webhook), part('stand-in', 'stand_in', r.standIn), ['description', r.spec], ['sources', r.sources.map(s => `${isRequest(s.at) ? `the user's request, "${s.quote ?? ''}"` : s.at} (${s.covers.join(', ') || 'covers nothing named'}; ${read.has(s.at) ? 'read' : 'not read'})`).join('; ')]] : []
     return [...[...rows, ['needed from the user', b.needs?.join('; ')] as [string, string | undefined]].filter(([, v]) => v?.trim()).map(([k, v]) => `      ${k}: ${v}`), ...(b.screen ? ['      screen:', ...screenLines(b.screen)] : [])]
   }
   const lines: string[] = []

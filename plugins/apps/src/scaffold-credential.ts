@@ -55,10 +55,24 @@ export async function keyOf(ctx, config) {
 
 export const NO_KEY = 'No API key is saved for __TITLE__. Open Plugins, choose __TITLE__, and save your key in the form on its page.'
 
+/**
+ * One call of the service, for every operation to go through. A refusal that says when to come
+ * back (429 or 503 with Retry-After) is waited out and the same request sent again, three times at most.
+ */
+export async function call(doFetch, url, init) {
+  for (let tries = 0; ; tries++) {
+    const response = await doFetch(url, init)
+    const seconds = Number(response.headers.get('retry-after'))
+    if (tries === 3 || ![429, 503].includes(response.status) || !(seconds > 0 && seconds <= 60)) return response
+    await response.body?.cancel()
+    await new Promise(resolve => setTimeout(resolve, seconds * 1000))
+  }
+}
+
 /** The operation. Tests call it directly with a fetch of their own. */
 export async function echo(text, { key, endpoint, fetch: doFetch = fetch }) {
   if (!key) throw new Error(NO_KEY)
-  const response = await doFetch(endpoint, {
+  const response = await call(doFetch, endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
     body: JSON.stringify({ text }),
@@ -226,6 +240,8 @@ test('a call carries the key, and a refused key is said in words', async () => {
   const ok = async (url, init) => { seen.push({ url, init }); return new Response(JSON.stringify({ text: 'HI' }), { status: 200 }) }
   assert.deepEqual(await plugin.echo('hi', { key: 'k1', endpoint: 'http://x/echo', fetch: ok }), { text: 'HI' })
   assert.equal(seen[0].init.headers.authorization, 'Bearer k1')
+  const answers = [new Response('slow down', { status: 429, headers: { 'retry-after': '0.01' } }), Response.json({ text: 'HI' })]
+  assert.deepEqual(await plugin.echo('hi', { key: 'k1', endpoint: 'http://x', fetch: async () => answers.shift() }), { text: 'HI' }, 'a refusal that says when to come back is waited out')
   await assert.rejects(plugin.echo('hi', { key: 'bad', endpoint: 'http://x', fetch: async () => new Response('no', { status: 401 }) }), /refused the API key/)
 })
 

@@ -70,7 +70,7 @@ What Apps Agent has built is kept in one place, apart from this plugin: the bund
 - **An entry is written in the entry format (`entry-format.md`),** beside its bundle and never inside it: a file inside would change the bundle's fingerprint. Its `use_when` is what `apps_library` shows, so it names the request, not the technique.
 - **A connector's stand-in is kept beside its folder too,** as `connectors/<name>.stand-in.mjs`, so the next build can trial the connector again. An app that needs the service to answer otherwise keeps a stand-in of its own the same way (`apps/<name>.stand-in.mjs`). Each stand-in carries one bundle's name, because `apps_library` reports a change to it under that bundle: write one per connector, not one for several. It is never inside the bundle: `apps_check` refuses a stand-in or a process id file there, because a bundle holds only what ships. Delete the process id file when the stand-in is stopped.
 - **Versions.** A bundle's version is the `version` in its `package.json`, starting at `0.1.0`. Raise it with every change to a bundle that has been committed: the last number for a fix, the middle for something added, the first when an app or user of it must change. Say what changed in the entry, newest first, under `## Do` or a line of its own.
-- **What "reusable as it is" means.** `plugin_manager` installs a library bundle with no new trial only when its entry is `proven` on the folder's fingerprint as it is now, the running dsh is in the entry's `dsh` range, the bundle and its entry are committed and unchanged, and the run record the entry's `evidence` names is on this machine and bears it out: that trial passed on that fingerprint, and its twin failed the same trial after it. Anything else needs a passing `apps_trial` in this session, like a new bundle; so does a bundle proven on another machine, whose record is not here.
+- **What "reusable as it is" means.** `plugin_manager` installs a library bundle with no new trial only when its entry is `proven` on the folder's fingerprint as it is now, the running dsh is in the entry's `dsh` range, the bundle and its entry are committed and unchanged, and the run record the entry's `evidence` names is on this machine and bears it out: that trial passed on that fingerprint, and its twin, or the host's own broken copy, failed the same trial. Anything else needs a passing `apps_trial` in this session, like a new bundle; so does a bundle proven on another machine, whose record is not here.
 - **The library's history is the user's.** Never commit, push or pull it. The remote is asked for updates when the app starts, not during a build: mention them once when a conversation begins, and inside a build only when a bundle the plan uses has one. An installed bundle is linked to its folder in the library, so a pull changes it at once: say so.
 - **Never put a secret, customer content or personal details in a bundle or its entry.** The library is shared.
 
@@ -144,13 +144,15 @@ Apps Agent connects nothing to tracing or monitoring: never tell a user their ap
 Before you write or change an entry, here or in the library, read `entry-format.md` in this skill's folder: the frontmatter, the body headings and the rules for changing the playbook. It is needed at hand over, and when an entry you rely on turns out to be wrong; not before. What a status means, for reading an entry:
 
 - `proposed`: written from research, a plan or a trial without a broken twin.
-- `proven`: a passing `apps_trial` and its broken twin stand behind it.
+- `proven`: a passing `apps_trial` and its broken twin, or the host's broken copy, stand behind it.
 - `stale`: proven on a dsh version outside the range now running. Trial it again before relying on it.
 - `retired`: wrong or replaced; it says by what.
 
 ## Broken twin
 
-A trial that cannot fail proves nothing. Before an entry becomes `proven`, show that its trial can fail:
+A trial that cannot fail proves nothing. Before an entry becomes `proven`, its trial is shown to fail on a broken copy.
+
+**The host does it for a connector.** When a trial of one passes against its stand-in, the host breaks the connector a few ways and runs the same trial on each copy, answered from what it recorded. When the result says one failed, there is nothing to do: the evidence item has `broken_copy: host` in place of `twin`. When it says none failed, the trial is too weak: give it an `expect_text` only the whole behaviour gives (a value from the last page) and trial again. Make a copy yourself only when that does not do it, or for what the host does not break (a template, a mode):
 
 1. After the bundle passes `apps_trial`, and **before you install it**, copy its folder to a new one beside it (`<name>-twin`).
 2. In the copy, break the one behaviour the trial is meant to prove, as a real mistake would: skip the second page, report a refusal the connector should wait out, return a wrong total, drop the auth header, leave in a tool the mode must not offer. Take the `test` script out of the copy's `package.json`: `apps_check` runs it, and a trial stopped by a check was never run.

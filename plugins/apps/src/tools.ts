@@ -21,7 +21,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { checkBundle, run, type CheckResult } from './check.js'
-import { freePort, bundleSources, notRun, plainJson, runTrial, savedSettings, type TrialResult } from './trial.js'
+import { freePort, bundleSources, notRun, plainJson, runTrial, savedSettings, type TrialOptions, type TrialResult } from './trial.js'
 import { BAD_PORT, badPortSetting, declaredToolNames, isTool, unusableAddress } from './lint.js'
 import { creatorPluginsFromPatch, parseLoaderYaml, type Entry } from './preset.js'
 import { requiredTrialKind, usesModel } from './gate.js'
@@ -36,7 +36,11 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { MISPLACED, misplaced } from './requests.js'
 import { gateRecord, nextEntry, noteTrial, planLedger, readRecord, runDir, trialBar, trialLedger, updateRecord, writeJson, BRIEF_PARTS, CONTROL_KINDS, type Plan, type PlanBundle, type RunRecord, type TrialEntry } from './runs.js'
-import { noScreenExample, AWAITING_AGREEMENT, awaitsAgreement, isRequest, owedHint, BUNDLE_NAME, FAIL_LIMIT, failedSinceUser, serviceBases, THIN_PAGE, bodyWords, briefFromArgs, briefGaps, checklist, entryWithBrief, FOR_USER_CLOSE, FOR_USER_OPEN, pagesFetched, planForUser, quotesUser, renderPlan, ROLES, localAddress, realSettings, screenFromArgs, screenGaps, sentFile, sentMissing, shownExamples, credentialOf, sourcesEmpty, sourcesUnread, trialChecks, userCouldAnswerSince, agreedPlanFrozen, type ChecksForUser } from './plan.js'
+import { keptDescription, keepDescription, specAddress } from './spec-store.js'
+import { againstDescription, DISAGREES } from './spec.js'
+import { localOrigins, type Exchange } from './tap.js'
+import { copyRuns, limitAt, limitRun, NOT_WAITED, type CopyRuns, type LimitRun } from './rerun.js'
+import { callsService, isServiceAddress, noScreenExample, AWAITING_AGREEMENT, awaitsAgreement, isRequest, owedHint, BUNDLE_NAME, FAIL_LIMIT, failedSinceUser, serviceBases, THIN_PAGE, bodyWords, briefFromArgs, briefGaps, checklist, entryWithBrief, FOR_USER_CLOSE, FOR_USER_OPEN, pagesFetched, planForUser, quotesUser, renderPlan, ROLES, localAddress, realSettings, screenFromArgs, screenGaps, sentFile, sentMissing, shownExamples, credentialOf, sourcesEmpty, sourcesUnread, trialChecks, userCouldAnswerSince, agreedPlanFrozen, type ChecksForUser } from './plan.js'
 import { bundleDir, entryPath, hostsIn, itemHosts, lastAsked, libraryFault, libraryRoot, listLibrary, renderLibrary, reuseState, SHORTENED, shortenedEvidence, unbumped, updates, type Shown, type Updates } from './library.js'
 import { loadPrompts } from './prompts.js'
 import { loadIndex, lookup } from './integrations.js'
@@ -104,6 +108,10 @@ const REAL_LIMIT = 3
 const MUTANTS = 6
 /** An app's broken copies: one of each kind of break to its screen (mutants.ts). They bind nothing, and each is up to a run of every journey. */
 const APP_MUTANTS = 3
+/** How many broken copies of a connector the host tries a passing trial on, until one fails it (rerun.ts). */
+const COPIES = 3
+/** How many passing trials of one connector, unchanged, are run again so: a later one may check more than the first. */
+const COPY_ROUNDS = 2
 /** The source files of a bundle that a broken copy may change, by path in the folder: its own JavaScript, tests, dependencies and an app's look kit (client.kit.js) aside. `screen`: its browser half too (an app's). */
 async function sourceFiles(dir: string, screen = false): Promise<{ file: string; text: string }[]> {
   const out: { file: string; text: string }[] = []
@@ -149,9 +157,10 @@ export function trialText(r: TrialResult): string {
   }
   for (const s of r.screen ?? []) lines.push(`${s.ok ? '✓' : '✗'} screen: ${s.step}${s.detail ? `: ${s.detail}` : ''}${s.note ? ` (note: ${s.note})` : ''}`)
   for (const e of r.pageErrors ?? []) lines.push(`! the page threw: ${e}`)
-  if (r.shots?.length) lines.push(`pictures of the screen as the steps left it: ${r.shots.map(s => `${s.name} (${s.width} wide, ${s.scheme}) ${s.path}`).join('; ')}`, SHOTS_NEXT)
+  if (r.shots?.length) lines.push(`pictures of the screen as the steps left it: ${r.shots.map(s => `${s.name} (${s.width} wide, ${s.scheme}) ${s.path}`).join('; ')}`, r.blind ? SHOTS_UNREAD : SHOTS_NEXT)
   if (r.shotsNote) lines.push(`pictures: ${r.shotsNote}`)
-  if (r.expectTool) {
+  if (r.expectErrorShown !== undefined) lines.push(`expected error from ${r.expectTool}: ${r.expectErrorShown ? 'yes, the call was refused as the trial says' : `NO (${r.toolErrors?.length ? 'its error does not hold that text; see below' : r.toolsCalled.includes(r.expectTool!) ? 'the call returned a result' : 'the model did not call it'})`}`)
+  else if (r.expectTool) {
     const called = r.toolsCalled.includes(r.expectTool)
     lines.push(`expected tool ${r.expectTool} returned a result: ${r.expectToolCalled ? 'yes' : called ? 'NO (every call of it failed; see the errors below)' : 'NO (the model answered without it)'}`)
   }
@@ -171,6 +180,8 @@ export function trialText(r: TrialResult): string {
 /** Where a session's app trials put their pictures of a bundle's screen: outside the bundle (a file there changes its fingerprint) and outside Apps Agent's data (which the agent cannot read). */
 export const screensDir = (session: string | undefined, dir: string) => join(tmpdir(), 'apps-screens', (session ?? 'no-session').replace(/[^\w.-]/g, '_'), basename(dir))
 
+/** What the builder is told of them when no model here reads pictures. */
+export const SHOTS_UNREAD = 'no model of this Harness reads pictures, so do not open them: say in the report that the look was not checked, and where the pictures are.'
 /** What the builder does with a trial's pictures. */
 export const SHOTS_NEXT = 'what to do: look at each picture with read_image before you report, and go through *Look at it* in the screens guide (playbook guides/screens.md): first what is wrong, then fix it and trial again. A model that cannot read images has apps_look do it, and says in its report that the look was not checked only when that refuses.'
 
@@ -185,7 +196,7 @@ export function trialKind(args: { kind?: unknown; evaluator?: unknown }): 'task'
   return args.evaluator === true && args.kind === undefined ? 'app' : 'task'
 }
 
-export function registerTools(ctx: Context, options: { library?: string; unsandboxedTrials?: boolean; /** `connectors`: a connector is checked by the verifier (verifier.ts). */ verifier?: string; /** `apps`: an app's screen is checked by the evaluator (evaluator.ts). */ evaluator?: string; /** In place of the Harness's model, for the verifier (a test gives one). */ ask?: Ask; /** The model that reads pictures of a screen, as `<provider>/<model>` (look.ts); by default the Harness's own, when it takes images. */ look?: string; /** In place of that model (a test gives one). */ lookAt?: Look; /** false: no apps_integrations, so research reads only the service's own pages. */ integrations?: boolean } = {}): void {
+export function registerTools(ctx: Context, options: { library?: string; unsandboxedTrials?: boolean; /** `connectors`: a connector is checked by the verifier (verifier.ts). */ verifier?: string; /** `apps`: an app's screen is checked by the evaluator (evaluator.ts). */ evaluator?: string; /** In place of the Harness's model, for the verifier (a test gives one). */ ask?: Ask; /** The model that reads pictures of a screen, as `<provider>/<model>` (look.ts); by default the Harness's own, when it takes images. */ look?: string; /** In place of that model (a test gives one). */ lookAt?: Look; /** In place of the network, for a brief's description (a test gives one). */ fetch?: typeof fetch; /** false: no apps_integrations, so research reads only the service's own pages. */ integrations?: boolean } = {}): void {
   const host = ctx as unknown as Host
   const llmOf = () => host.get('llm') as { stream(request: unknown): AsyncIterable<{ type: string; text?: string; reason?: { kind?: string; failure?: { message?: string } } }>; listModels?(provider: string): Promise<{ id: string; inputModalities?: readonly string[] }[]> } | undefined
   const selected = () => (host.get('agentDefaultModel') as { currentSelection?: () => { provider: string; model: string } | undefined } | undefined)?.currentSelection?.()
@@ -231,6 +242,11 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
     if (!selection) throw new Error('no model is selected in this Harness')
     if (await takesImages(selection.provider, selection.model) !== true) throw new Error(`this Harness's model (${selection.provider}/${selection.model}) does not take images, and the Harness names no other to read them, so the screen cannot be looked at here. Tell the user the look was not checked, and that a model that reads pictures can be named on Apps Agent's mode row (\`look\`)`)
     return selection
+  }
+  /** Whether no model here reads pictures, the Harness's own included: the builder is then not sent to look at any. false when it cannot be told. */
+  const blind = async (): Promise<boolean> => {
+    if (options.lookAt || !llmOf()?.listModels || !selected()) return false
+    return lookModel().then(() => false, () => true)
   }
   /** The look: a question with pictures, asked of that model. The Harness keeps the pictures as attachments, which is the only way a picture reaches a model route. */
   const askLook: Look = async (system, user, pictures) => {
@@ -311,7 +327,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       }
       return undefined
     }
-    return checklist(plan, { ...(await gateRecord(id, PRESET)), plan }, { fingerprint: bundleFingerprint, verifier: options.verifier === 'connectors', evaluator: options.evaluator === 'apps', installedByName: async name => packageInProfile(name, profile), usesModel: async d => usesModel(await bundleSources(d)), trialKind: d => requiredTrialKind(d), playbook: f => playbookEntryProblems(f), ...(root ? { folder: b => bundleDir(root, b), entry } : {}) })
+    return checklist(plan, { ...(await gateRecord(id, PRESET)), plan }, { fingerprint: bundleFingerprint, verifier: options.verifier === 'connectors', evaluator: options.evaluator === 'apps', blind: await blind(), installedByName: async name => packageInProfile(name, profile), usesModel: async d => usesModel(await bundleSources(d)), trialKind: d => requiredTrialKind(d), playbook: f => playbookEntryProblems(f), ...(root ? { folder: b => bundleDir(root, b), entry } : {}) })
   }
   /** The library's bundles, with whether each may be reused as it is. The remote is asked only when `fetch` is set: the mode asks once at app start (mode.ts), and what that found is in the clone. */
   const libraryNow = async (fetch: boolean): Promise<{ root: string; items: Shown[]; up: Updates } | undefined> => {
@@ -441,6 +457,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
           limits: { type: 'string', description: 'The limits that shape the build: rate, page size, quota.' },
           webhook: { type: 'string', description: 'What the service calls back, and how such a call is verified. Leave out when it calls nothing.' },
           stand_in: { type: 'string', description: 'When a trial cannot reach the real service (it needs credentials, costs money, or has no test account): what a local stand-in must answer, taken from the sources.' },
+          spec: { type: 'string', description: 'The https address of the service\'s own machine-readable description: an OpenAPI (Swagger) document, a Google discovery document or a GraphQL schema, as JSON, YAML or SDL. The host fetches it now, and every trial holds the requests the bundle sends to it. When the service publishes none, "None found:" and where you looked.' },
           sources: { type: 'array', items: { type: 'object', properties: {
             at: { type: 'string', required: true, description: 'The page\'s address exactly as you gave it to web_fetch, or the path of the library or playbook entry you opened with read. The address alone: no note after it. A file you wrote yourself in this session is not a source. For a service of the user\'s own that no page describes (not built yet, internal, unreachable), "request" with `quote`: what they told you about it.' },
             quote: { type: 'string', description: 'With `at: "request"` only: the words of the user\'s messages that tell this, copied exactly (at least four words).' },
@@ -494,7 +511,15 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const gaps = b.build && (b.role === 'connector' || b.brief) ? briefGaps(b.brief) : []
         const screenMissing = b.build && b.role === 'app' ? screenGaps(b.screen) : []
         if (screenMissing.length) throw new Error(`app ${b.name} is to be built, and its plan lacks ${screenMissing.join(', ')}. The user agrees to the screen with the rest of the plan, and the evaluator's journeys are written from it: give the bundle a \`screen\` with every control the user acts on (\`label\` and \`kind\`, and \`options\` for a list) and \`shows\`, the wording the screen itself puts on the page. Keep it to what the request asks for; a control you add later is a change to the plan, which the user must agree to again`)
-        if (gaps.length) throw new Error(`${b.role} ${b.name} is to be built, and its plan lacks ${gaps.join(', ')}. Find out about the service first (the playbook and the library, then its own documentation with web_fetch), and give the bundle a \`brief\`: \`service\` (the operations this build needs), \`auth\` (the method and the setting that holds the credential), \`sources\` (what you read), and \`limits\`, \`webhook\` and \`stand_in\` when they apply.`)
+        if (gaps.length) throw new Error(`${b.role} ${b.name} is to be built, and its plan lacks ${gaps.join(', ')}. Find out about the service first (the playbook and the library, then its own documentation with web_fetch), and give the bundle a \`brief\`: \`service\` (the operations this build needs), \`auth\` (the method and the setting that holds the credential), \`sources\` (what you read), \`spec\`, and \`limits\`, \`webhook\` and \`stand_in\` when they apply.`)
+      }
+      for (const b of bundles ?? []) {
+        const why = callsService(b, { bundles: bundles!, needs: [...list(args.needs), ...(typeof args.needs === 'string' ? [args.needs] : [])], ...(args.summary ? { summary: args.summary } : {}) }, asked)
+        if (why) throw new Error(`${b.role} ${b.name} calls an outside service itself (${why}), and its plan says nothing of what was found out about that service. Give it a \`brief\`, as a connector has: \`service\`, \`auth\`, \`spec\`, \`sources\`, and \`limits\`, \`webhook\` and \`stand_in\` when they apply. If it calls none, say in \`summary\` that it "calls no outside service"`)
+        // The description is fetched now: a trial has no network, and an agreed plan does not change.
+        const at = b.build ? specAddress(b.brief) : undefined
+        const wrong = at && isServiceAddress(at) ? 'it is an address of the service\'s API, which is never called while planning' : at ? await keepDescription(at, { signal: exec.signal, ...(options.fetch ? { fetch: options.fetch } : {}) }) : undefined
+        if (wrong) throw new Error(`${b.role} ${b.name}: its brief's \`spec\`, ${at}, is no description a trial can use: ${wrong}. Give the address of the file itself (on GitHub, the raw file), or "None found:" and where you looked`)
       }
       // `sources` is what was read: an address this session never fetched, or an entry it never opened, stands behind nothing.
       const seen = bundles?.some(b => b.build && b.brief) ? await gateRecord(id, PRESET) : undefined
@@ -725,6 +750,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       task: { type: 'string', description: 'For kind "task": what to ask the trial agent, phrased so that it must use the new tool, e.g. "Count the words in: the quick brown fox". For kind "mode" or "app", optional: a task to run in a session in the mode, for a bundle that also defines tools (expect_tool and expect_text then apply).' },
       expect_tool: { type: 'string', description: 'Tool the task must make the model call; the trial fails if it is not called.' },
       expect_text: { type: 'string', description: 'Text the final answer must contain (case-insensitive), e.g. the value the tool returns. A value under four characters ("3", "NO") counts only as a word of its own, so prefer a longer value only the real behaviour gives.' },
+      expect_error: { type: 'string', description: 'For a trial of a refusal (a wrong key, a thing that is not there): text the error of `expect_tool` must contain. The trial then passes when a call of that tool fails saying so, and the words of the answer are not judged. Give it in place of `expect_text`, with a task that makes the model call the tool. Every tool still needs a trial of its own in which it returns.' },
       kind: { type: 'string', enum: ['task', 'mode', 'app', 'boot'], description: '"task" (default) runs the task headlessly; "mode" opens a session in the bundle\'s new agent mode; "app" does what "mode" does when the bundle adds a mode, then uses the screen in a browser as `screen` says; "boot" only checks that a bundle with no tools and no screen a user acts on loads.' },
       profile: { type: 'string', enum: ['headless', 'web'], description: 'For kind "task": "web" runs the task in a full web profile instead of headless (default). Use it when the plugin needs a service headless lacks: credentials, schedule, webServer (a webhook route), fileUploads.' },
       with: { type: 'array', items: { type: 'object', properties: { dir: { type: 'string', required: true }, settings: { type: 'json' } }, additionalProperties: false }, description: 'Other bundle folders to install beside this one for the trial: the connectors an app names. Each may have its own `settings` for this trial (a stand-in\'s address, a test token).' },
@@ -737,7 +763,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       real: { type: 'json', description: 'To call the real service once with the user\'s own credential. Give `true` for a connector that is installed and has its key form (apps_scaffold `credential: true`): the trial takes the key the user saved in that form, from the Harness\'s credential store, which you never see. Ask the user to open Plugins, choose the plugin, paste the key in the form on its page and press Save key, and to tell you when it is done; never ask for it in the chat. Give no stand-in address in `settings`. Use it for one trial per connector, after its stand-in trials pass and it is installed, with a task that only reads or costs least. (For a credential stored under another name, give an object: the setting, and the NAME it is stored under, e.g. {"apiKey": "ACME_API_KEY"}. Never a value.)' },
       examples: { type: 'array', items: { type: 'string' }, description: 'The ids of the plan\'s acceptance examples (from apps_plan, e.g. ["E1"]) that this trial shows: its task or screen steps do the example\'s input, and its expect_text or final "expect" step is the example\'s result. Needs one of those checks.' },
       verifier: { type: 'boolean', description: `Only where the Harness has the verifier on (apps_plan's checklist then asks for it), and only for a connector of the agreed plan. true: the trial is not yours to write. The host runs checks written from the plan by a model that never saw this bundle, against a stand-in it starts, and tells you what failed. Give \`dir\` and \`settings\` only, with the connector's address setting set to "${VERIFIER_URL}" and its credential setting to "${VERIFIER_KEY}".` },
-      service_log: { type: 'string', description: 'The file the stand-in appends every request it receives to (method, address and body, one per line), e.g. the full path of "$TMPDIR/crm.stand-in.log" (a stand-in\'s log is kept in the temporary folder, not beside the bundle). Needed when a cited example names what the service receives (`sent` in the plan): the trial passes only if each of those values is in what was added to this file while it ran. Give it for every trial against a stand-in: a request that has in its body what the example request on a page you read has in the address fails the trial.' },
+      service_log: { type: 'string', description: 'The file the stand-in appends every request it receives to (method, address and body, one per line), e.g. the full path of "$TMPDIR/crm.stand-in.log" (a stand-in\'s log is kept in the temporary folder, not beside the bundle). The host records by itself every request to an address of this machine given in `settings` and in those of `with`, so give this only when the stand-in is reached another way, or is sent a file as one part of a body: what is added to the file while the trial runs is then read too. A cited example with `sent` in the plan passes only if the service received each of its values.' },
       require_tools: { type: 'array', items: { type: 'string' }, description: 'For kind "mode" or "app": tools a session in the mode must be offered.' },
       forbid_tools: { type: 'array', items: { type: 'string' }, description: 'For kind "mode" or "app": tools a session in the mode must not be offered.' },
     },
@@ -747,6 +773,8 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       if (!dsh) throw new Error('cannot find the dsh command (set DSH_BIN)')
       const kind = trialKind(args)
       if (kind === 'task' && !args.task?.trim()) throw new Error('kind "task" needs a task; use kind "mode" for an agent mode, "app" for a screen a user acts on, "boot" for a decoration or configuration-only bundle')
+      const refusal = args.expect_error?.trim()
+      if (refusal && (!args.expect_tool?.trim() || args.expect_text?.trim() || !args.task?.trim())) throw new Error('`expect_error` is the text a refused call must fail with: give it with a `task` and the `expect_tool` whose error it is, and without `expect_text`')
       const dir = await absolute(ctx, exec, args.dir)
       // A boot trial proves loading only; it cannot stand in for trying a tool or a mode.
       const sid = sessionOf(exec)
@@ -777,12 +805,11 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const unknown = cited.filter(x => !plan?.examples.some(e => e.id === x))
         if (unknown.length) throw new Error(plan ? `\`examples\` names ${unknown.join(', ')}, which the plan does not have. Its examples: ${plan.examples.map(e => e.id).join(', ')}` : '`examples` names acceptance examples, but no plan is recorded: record the ones the user approved with apps_plan first')
         const examples = plan!.examples.filter(e => cited.includes(e.id))
-        if (examples.some(e => e.sent?.length) && !args.service_log?.trim()) throw new Error(`${examples.filter(e => e.sent?.length).map(e => e.id).join(', ')} name${examples.filter(e => e.sent?.length).length === 1 ? 's' : ''} what the service receives, so this trial needs \`service_log\`: the file the stand-in appends each request to (method, address, body). Have the stand-in write it in the temporary folder, not beside the bundle, and give its path`)
         // One check cannot show several examples: a trial cites no more examples than it checks things.
-        const n = trialChecks({ ...(args.expect_text ? { expect_text: args.expect_text } : {}), ...(kind === 'app' ? { screen: args.screen ?? [] } : {}) }, examples)
+        const n = trialChecks({ ...(args.expect_text || refusal ? { expect_text: args.expect_text || refusal } : {}), ...(kind === 'app' ? { screen: args.screen ?? [] } : {}) }, examples)
         if (cited.length > n && n > 0) throw new Error(`this trial is given ${cited.length} examples to show (${cited.join(', ')}) and checks ${n === 1 ? 'one thing' : `${n} things`} (expect_text, each "expect" step on the screen, the service's log for an example with \`sent\`). Each example needs a check of its own result: cite fewer here, or add the checks. Examples that need different settings (a wrong credential) need a trial of their own`)
-        const checks = Boolean(args.expect_text?.trim()) || (kind === 'app' && (args.screen ?? []).some(s => s.action === 'expect'))
-        if (!checks) throw new Error('a trial that shows an acceptance example must check its result: give `expect_text` (a value the answer must contain), or for kind "app" `screen` steps that end with an "expect"')
+        const checks = Boolean(args.expect_text?.trim() || refusal) || (kind === 'app' && (args.screen ?? []).some(s => s.action === 'expect'))
+        if (!checks) throw new Error('a trial that shows an acceptance example must check its result: give `expect_text` (a value the answer must contain), `expect_error` (what a refused call says), or for kind "app" `screen` steps that end with an "expect"')
       }
       // A trial of a bundle that fails its checks is wasted: check first, and stop on failure.
       const checked = await checkBundle(dir, { dshVersion: dshVersion(), signal: exec.signal })
@@ -824,6 +851,27 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         if (wBad) throw new Error(`a \`with\` entry: ${BAD_PORT(wBad)}`)
         others.push({ dir: await absolute(ctx, exec, w.dir), ...(s ? { settings: s as Record<string, unknown> } : {}) })
       }
+      // What the bundle sends its stand-in is recorded by the host (tap.ts) and held to the description its brief names (spec.ts).
+      const heard: Exchange[] = []
+      const tap = { keep: (e: Exchange) => { heard.push(e) } }
+      const held = await Promise.all([{ dir, settings }, ...others].map(async o => {
+        const at = specAddress((plan?.bundles ?? []).find(b => b.name === basename(o.dir))?.brief)
+        const description = at ? await keptDescription(at) : undefined
+        return description ? { at: at!, description, origins: localOrigins(o.settings) } : undefined
+      }))
+      const described = held.filter(h => h !== undefined)
+      /** What the descriptions refuse of the requests heard, as an issue; and what they do not have, as a hint. */
+      const againstService = (result: TrialResult) => {
+        for (const h of described) {
+          const sent = heard.filter(e => h.origins.includes(e.origin))
+          const found = againstDescription(h.description, sent)
+          if (found.faults.length) {
+            result.ok = false
+            result.issues = [...result.issues, { tool: 'service', level: 'error' as const, message: DISAGREES(found.faults, h.at) }]
+          }
+          if (found.unknown.length) result.hints = [...(result.hints ?? []), `the service's own description (${h.at}) has no ${found.unknown.slice(0, 5).join(', ')}. That is right for a sign-in address, which descriptions leave out. For any other, check the path against the reference page: the stand-in answers whatever path the connector calls`]
+        }
+      }
       // What each connector was when the trial began: the gate installs the app only beside the same.
       const beside = await Promise.all(others.map(async w => ({ dir: w.dir, fingerprint: await bundleFingerprint(w.dir) })))
       if (args.evaluator === true) {
@@ -841,17 +889,18 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const wroteAt = Date.now()
         if ('problem' in written) return plainJson(refuse(`not trialled: the evaluator's journeys could not be written: ${written.problem}. That is the evaluator's answer, not your app or your plan: run this trial again, which asks it afresh, and change nothing for it. Only if it fails again naming the plan's own wording, ask the user whether to reword that example`)) as never
         let n = 0
+        const unread = await blind()
         // One journey as an app trial of a folder: the builder's own, or a broken copy of it. A sample file a step names is the folder's own.
         const journeyTrial = (folder: string, own: boolean) => async (journey: Journey): Promise<JourneyRun> => {
           let at: string | undefined
           const r = await runTrial({
-            dir: folder, dsh, kind: 'app', task: '', screen: journey.steps.map(s => s.action === 'upload' && s.file && !isAbsolute(s.file) ? { ...s, file: resolve(folder, s.file) } : s), with: others, checkListeners: true, resolveKey, sandbox, signal: exec.signal,
+            dir: folder, dsh, kind: 'app', task: '', screen: journey.steps.map(s => s.action === 'upload' && s.file && !isAbsolute(s.file) ? { ...s, file: resolve(folder, s.file) } : s), with: others, checkListeners: true, ...(own ? { tap } : {}), resolveKey, sandbox, signal: exec.signal,
             ...(settings ? { settings } : {}), ...(running ? { sourceProfileDir: running } : {}),
             ...(own ? { screensDir: screensDir(sid, dir) } : {}), ...(own && evidence ? { evidenceDir: (at = join(evidence, `journey-${++n}`)) } : {}),
             ...(bundle.screen?.controls.length ? { contract: bundle.screen.controls } : {}),
           })
           const steps = (r.screen ?? []).map(x => ({ step: x.step, ok: x.ok, ...(x.detail ? { detail: x.detail } : {}), ...(x.note ? { note: x.note } : {}) }))
-          const picture = at && existsSync(join(at, 'screen.png')) ? join(at, 'screen.png') : undefined
+          const picture = at && !unread && existsSync(join(at, 'screen.png')) ? join(at, 'screen.png') : undefined
           return { ok: r.ok, steps, ...(picture ? { picture } : {}), ...(r.loaded ? {} : { unloadable: true }), ...(r.ok ? {} : { why: r.setupError ?? (r.loaded ? trialWhy(r) : `the app did not load: ${r.loadFailures.join('; ')}`) }) }
         }
         // A journey that fails for a reason of its own is written again once, then set aside: never counted against the app (evaluator.ts).
@@ -885,6 +934,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const timing = { writeMs: wroteAt - started, journeysMs: ranAt - wroteAt, ...(kills ? { copiesMs: Date.now() - ranAt } : {}) }
         const counts = { journeys: run.journeys, passed: run.passed, plan: journeys.plan, timing, given, answered: run.answered, ...(aside ? { aside } : {}), ...(run.failures.length ? { failed: run.failures.map(f => f.held ? 'held' : f.example), stops: Object.fromEntries(run.failures.filter(f => !f.held && f.step).map(f => [f.example, f.step!])) } : {}), ...(run.notRun ? { notRun: run.notRun } : {}), ...(kills ? { kills: killCounts(kills) } : {}) }
         const result: TrialResult = { ok: evaluatorPassed(run) && unchanged, loaded: !run.unloadable, loadFailures: [], completed: true, finalReason: 'evaluator', toolsCalled: [], bundleTools: [], issues: [], durationMs: Date.now() - started, evaluator: { text: `${evaluatorText(run)}${kills ? `\n${killsText(kills, { what: 'app', checks: 'journeys', proves: false })}` : ''}${owed.length ? `\nNo journey covers ${owed.join(', ')}, so this run does not count for it. Show it with a trial of your own that names it in \`examples\`: for an example the user asks for in the chat, kind "task" with the task, \`expect_tool\` and \`expect_text\`.` : ''}`, ...counts }, sandbox: { on: sandbox }, ...(evidence ? { evidence } : {}) }
+        againstService(result)
         if (!unchanged) result.setupError = 'the bundle\'s files changed while the trial ran, so the result is of neither version: run it again once the folder is still'
         if (evidence) await mkdir(evidence, { recursive: true }).then(() => writeFile(join(evidence, 'summary.json'), `${JSON.stringify({ kind: 'evaluator', ok: result.ok, ...counts, failures: run.failures, faults: run.faults, ...(kills ? { missed: kills.missed } : {}), sandbox: result.sandbox }, null, 2)}\n`)).catch(() => undefined)
         const settingNames = Object.keys(settings ?? {})
@@ -1001,8 +1051,8 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       if (dead) throw new Error(`\`settings\` gives ${dead}: port 0 is not an address anything listens on, so every call would fail. Start a local stand-in on a real port and pass that address, or leave the address out and trial a behaviour that needs no service (such as the error for a missing credential).`)
       // The answer's text is the model's; so is a screen that an app's own model call filled.
       const modelJudged = kind !== 'boot' && (Boolean(args.expect_text?.trim()) || (kind === 'app' && (args.screen ?? []).some(s => s?.action === 'expect') && usesModel(await bundleSources(dir))))
-      const result = await runTrial({
-        dir, task: args.task ?? '', expectTool: args.expect_tool, expectText: args.expect_text, kind, dsh, workFiles, ...(trialSettings ? { settings: trialSettings } : {}), ...(secrets.length ? { secrets } : {}), checkListeners: true,
+      const asked: TrialOptions = {
+        dir, task: args.task ?? '', expectTool: args.expect_tool, expectText: args.expect_text, ...(refusal ? { expectError: refusal } : {}), kind, dsh, workFiles, ...(trialSettings ? { settings: trialSettings } : {}), ...(secrets.length ? { secrets } : {}), checkListeners: true,
         ...(args.profile === 'web' ? { profile: 'web' as const } : {}),
         ...(others.length ? { with: others } : {}),
         ...(kind === 'app' ? { screensDir: screensDir(sid, dir) } : {}),
@@ -1014,18 +1064,23 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         resolveKey,
         // A pass that rests on what a model wrote must repeat (trial.ts, repeats). Never a call on the user's own account.
         ...(modelJudged && !realNames.length ? { repeats: MODEL_JUDGED_RUNS } : {}),
+        ...(realNames.length ? {} : { tap }),
         // In the sandbox (sandbox.ts) unless the user turned it off. The service's own hosts are opened only for a call the user agreed to.
         sandbox,
         ...(realNames.length ? { sandboxHosts: (plan?.bundles ?? []).flatMap(b => serviceBases(b.brief)).map(a => new URL(a).hostname) } : {}),
         evidenceDir: entry ? join(entry.dir, String(entry.n)) : undefined, signal: exec.signal,
         ...(running ? { sourceProfileDir: running } : {}),
-      })
+      }
+      const result = await runTrial(asked)
+      if (result.shots?.length && await blind()) result.blind = true
       // What the tools returned is for the host's own checks; the agent has the tools' results already.
       delete result.toolResults
-      if (logPath && result.ok) {
-        const whole = await readFile(logPath).catch(() => undefined)
+      if (!realNames.length) againstService(result)
+      if ((logPath || heard.length || citedSent.length) && result.ok) {
+        const whole = logPath ? await readFile(logPath).catch(() => undefined) : undefined
         // A log shorter than it was has been started again: all of it is new.
-        const added = whole ? whole.subarray(whole.length < logBefore ? 0 : logBefore).toString('utf8') : ''
+        const logged = whole ? whole.subarray(whole.length < logBefore ? 0 : logBefore).toString('utf8') : ''
+        const added = [logged, ...heard.map(e => `${e.method} ${e.url}\n${e.body}\nsha256 ${e.sha256}`)].join('\n')
         // A value that names a file is looked for by the digest of its bytes.
         const digests: Record<string, string | undefined> = {}
         for (const f of new Set(citedSent.flatMap(e => e.sent ?? []).map(sentFile).filter((f): f is string => f !== undefined))) {
@@ -1033,31 +1088,51 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
           digests[f] = bytes ? createHash('sha256').update(bytes).digest('hex') : undefined
         }
         const missing = sentMissing(citedSent, added, digests)
-        const say = (v: string) => { const f = sentFile(v); return f === undefined ? `"${v}"` : digests[f] ? `the file ${f} (the log holds no sha256 ${digests[f]}: the stand-in must log the SHA-256 of each file or body it receives, and the bytes must reach it unchanged)` : `the file ${f} (no such file in the bundle's folder)` }
-        const wrongPlace = misplaced((sid ? await readRecord(sid) : undefined)?.tools.flatMap(t => t.inAddress ?? []) ?? [], added)
+        const say = (v: string) => { const f = sentFile(v); return f === undefined ? `"${v}"` : digests[f] ? `the file ${f} (no body was the file's bytes, and the log holds no sha256 ${digests[f]}: the bytes must reach the service unchanged; a stand-in that is sent the file as one part of a body logs that part's SHA-256 in \`service_log\`)` : `the file ${f} (no such file in the bundle's folder)` }
+        // Without a description, the examples of the pages read are what a request is held to.
+        const wrongPlace = described.length ? [] : misplaced((sid ? await readRecord(sid) : undefined)?.tools.flatMap(t => t.inAddress ?? []) ?? [], [logged, ...heard.map(e => JSON.stringify({ method: e.method, url: e.url, body: e.body }))].join('\n'))
         if (wrongPlace.length) {
           result.ok = false
           result.issues = [...result.issues, { tool: 'service_log', level: 'error' as const, message: MISPLACED(wrongPlace) }]
         }
-        if (citedSent.length && (!whole || missing.length)) {
+        if (citedSent.length && missing.length) {
           result.ok = false
-          result.issues = [...result.issues, { tool: 'service_log', level: 'error' as const, message: !whole
-            ? `the service's log ${logPath} does not exist: the stand-in must append each request it receives to it (method, address, body)`
-            : `the service did not receive what the plan's examples say it must (${added.length} bytes were added to ${logPath} during the trial): ${missing.map(m => `${m.id}: ${m.missing.map(say).join(', ')}`).join('; ')}. The screen or the answer looked right, and the value never reached the service: find where it is dropped between the form or tool and the connector's request, and send it` }]
+          result.issues = [...result.issues, { tool: 'service_log', level: 'error' as const, message: !heard.length && !logged
+            ? `the plan's examples say what the service must receive, and no request was seen. Give the stand-in's address (http://127.0.0.1:<port>) in \`settings\`, where the host records what is sent to it${logPath ? `; ${logPath} ${whole ? 'had nothing added to it' : 'does not exist'}` : ', or the file it logs requests to in `service_log`'}`
+            : `the service did not receive what the plan's examples say it must: ${missing.map(m => `${m.id}: ${m.missing.map(say).join(', ')}`).join('; ')}. The screen or the answer looked right, and the value never reached the service: find where it is dropped between the form or tool and the connector's request, and send it` }]
         }
       }
       // The fingerprint is of the bundle as trialled: the install gate (gate.ts) needs it unchanged.
       const unchanged = (await bundleFingerprint(dir)) === fingerprint
       if (unchanged) result.fingerprint = fingerprint
+      // What this trial cannot show against a stand-in, the host finds out by running it again on what it recorded (rerun.ts).
+      let limit: LimitRun | undefined, copies: CopyRuns | undefined
+      const before = earlier.filter(t => t.fingerprint === fingerprint && t.limit)
+      const connector = planned?.role === 'connector'
+      const again = before.length === 0 || (connector && before.length < COPY_ROUNDS && !before.some(t => t.copies?.caught))
+      if (result.ok && unchanged && again && !realNames.length && !refusal && !isTwin(dir) && !others.length && limitAt(heard) !== undefined && !exec.signal?.aborted) {
+        const { evidenceDir: _e, screensDir: _s, repeats: _r, ...same } = asked
+        const recorded = heard.filter(e => (e.run ?? 1) === 1)
+        limit = await limitRun(recorded, replay => runTrial({ ...same, tap: { replay } }))
+        if (limit.result === 'fault') {
+          result.ok = false
+          result.issues = [...result.issues, { tool: 'service', level: 'error' as const, message: NOT_WAITED(limit) }]
+        } else if (connector && limit.exact) {
+          copies = await copyRuns(recorded, mutantsOf(await sourceFiles(dir), COPIES), (m, replay) => onMutant(dir, m, copy => runTrial({ ...same, dir: copy, tap: { replay } })))
+          result.hints = [...(result.hints ?? []), copies.caught
+            ? `the host broke this connector itself (${copies.caught}) and the same trial failed on the copy, so the trial can fail: the checklist needs no broken copy of yours. In the library entry, this trial's \`evidence\` item has \`broken_copy: host\` in place of \`twin\``
+            : `the host broke this connector ${copies.tried} way${copies.tried === 1 ? '' : 's'}, and the same trial failed on no copy${copies.passed.length ? ` (it passed with: ${copies.passed.join('; ')})` : ''}. Give the trial an \`expect_text\` only the whole behaviour gives, such as a value from the last page, and run it again; else make a broken copy yourself (\`SKILL.md\`, *Broken twin*)`]
+        }
+      }
       const bar = trialBar(kind, args)
       const why = result.ok && unchanged ? '' : result.ok ? 'the bundle changed while the trial ran' : trialWhy(result)
       // The bundle's own tools that returned in this trial: the gate needs each declared tool in a passing one.
       // `toolsSucceeded` holds only calls whose result came back complete: a throw, output the tool's
       // schema or render refuses, and a result dsh cannot carry ("not lossless JSON") are all errors.
-      const toolsReturned = (result.toolsSucceeded ?? []).filter(t => result.bundleTools.includes(t) || t.startsWith('mcp__'))
+      const toolsReturned = refusal ? [] : (result.toolsSucceeded ?? []).filter(t => result.bundleTools.includes(t) || t.startsWith('mcp__'))
       // A mode trial given a task ran it in the mode, so its tool results count as a task trial's do.
       const ranTask = kind === 'task' || ((kind === 'mode' || kind === 'app') && Boolean(args.task?.trim()))
-      const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok && unchanged, folder: result.evidence ?? '', kind, fingerprint, ...bar, ...(beside.length ? { with: beside } : {}), ...(cited.length ? { examples: cited } : {}), ...(ranTask ? { toolsReturned } : {}), ...(settings && Object.keys(settings).length ? { settings: Object.keys(settings) } : {}), ...(realNames.length ? { real: realNames } : {}), ...(why ? { why } : {}) }
+      const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok && unchanged, folder: result.evidence ?? '', kind, fingerprint, ...bar, ...(beside.length ? { with: beside } : {}), ...(cited.length ? { examples: cited } : {}), ...(ranTask ? { toolsReturned } : {}), ...(settings && Object.keys(settings).length ? { settings: Object.keys(settings) } : {}), ...(realNames.length ? { real: realNames } : {}), ...(limit ? { limit: limit.result } : {}), ...(copies ? { copies: { tried: copies.tried, ...(copies.caught ? { caught: copies.caught } : {}) } } : {}), ...(why ? { why } : {}) }
       await addTrial(exec, noted)
       // A passing trial leaves a receipt under the bundle's fingerprint, outside the session's own folder (evidence.ts).
       if (noted.ok && sid) await writeReceipt(fingerprint, { session: sid, ...(result.passes ? { passes: result.passes } : {}), ...(trialNumber(noted) !== undefined ? { trial: trialNumber(noted)! } : {}), at: noted.at, ...(dshVersion() ? { dsh: dshVersion()! } : {}), kind, ...(args.task?.trim() ? { task: args.task.trim() } : {}), ...(args.expect_tool ? { expectTool: args.expect_tool } : {}), ...(args.expect_text?.trim() ? { expectText: args.expect_text.trim() } : {}), ...(args.require_tools?.length ? { requireTools: args.require_tools } : {}), ...(args.forbid_tools?.length ? { forbidTools: args.forbid_tools } : {}), ...(cited.length ? { examples: cited } : {}), ...(noted.settings ? { settings: noted.settings } : {}), ...(realNames.length ? { real: realNames } : {}), ...(beside.length ? { with: beside } : {}), ...(ranTask ? { toolsReturned } : {}) })

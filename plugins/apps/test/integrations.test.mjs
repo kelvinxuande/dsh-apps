@@ -64,7 +64,7 @@ test('an integration\'s code or page is told apart from the service\'s own refer
 test('a brief part an integration alone covers is refused until the service\'s reference covers it too', () => {
   const PIECE = 'https://raw.githubusercontent.com/activepieces/activepieces/abc/packages/pieces/community/hubspot/src/lib/auth.ts'
   const DOCS = 'https://developers.hubspot.com/docs/api/crm/contacts'
-  const brief = { service: 'POST /crm/v3/objects/contacts', auth: 'A private app token as Bearer', limits: 'None found: assumed 100 a second', sources: [{ at: DOCS, covers: ['service'] }, { at: PIECE, covers: ['auth', 'limits'] }] }
+  const brief = { service: 'POST /crm/v3/objects/contacts', auth: 'A private app token as Bearer', spec: 'None found: looked in the docs, their llms.txt and GitHub', limits: 'None found: assumed 100 a second', sources: [{ at: DOCS, covers: ['service'] }, { at: PIECE, covers: ['auth', 'limits'] }] }
   const gaps = briefGaps(brief)
   assert.equal(gaps.length, 1, gaps.join('; '))
   assert.match(gaps[0], /a page of the service's own reference that covers `auth`: an integration's code/)

@@ -7,11 +7,11 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FAIL_LIMIT, FOR_USER_OPEN, failedSinceUser, backing, BRIEF_CLOSE, BRIEF_OPEN, briefBlock, briefGaps, checklist, entryWithBrief, planForUser, quotesUser, renderPlan, unshownAsks, ordered, scaffoldKind, screenFromArgs, screenGaps, screenLines, sourcesRead, trialKind } from '../lib/plan.js'
+import { FAIL_LIMIT, FOR_USER_OPEN, failedSinceUser, backing, callsService, BRIEF_CLOSE, BRIEF_OPEN, briefBlock, briefGaps, checklist, entryWithBrief, planForUser, quotesUser, renderPlan, unshownAsks, ordered, scaffoldKind, screenFromArgs, screenGaps, screenLines, sourcesRead, trialKind } from '../lib/plan.js'
 import { emptyRecord } from '../lib/runs.js'
 
 const DOCS = 'https://developers.hubspot.com/docs/api/crm/contacts'
-const BRIEF = { service: 'HubSpot CRM: create a contact, find one by email', auth: 'a private app token as a Bearer header (setting `token`)', limits: '100 requests in 10 s', standIn: 'POST /crm/v3/objects/contacts answers 201 with an id, and 401 for a wrong token', sources: [{ at: DOCS, covers: ['service', 'limits'] }, { at: 'connectors/hubspot.md', covers: ['auth'] }] }
+const BRIEF = { service: 'HubSpot CRM: create a contact, find one by email', auth: 'a private app token as a Bearer header (setting `token`)', limits: '100 requests in 10 s', spec: 'None found: looked in the docs, their llms.txt and GitHub', standIn: 'POST /crm/v3/objects/contacts answers 201 with an id, and 401 for a wrong token', sources: [{ at: DOCS, covers: ['service', 'limits'] }, { at: 'connectors/hubspot.md', covers: ['auth'] }] }
 const PLAN = {
   at: '', next: 3, summary: 'A panel that saves a lead to HubSpot.',
   bundles: [{ name: 'leads', role: 'app', build: true }, { name: 'hubspot', role: 'connector', build: true, brief: BRIEF, needs: ['a HubSpot private app token (setting `token`)'] }, { name: 'whatsapp', role: 'connector', build: false }],
@@ -32,7 +32,7 @@ test('the checklist has the same stages for every build, connectors before the a
     'hubspot (connector): started with apps_scaffold kind "tool" in ./hubspot',
     'hubspot: apps_trial kind "task" passed on it as it is now',
     'hubspot: that trial ran against a stand-in for the service, its address and a test credential given in `settings`',
-    'hubspot: the same trial (the same task, expect_tool and expect_text) failed on a broken copy in ./hubspot-twin, before the install',
+    'hubspot: a trial of it was shown to fail on a broken copy. The host makes the copies itself when a trial against the stand-in passes: nothing to do unless its result says none failed',
     'hubspot: installed with plugin_manager',
     'whatsapp (connector): reused as built, not rebuilt; installed in this Harness',
     'leads (app): started with apps_scaffold kind "app" in ./leads',
@@ -51,7 +51,12 @@ test('the checklist has the same stages for every build, connectors before the a
   // with a library, the checklist names each bundle's place in it
   const inLibrary = await checklist(PLAN, emptyRecord('s', 'apps'), { ...facts(), folder: b => `/library/${b.role}s/${b.name}` })
   assert.equal(inLibrary[2].text, 'hubspot (connector): started with apps_scaffold kind "tool" in /library/connectors/hubspot')
-  assert.equal(inLibrary[5].text, 'hubspot: the same trial (the same task, expect_tool and expect_text) failed on a broken copy in /library/connectors/hubspot-twin, before the install')
+  // once a trial passed and no copy of the host's failed it, the copy is the builder's to make
+  const passing = { at: '1', dir: '/w/hubspot', ok: true, folder: '', kind: 'task', fingerprint: 'f0' }
+  const twinItem = async trial => (await checklist(PLAN, { ...emptyRecord('s', 'apps'), cwd: '/w', trials: [trial] }, { ...facts(), folder: b => `/library/${b.role}s/${b.name}` })).find(i => /broken copy/.test(i.text))
+  assert.deepEqual([(await twinItem(passing)).text, (await twinItem(passing)).done], ['hubspot: the same trial (the same task, expect_tool and expect_text) failed on a broken copy in /library/connectors/hubspot-twin, before the install', false])
+  assert.equal((await twinItem({ ...passing, copies: { tried: 3 } })).done, false)
+  assert.equal((await twinItem({ ...passing, copies: { tried: 2, caught: 'a loop stops after its first pass' } })).done, true)
   assert.equal(inLibrary[7].text, 'whatsapp (connector): reused as built, not rebuilt; installed in this Harness from /library/connectors/whatsapp')
   assert.deepEqual(ordered(PLAN.bundles).map(b => b.name), ['hubspot', 'whatsapp', 'leads'])
 })
@@ -135,11 +140,14 @@ test('research is ticked when service and auth each come from a source read in t
 
 test('a brief needs its service, its auth, and a source for each', () => {
   assert.deepEqual(briefGaps(undefined), ['a `brief`'])
-  assert.deepEqual(briefGaps({ service: ' ', auth: 'x', sources: [] }), ['`service`', 'at least one of `sources`'])
+  assert.deepEqual(briefGaps({ service: ' ', auth: 'x', spec: 'None found: looked in the docs, their llms.txt and GitHub', sources: [] }), ['`service`', 'at least one of `sources`'])
   assert.match(briefGaps({ ...BRIEF, sources: [{ at: DOCS, covers: [] }] }).join(), /`covers` for each source/)
   assert.deepEqual(briefGaps({ ...BRIEF, sources: [{ at: DOCS, covers: ['service', 'limits', 'stand_in'] }] }), ['a source that covers `auth`'])
   assert.deepEqual(briefGaps(BRIEF).map(g => g.split(' (')[0]), ['a source that covers `stand_in`'])
   assert.deepEqual(briefGaps({ ...BRIEF, standIn: undefined }), [])
+  // the service's own description: its address, or where it was looked for
+  for (const spec of [undefined, 'None found', 'http://x.example/openapi.json', 'the docs']) assert.match(briefGaps({ ...BRIEF, standIn: undefined, spec }).join(), /^`spec`: the https address/, String(spec))
+  assert.deepEqual(briefGaps({ ...BRIEF, standIn: undefined, spec: 'https://x.example/openapi.json' }), [])
 })
 
 test('an agreed brief is kept in the connector\'s entry, and only the brief is touched', () => {
@@ -222,6 +230,7 @@ test('the plan is shown in one fixed form, with what comes next', async () => {
     '      auth: a private app token as a Bearer header (setting `token`) [source named, not read in this session]',
     '      limits: 100 requests in 10 s [source read]',
     '      stand-in: POST /crm/v3/objects/contacts answers 201 with an id, and 401 for a wrong token [no source: from memory]',
+    '      description: None found: looked in the docs, their llms.txt and GitHub',
     '      sources: https://developers.hubspot.com/docs/api/crm/contacts (service, limits; read); connectors/hubspot.md (auth; not read)',
     '      needed from the user: a HubSpot private app token (setting `token`)',
     '  - whatsapp: connector, reused as built',
@@ -398,9 +407,9 @@ test('a service\'s own API address is not a source, and every part written says 
   assert.deepEqual(backing(live, [fetched(api)]).read, [])
   assert.match(briefGaps(live).join('; '), /a page about the service in place of https:\/\/api\.hubapi\.com\/crm\/v3\/objects\/contacts, which is the service's own API address/)
   // a part beyond service and auth with no source is a gap; covered, or said not to be documented, it is not
-  const bare = { service: 's', auth: 'a', standIn: 'a server', webhook: 'none', sources: [{ at: docs, covers: ['service', 'auth'] }] }
+  const bare = { service: 's', auth: 'a', spec: 'None found: looked in the docs, their llms.txt and GitHub', standIn: 'a server', webhook: 'none', sources: [{ at: docs, covers: ['service', 'auth'] }] }
   assert.deepEqual(briefGaps(bare).map(g => g.split(' (')[0]), ['a source that covers `webhook`', 'a source that covers `stand_in`'])
-  const whole = { service: 's', auth: 'a', standIn: 'a server', webhook: 'None found: the build needs none', sources: [{ at: docs, covers: ['service', 'auth', 'stand_in'] }] }
+  const whole = { service: 's', auth: 'a', spec: 'None found: looked in the docs, their llms.txt and GitHub', standIn: 'a server', webhook: 'None found: the build needs none', sources: [{ at: docs, covers: ['service', 'auth', 'stand_in'] }] }
   assert.deepEqual(briefGaps(whole), [])
   // the stand-in is never "none found": the reference page says what the service answers
   assert.match(briefGaps({ ...whole, standIn: 'None found: I will make one up', sources: [{ at: docs, covers: ['service', 'auth'] }] }).join(), /a source that covers `stand_in` \(the reference page of each operation/)
@@ -702,4 +711,16 @@ test('apps_plan holds back an app\'s plan with no example of its screen, and tak
     assert.equal((await plan({ approved: true })).plan.approved, true)
     assert.ok((await (await run('off'))(first)).summary.includes(FOR_USER_OPEN), 'with the evaluator off nothing is asked')
   } finally { if (was === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = was; await rm(home, { recursive: true, force: true }) }
+})
+
+test('an app that calls a service itself is asked for the brief a connector has', () => {
+  const app = { name: 'desk', role: 'app', build: true }
+  const why = (plan, asked = []) => callsService(plan.bundles[0], plan, asked)
+  assert.match(why({ bundles: [app], needs: ['a Stripe secret key, or an API key for a sandbox'] }), /API key/)
+  assert.match(why({ bundles: [{ ...app, needs: ['a Google OAuth access token'] }] }), /access token/)
+  assert.match(why({ bundles: [app] }, ['Show what https://hn.algolia.com/api lists']), /hn\.algolia\.com/)
+  assert.equal(why({ bundles: [app], needs: ['three sample leads'] }), undefined)
+  assert.equal(why({ bundles: [app], needs: ['an API key'], summary: 'It calls no outside service.' }), undefined)
+  assert.equal(why({ bundles: [{ ...app, brief: BRIEF }], needs: ['an API key'] }), undefined)
+  assert.equal(why({ bundles: [app, { name: 'crm', role: 'connector', build: false }], needs: ['an API key'] }), undefined, 'the connector holds what was found out')
 })

@@ -27,6 +27,7 @@ import { JS_TAG, run } from './check.js'
 import { connectionError, declaredToolNames, isTool, lintSchema, listenerPortSettings, loadFailureLines, scanDescription, NOTHING_LISTENING, type Issue, type ToolSchema } from './lint.js'
 import { profileDir, redact } from './runtime.js'
 import { startWebProfile, type WebProfile } from './web.js'
+import { localOrigins, openTap, swapped, type Exchange, type Replay, type Tap } from './tap.js'
 import { CONTRACT_STEP, describeStep, driveScreen, findChrome, NO_CHROME, openAppSteps, stepsProblem, type ScreenResult, type ScreenStep } from './screen.js'
 import { onAppsPage, writeAppsPageBundle } from './apps-page.js'
 import type { KillCount } from './runs.js'
@@ -38,6 +39,8 @@ export interface TrialOptions {
   expectTool?: string
   /** Text the final answer should contain (case-insensitive). */
   expectText?: string
+  /** For a trial of a refusal: a call of expectTool must fail with an error that holds this text. No call of it need return. */
+  expectError?: string
   /** Model route; defaults to the profile's default model. */
   provider?: string
   model?: string
@@ -122,6 +125,14 @@ export interface TrialOptions {
   repeats?: number
   /** Kind 'app': a folder for pictures of the screen as the steps left it (screen.ts SHOTS), for the builder to look at. */
   screensDir?: string
+  /**
+   * Put a tap (tap.ts) in place of each address of this machine that `settings` and those of `with`
+   * name and something answers at: `keep` is told of every request and its answer. With `replay` the
+   * answers come from an earlier run's, and the stand-in is not called.
+   */
+  tap?: { keep?: (e: Exchange) => void; replay?: Replay }
+  /** With `sandbox`: ports of this machine the trial may reach beside those its settings name. */
+  sandboxPorts?: number[]
   /** With `sandbox`: the service's own hosts, in a trial the user agreed may call it. Such a trial holds their credential, so it is given these in place of the package registries (sandbox.ts, trialHosts). */
   sandboxHosts?: string[]
 }
@@ -147,6 +158,10 @@ export interface TrialResult {
   expectTool?: string
   /** Whether expectTool was called and at least one of its calls returned without error. */
   expectToolCalled?: boolean
+  /** No model of the Harness reads pictures (tools.ts). */
+  blind?: boolean
+  /** With expectError: whether a call of expectTool failed with that text. */
+  expectErrorShown?: boolean
   /** With expectBundleTool: whether any of the bundle's tools was called. */
   bundleToolCalled?: boolean
   /** Every tool name the model saw (for building a baseline). */
@@ -316,6 +331,9 @@ export function holdsText(answer: string, expected: string): boolean {
   if (want.length >= 4) return answer.toLowerCase().includes(want)
   return new RegExp(`(?<![\\p{L}\\p{N}])${want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(answer)
 }
+
+/** Whether a call of a tool failed, saying the text a trial of a refusal expects. */
+export const errorShown = (errors: readonly { tool: string; message: string }[] | undefined, tool: string, text: string): boolean => (errors ?? []).some(e => isTool(e.tool, tool) && holdsText(e.message, text))
 
 /** Judge a headless run from its --json events and stderr. Pure. */
 export function judgeRun(eventsText: string, stderr: string, expect: { tool?: string; text?: string }) {
@@ -497,7 +515,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
     // Only a pass is run again: a failure is a failure, and a broken twin fails on its first run.
     for (let n = 2; n <= of && result.ok && !options.signal?.aborted; n++) {
       const again: { box?: TrialSandbox } = {}
-      const next = await trialIn({ ...options, ...(options.evidenceDir ? { evidenceDir: join(options.evidenceDir, `run-${n}`) } : {}) }, again)
+      const next = await trialIn({ ...options, ...(options.tap?.keep ? { tap: { ...options.tap, keep: (e: Exchange) => options.tap!.keep!({ ...e, run: n }) } } : {}), ...(options.evidenceDir ? { evidenceDir: join(options.evidenceDir, `run-${n}`) } : {}) }, again)
       for (const h of again.box?.refused() ?? []) refusedHosts.add(h)
       if (next.ok) { passed++; continue }
       // What failed is what the caller reads; the trial's folder stays the first run's.
@@ -518,7 +536,29 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
 }
 const REFUSED_HOSTS = (hosts: string[], real: boolean) => `the trial's sandbox refused calls to ${hosts.join(', ')}. A trial ${real ? 'that holds the user\'s credential reaches its model route, the service host the plan\'s brief names and the ports of this machine its \`settings\` name, and nothing else: no package registry, so what it needs must be installed in the bundle before the trial' : 'reaches its model route, the package registries and the ports of this machine its \`settings\` name, and nothing else'}. If the bundle was calling its service, give it a stand-in on this machine through \`settings\`; the service itself is called only in a trial the user agreed to (\`real\`), at the address the plan's brief names.`
 
+/** One run of a trial, with its taps in place when it has any. The caller reads the stand-in's own addresses, never a tap's. */
 async function trialIn(options: TrialOptions, used: { box?: TrialSandbox }): Promise<TrialResult> {
+  if (!options.tap) return trialRun(options, used)
+  const { replay } = options.tap
+  const named = localOrigins([options.settings, (options.with ?? []).map(w => w.settings)])
+  const origins: string[] = []
+  // An address nothing answers at is left as it is, so the bundle meets the same refused connection.
+  for (const o of named) if (replay ? replay.exchanges.some(e => e.origin === o) : await accepts(Number(new URL(o).port))) origins.push(o)
+  const taps: Tap[] = []
+  try {
+    for (const o of origins) taps.push(await openTap(o, options.tap))
+    const to = taps.map(t => [t.origin, t.url] as const)
+    const result = await trialRun({
+      ...options,
+      ...(options.settings ? { settings: swapped(options.settings, to) } : {}), ...(options.with ? { with: options.with.map(w => ({ ...w, ...(w.settings ? { settings: swapped(w.settings, to) } : {}) })) } : {}),
+      task: swapped(options.task, to), ...(options.expectText ? { expectText: swapped(options.expectText, to) } : {}), ...(options.screen ? { screen: options.screen.map(s => swapped(s, to)) } : {}),
+      sandboxPorts: [...(options.sandboxPorts ?? []), ...localPorts(origins)],
+    }, used)
+    return swapped(result, taps.map(t => [t.url, t.origin] as const))
+  } finally { await Promise.all(taps.map(t => t.close())) }
+}
+
+async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Promise<TrialResult> {
   const started = Date.now()
   const dir = resolve(options.dir)
   const base = await mkdtemp(join(tmpdir(), 'apps-trial-'))
@@ -611,7 +651,7 @@ async function trialIn(options: TrialOptions, used: { box?: TrialSandbox }): Pro
     let dsh = options.dsh
     let runEnv = env
     if (options.sandbox) {
-      used.box = await startSandbox({ dsh: options.dsh, base, read: [base, dir, ...others.map(w => w.dir)], hosts: trialHosts(routeHosts(rows), options.sandboxHosts), ports: [...localPorts(rows, otherRows, trialRows), ...listeners.map(l => l.port)], env })
+      used.box = await startSandbox({ dsh: options.dsh, base, read: [base, dir, ...others.map(w => w.dir)], hosts: trialHosts(routeHosts(rows), options.sandboxHosts), ports: [...localPorts(rows, otherRows, trialRows), ...(options.sandboxPorts ?? []), ...listeners.map(l => l.port)], env })
       dsh = used.box.dsh
       runEnv = { ...used.box.env, DSH_HOME: home, ...keys }
     }
@@ -702,9 +742,13 @@ async function trialIn(options: TrialOptions, used: { box?: TrialSandbox }): Pro
     }
 
     const bundleToolCalled = options.expectBundleTool ? judged.toolsSucceeded.some(t => bundleTools.some(b => b.name === t)) : undefined
-    const ok = judged.loaded && judged.completed && judged.expectToolCalled !== false && judged.expectTextFound !== false && bundleToolCalled !== false && !issues.some(i => i.level === 'error') && !headless.timedOut && !headless.lingered
+    // The error counts when dsh's own log holds it too, as a result does (unbackedClaims).
+    const logged = options.expectError ? logs.map(l => sessionFacts(l.bytes, l.compressed)).filter(f => f !== undefined) : []
+    const expectErrorShown = options.expectError && options.expectTool ? errorShown(judged.toolErrors, options.expectTool, options.expectError) && (!logged.length || logged.some(f => errorShown(f.toolErrors, options.expectTool!, options.expectError!))) : undefined
+    if (expectErrorShown !== undefined) judged.expectToolCalled = undefined
+    const ok = judged.loaded && judged.completed && expectErrorShown !== false && judged.expectToolCalled !== false && judged.expectTextFound !== false && bundleToolCalled !== false && !issues.some(i => i.level === 'error') && !headless.timedOut && !headless.lingered
     const result: TrialResult = {
-      ok, ...judged, expectTool: options.expectTool, bundleTools: bundleTools.map(t => t.name), issues,
+      ok, ...judged, expectTool: options.expectTool, ...(expectErrorShown !== undefined ? { expectErrorShown } : {}), bundleTools: bundleTools.map(t => t.name), issues,
       ...(bundleToolCalled !== undefined ? { bundleToolCalled } : {}), allTools: header.tools.map(t => t.name),
       model: header.model, durationMs: Date.now() - started, ...(evidence ? { evidence } : {}),
       ...(headless.timedOut ? { setupError: `the task did not finish within ${(options.timeoutMs ?? 300_000) / 1000} s` } : {}),
@@ -860,12 +904,12 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
         const turnProblem = seen.turnError ? (limited ? `the model provider's rate limit ended the session's turn (${seen.turnError}); this says nothing about the plugin, so run the trial again in a few minutes` : `the session's turn ended with an error: ${seen.turnError}.${header ? '' : ' No model request was made, so something that runs for every session failed: check what the bundle registers for all sessions (a system prompt section, a tool, a hook) against the shape dsh expects'}`) : undefined
         const ran: Partial<TrialResult> = facts ? {
           toolsSucceeded: facts.toolsReturned, toolErrors: facts.toolErrors, ...(finalText ? { finalText } : {}),
-          ...(options.expectTool ? { expectTool: options.expectTool, expectToolCalled: facts.toolsReturned.some(x => isTool(x, options.expectTool!)) } : {}),
+          ...(options.expectTool && options.expectError ? { expectTool: options.expectTool, expectErrorShown: errorShown(facts.toolErrors, options.expectTool, options.expectError) } : options.expectTool ? { expectTool: options.expectTool, expectToolCalled: facts.toolsReturned.some(x => isTool(x, options.expectTool!)) } : {}),
           ...(options.expectText ? { expectTextFound: holdsText(finalText ?? '', options.expectText) } : {}),
         } : {}
         // A declared tool the session was never offered did not register (or its plugin did not load).
         if (header && !target) issues.push(...declared.filter(n => !tools.some(x => isTool(x, n))).map(n => ({ tool: n, level: 'error' as const, message: 'declared in the source but never reached the model (not registered, or the plugin did not load)' })))
-        sessionOk = Boolean(header) && !seen.turnError && missingTools.length === 0 && forbiddenTools.length === 0 && (!facts || (facts.turnEnded && ran.expectToolCalled !== false && ran.expectTextFound !== false))
+        sessionOk = Boolean(header) && !seen.turnError && missingTools.length === 0 && forbiddenTools.length === 0 && (!facts || (facts.turnEnded && ran.expectErrorShown !== false && ran.expectToolCalled !== false && ran.expectTextFound !== false))
         part = {
           completed: Boolean(header) && (!facts || facts.turnEnded), finalReason: !header ? 'no model request' : facts ? (facts.turnEnded ? 'task ended' : 'task did not end') : 'mode opened',
           toolsCalled: facts?.toolsCalled ?? [], bundleTools: tools.filter(x => declared.some(n => isTool(x, n))), ...ran, model: header?.config,

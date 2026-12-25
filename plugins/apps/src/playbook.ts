@@ -53,6 +53,7 @@ export function entryProblems(path: string, text: string, index: string): string
     for (const e of evidence) {
       for (const k of ['session', 'trial', 'fingerprint']) if (!filled(e?.[k])) out.push(`evidence without ${k}`)
       const twin = e?.twin as Record<string, unknown> | undefined
+      if (!twin && e?.broken_copy === 'host') continue // the host's own copy, which the run record holds
       if (!twin) out.push('proven without a broken twin')
       else {
         for (const k of ['trial', 'fingerprint', 'broke', 'failed_on']) if (!filled(twin[k])) out.push(`twin without ${k}`)

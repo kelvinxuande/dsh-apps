@@ -4,7 +4,8 @@
  * - A broken twin counts only when the record shows it was the same trial (the same task,
  *   expect_tool and expect_text as the passing one), run after it, and failed on a line that
  *   checks the behaviour: not on a load failure, a failed check, a timeout or a rate limit
- *   (twinProblem). The checklist's twin item (plan.ts) and library reuse both go by it.
+ *   (twinProblem). The host's own broken copy (rerun.ts), noted on the passing trial, stands in
+ *   its place. The checklist's twin item (plan.ts) and library reuse both go by it.
  * - An entry's `evidence` is held to the run record it names (verifyEvidence): the passing
  *   trial and its twin must be in that record, on the fingerprints the entry gives. A record
  *   that is not on this machine proves nothing here, so such a bundle needs a trial. An entry
@@ -21,7 +22,7 @@ import { appsHome } from './runtime.js'
 import { readRecord, runsRoot, writeJson, type KillCount, type RunRecord, type TrialEntry } from './runs.js'
 
 /** One item of an entry's `evidence`, as the entry gives it. */
-export interface Proof { session: string; trial: number; fingerprint: string; twin?: { trial: number; fingerprint: string }; /** The entry's `proven_against`, when it gives one. */ against?: string }
+export interface Proof { session: string; trial: number; fingerprint: string; twin?: { trial: number; fingerprint: string }; /** `broken_copy: host`: the host broke the bundle itself and the trial failed on the copy (rerun.ts). */ hostCopy?: boolean; /** The entry's `proven_against`, when it gives one. */ against?: string }
 
 /** What a record shows a fingerprint was proven against: the real service when a passing trial of it called the service with the user's credential, else a stand-in. */
 export const provenAgainst = (record: Pick<RunRecord, 'trials'>, fingerprint: string): 'real' | 'stand-in' =>
@@ -74,16 +75,16 @@ export function droppedChecks(t: TrialEntry, trials: readonly TrialEntry[]): str
 }
 
 /** What a trial was asked, from the record's own `apps_trial` call: the last one for that folder that began before the trial was noted. */
-function trialCall(record: Pick<RunRecord, 'tools'>, t: Pick<TrialEntry, 'at' | 'dir'>): { task: string; expect_tool: string; expect_text: string } | undefined {
+function trialCall(record: Pick<RunRecord, 'tools'>, t: Pick<TrialEntry, 'at' | 'dir'>): { task: string; expect_tool: string; expect_text: string; expect_error: string } | undefined {
   const call = record.tools.filter(u => u.tool === 'apps_trial' && u.at <= t.at && typeof (u.args as { dir?: unknown } | undefined)?.dir === 'string' && folderName((u.args as { dir: string }).dir) === folderName(t.dir)).at(-1)
   if (!call) return undefined
-  const a = call.args as { task?: unknown; expect_tool?: unknown; expect_text?: unknown }
+  const a = call.args as { task?: unknown; expect_tool?: unknown; expect_text?: unknown; expect_error?: unknown }
   const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
-  return { task: s(a.task), expect_tool: s(a.expect_tool), expect_text: s(a.expect_text) }
+  return { task: s(a.task), expect_tool: s(a.expect_tool), expect_text: s(a.expect_text), expect_error: s(a.expect_error) }
 }
 
 /** The lines of a failed trial that say a check of the behaviour failed. */
-const ASSERTION = /expected text in the answer: NO|returned a result: NO|^✗ screen:|required tools NOT offered|forbidden tools offered|✗ service_log/m
+const ASSERTION = /expected text in the answer: NO|returned a result: NO|^expected error from \S+: NO|^✗ screen:|required tools NOT offered|forbidden tools offered|✗ service/m
 /** A failure that says nothing about the behaviour. */
 const NOT_THE_BEHAVIOUR = /plugin loaded: NO|apps_check fails|did not finish|rate limit|could not run|not trialled/i
 
@@ -98,7 +99,7 @@ export function twinProblem(record: Pick<RunRecord, 'tools'>, pass: TrialEntry, 
   if (!ASSERTION.test(why)) return 'it did not fail on a line that checks the behaviour (expect_tool, expect_text, a screen step, the service\'s log)'
   const asked = trialCall(record, pass), again = trialCall(record, twin)
   if (!asked || !again) return 'the record does not show what the two trials were given'
-  const differs = (['task', 'expect_tool', 'expect_text'] as const).filter(k => asked[k] !== again[k])
+  const differs = (['task', 'expect_tool', 'expect_text', 'expect_error'] as const).filter(k => asked[k] !== again[k])
   if (differs.length) return `it was not the same trial: ${differs.join(', ')} differ${differs.length === 1 ? 's' : ''} from the passing trial's`
   return undefined
 }
@@ -113,6 +114,7 @@ export async function verifyEvidence(proof: Proof, runs = runsRoot()): Promise<s
   if (!pass.ok) return `trial ${proof.trial} of ${proof.session} did not pass`
   if (pass.fingerprint !== proof.fingerprint) return `trial ${proof.trial} of ${proof.session} was of another fingerprint (${pass.fingerprint ?? 'none'})`
   if (proof.against === 'real' && provenAgainst(record, proof.fingerprint) !== 'real') return `its entry says it was proven against the real service, and the record of ${proof.session} shows no passing trial of this fingerprint that called it`
+  if (proof.hostCopy) return pass.copies?.caught ? undefined : `its evidence says the host's broken copy failed trial ${proof.trial}, and the record of ${proof.session} shows no such copy`
   if (!proof.twin) return 'its evidence names no broken twin'
   const twin = find(proof.twin.trial)
   if (!twin) return `the record of ${proof.session} has no trial ${proof.twin.trial} (the twin)`

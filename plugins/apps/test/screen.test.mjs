@@ -245,6 +245,10 @@ test('opening the app is something a user does: once the trial has opened it, st
   assert.match(stepsProblem(reads), /do nothing a user would do/, 'a page nobody opened shows no result')
   assert.equal(stepsProblem(reads, { opened: true }), undefined)
   assert.match(stepsProblem([{ action: 'click', text: 'Refresh' }], { opened: true }), /end without an "expect"/)
+  // A filter set and taken off again shows the first count once more: the steps left it and came back.
+  const back = [{ action: 'expect', text: '9 files' }, { action: 'type', label: 'Name', text: 'plan' }, { action: 'expect', text: '3 files' }, { action: 'type', label: 'Name', text: '' }, { action: 'expect', text: '9 files' }]
+  assert.equal(stepsProblem(back, { opened: true }), undefined)
+  assert.match(stepsProblem([...back.slice(0, 3), back[4]], { opened: true }), /twice/, 'with no act since the other text, it never left')
   // The same text expected twice is on the page the second time: refused before a browser is started.
   assert.match(stepsProblem([{ action: 'expect', text: '20 summaries' }, { action: 'click', text: 'Refresh' }, { action: 'expect', text: '20 summaries' }], { opened: true }), /expect "20 summaries" twice/)
   assert.equal(stepsProblem([{ action: 'expect', text: '20 summaries' }, { action: 'open', path: '/' }, { action: 'click', text: 'Refresh' }, { action: 'expect', text: '20 summaries' }], { opened: true }), undefined, 'a page opened again starts again')

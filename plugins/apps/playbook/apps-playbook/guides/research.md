@@ -1,7 +1,7 @@
 ---
 title: Researching an outside service
 use_when: a connector must be built and its brief is not yet written, or a part of a brief has no source read behind it
-checked: 2026-12-24
+checked: 2026-12-25
 dsh: '>=0.2.2-rc.3 <0.3.0'
 sources:
   - "How `apps_plan` checks a brief, in this plugin's own code and tests (`src/plan.ts`, `test/plan.test.mjs`). Marked [apps-agent]."
@@ -18,7 +18,7 @@ Research here has one product: the brief of a connector, in `apps_plan`'s form, 
 
 1. The connector is in the library, or a pattern here covers the service: open that entry with `read`. Its brief and its `## Do` and `## Don't` are a source; name the entry's path in `sources`. Fetch a page only for what the entry does not say, or what its date makes doubtful. [decided]
 2. Before the service's pages, call `apps_integrations` with the service and the operations the build needs. Where Activepieces or n8n has an integration, read its main file and auth file (and n8n's credential file) with `web_fetch`, and the file of one operation the build needs: working code that calls the service shows which operations exist, the auth header or the OAuth URLs and scopes, and how it pages and waits out a refusal. That tells you which reference pages to read and what to look for there; it is not the brief. Two to four files are enough; an integration that has none is no loss. [integrations] [decided]
-3. The service publishes a machine-readable description (an OpenAPI or Swagger file, a Postman collection): fetch that for `service`, and its reference pages for the rest. It lists every operation with its fields and errors in one read. [decided]
+3. Look for the service's machine-readable description early (*The description*, below): its address goes in `spec`, and where it can be read in parts it answers `service` in one read. [decided]
 4. The documentation's host has an `/llms.txt` (fetch `https://<docs host>/llms.txt` once): it lists the reference pages, often as plain Markdown, with a line on what each holds. Fetch from it only the pages the brief's parts need, rather than finding them through the site's menus. Never fetch `/llms-full.txt`: it is the whole documentation in one file, far more than a brief needs. A miss costs one fetch; go on to 5. [llms] [decided]
 5. Otherwise: the service's own reference pages, one per part, as under *Do*.
 
@@ -49,6 +49,17 @@ Research here has one product: the brief of a connector, in `apps_plan`'s form, 
 - Take an enum's value from the page that lists the enum's values, or from the machine-readable description, not from the prose that names it. A reference generated from the service's own definitions writes the value in capitals where it stands in a sentence (`when format is METADATA`) while the service takes it as the enum lists it (`format=metadata`), on the type's own page beside the operation's. The prose is the nearer of the two, so a value read there is sent in capitals, the stand-in written from the same prose takes it, every trial passes, and the service refuses the first real call. [session]
 - Write an acceptance example only for what the brief says the service does. An example the service cannot give fails every trial. [decided]
 - Note the version or date of the page when it shows one, in the part's own words ("v3", "as of 2026-10"). A later build can then tell whether to read again. [decided]
+
+### The description
+
+`spec` is the https address of the file in which the service describes its own API: an OpenAPI (Swagger) document, a Google discovery document or a GraphQL schema. `apps_plan` fetches it, and every trial holds what the build sends to it. The connector and its stand-in are both written from your reading of the pages, so a misreading passes between them; the description is the one witness that is not yours. [apps-agent]
+
+- Look in this order, three tries in all: a link on the reference's home page ("OpenAPI", "Swagger", "Download the spec"); the documentation's `/llms.txt`; the service's own organisation on GitHub (a repository called `openapi`, `rest-api-description` or `api-specs`, or the schema file of its GraphQL SDK). [decided]
+- A Google API has one at `https://<api>.googleapis.com/$discovery/rest?version=<version>`. [session]
+- Give the address of the file, not of a page about it. For a file on GitHub the address of its page there will do. [apps-agent]
+- Do not read a large description whole: `apps_plan` fetches it by itself. Name it in `sources` only when you read it. [decided]
+- One written by someone else (a client library's author, a directory of APIs) is not the service's own. [decided]
+- When there is none, or `apps_plan` cannot use it, write "None found:" and where you looked. The requests are then held only to the examples of the pages you read. [apps-agent]
 
 ### When to stop
 

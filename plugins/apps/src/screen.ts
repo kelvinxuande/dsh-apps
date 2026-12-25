@@ -144,13 +144,17 @@ export function stepsProblem(steps: readonly ScreenStep[] | undefined, opts: { o
   if (lastAct < 0 && !steps.some(s => s.action === 'expect')) return 'the screen steps check nothing: add an "expect" step that says what the screen must show'
   if (!steps.slice(lastAct + 1).some(s => s.action === 'expect')) return 'the screen steps end without an "expect" after the last click, type or upload: say what the screen must show once the user has acted'
   // The same text expected twice with nothing opened between: the second is on the page already, and the screen refuses it.
-  const seen = new Set<string>()
+  // Unless the steps left it and came back: an act that showed something else, then another act (a filter set and taken off again).
+  // `left`: an act since showed something else. Whether the text is new the second time is then for the screen to tell.
+  const seen = new Map<string, { acted: boolean; left: boolean }>()
   for (const s of steps) {
     if (s.action === 'open') seen.clear()
-    if (s.action !== 'expect' || s.selector) continue
+    if (s.action !== 'expect') { for (const [t, was] of seen) if (was.left) seen.delete(t); else was.acted = true; continue }
+    if (s.selector) continue
     const t = s.text!.trim().toLowerCase()
     if (seen.has(t)) return `the steps expect "${s.text!.trim()}" twice. The second time it is on the page already, so it shows nothing about the step before it and the screen refuses it. Expect text that only that step's result shows (a count or a total that changed, a new line)`
-    seen.add(t)
+    for (const was of seen.values()) if (was.acted) was.left = true
+    seen.set(t, { acted: false, left: false })
   }
   // What the page shows before anyone acts is no result.
   const own = steps.flatMap(s => [s.action === 'click' ? s.text : undefined, s.action !== 'expect' ? s.label : undefined]).filter((t): t is string => Boolean(t?.trim())).map(t => t.toLowerCase())

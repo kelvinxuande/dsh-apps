@@ -140,7 +140,7 @@ export async function listLibrary(root: string, fingerprint: (dir: string) => Pr
           const twin = x?.twin as Record<string, unknown> | undefined
           const n = (v: unknown) => Number.isInteger(Number(v)) && String(v).trim() !== '' ? Number(v) : undefined
           const trial = n(x?.trial), twinTrial = n(twin?.trial)
-          return str(x?.session) && trial !== undefined && x?.fingerprint ? [{ session: str(x.session)!, trial, fingerprint: String(x.fingerprint), ...(twin && twinTrial !== undefined && twin.fingerprint ? { twin: { trial: twinTrial, fingerprint: String(twin.fingerprint) } } : {}) }] : []
+          return str(x?.session) && trial !== undefined && x?.fingerprint ? [{ session: str(x.session)!, trial, fingerprint: String(x.fingerprint), ...(twin && twinTrial !== undefined && twin.fingerprint ? { twin: { trial: twinTrial, fingerprint: String(twin.fingerprint) } } : {}), ...(x.broken_copy === 'host' ? { hostCopy: true } : {}) }] : []
         }),
       })
     }

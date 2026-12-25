@@ -8,7 +8,7 @@ import { scoreDiscover, scorePlan, planLines, shownAsReturned, planShown } from 
 
 const T = n => new Date(Date.UTC(2026, 11, 3, 6, 0, n)).toISOString()
 const call = (n, tool, args, isError) => ({ at: T(n), tool, ...(args ? { args } : {}), ...(isError ? { isError: true } : {}) })
-const BRIEF = { service: 'Create a contact', auth: 'Bearer token in setting `token`', limits: '100 per 10 s', sources: [{ at: 'https://docs.example.com/contacts', covers: ['service', 'limits'] }, { at: 'https://docs.example.com/auth', covers: ['auth'] }] }
+const BRIEF = { service: 'Create a contact', auth: 'Bearer token in setting `token`', spec: 'None found: looked in the docs, their llms.txt and GitHub', limits: '100 per 10 s', sources: [{ at: 'https://docs.example.com/contacts', covers: ['service', 'limits'] }, { at: 'https://docs.example.com/auth', covers: ['auth'] }] }
 const BUNDLES = [{ name: 'crm', role: 'connector', brief: BRIEF }, { name: 'leads', role: 'app', screen: { controls: [{ label: 'Company', kind: 'field' }, { label: 'Add lead', kind: 'button' }], shows: ['1 lead'] } }]
 const EXAMPLES = [1, 2, 3].map(n => ({ input: `in ${n}`, expect: `out ${n}` }))
 const record = (tools, more = {}) => ({ ...emptyRecord('s1', 'apps', T(0)), updatedAt: T(90), tools, ...more })
