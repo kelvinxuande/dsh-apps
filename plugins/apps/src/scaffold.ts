@@ -1004,7 +1004,6 @@ export async function scaffold(o: ScaffoldOptions): Promise<ScaffoldResult> {
   if (o.input && o.kind !== 'app') throw new Error('input is only for kind app')
   if (o.screen && o.kind !== 'app') throw new Error('screen is only for kind app')
   if (o.screen && o.input === 'file') throw new Error('a screen the plan names already says which of its controls take a file: leave `input` out')
-  if (o.screen && !o.screen.controls?.length) throw new Error('the screen the plan names has no controls')
   if (o.forbidTools?.length && o.kind !== 'mode') throw new Error('forbid_tools is only for kind mode')
   if (!/^\d+\.\d+\.\d+/.test(String(o.dshVersion ?? ''))) throw new Error('dshVersion is required: the running dsh\'s version, which pins engines.dsh')
   if (!NAME.test(o.name)) throw new Error('name must be lowercase letters, digits and hyphens, optionally scoped (@local/my-plugin)')

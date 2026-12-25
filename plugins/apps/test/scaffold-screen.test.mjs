@@ -130,8 +130,23 @@ test('a screen is only for an app, and not beside `input`', async () => {
   try {
     await assert.rejects(scaffold({ ...options, kind: 'tool', dir: join(root, 'a'), screen: SCREEN }), /screen is only for kind app/)
     await assert.rejects(scaffold({ ...options, dir: join(root, 'b'), screen: SCREEN, input: 'file' }), /already says which of its controls take a file/)
-    await assert.rejects(scaffold({ ...options, dir: join(root, 'c'), screen: { controls: [], shows: ['x'] } }), /no controls/)
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('a screen with no control asks for its answer when it opens, and passes its own tests and apps_check', async () => {
+  const dir = join(await tmp(), 'status-board')
+  try {
+    await scaffold({ ...options, name: 'status-board', dir, screen: { controls: [], shows: ['3 open'] } })
+    const client = await readFile(join(dir, 'client.js'), 'utf8')
+    assert.match(client, /React\.useEffect\(\(\) => \{ press\(\); \}, \[\]\)/)
+    assert.doesNotMatch(client.slice(client.indexOf('function App()'), client.indexOf('return {\n')), /'form'|k-button|Fill the form|setValues/)
+    assert.match(await readFile(join(dir, 'docs', 'DETAIL.md'), 'utf8'), /It has no control/)
+    await mkdir(join(dir, 'node_modules', '@deepseek-ai'), { recursive: true })
+    await symlink(join(here, '..', 'node_modules', '@deepseek-ai', 'dsh-tools'), join(dir, 'node_modules', '@deepseek-ai', 'dsh-tools'))
+    const before = await checkBundle(dir, { dshVersion: '0.2.2-rc.3' })
+    assert.deepEqual(before.checks.filter(c => !c.ok).map(c => c.name), ['template text replaced'], JSON.stringify(before.checks.filter(c => !c.ok)))
+    assert.match(await render(dir), /Result/)
+  } finally { await rm(dirname(dir), { recursive: true, force: true }) }
 })
 
 test('a screen of nothing but buttons still has a way to press them', () => {
@@ -170,6 +185,7 @@ async function render(dir) {
   const React = {
     createElement: (type, props, ...children) => ({ type, props, children }),
     useState: init => [typeof init === 'function' ? init() : init, () => {}],
+    useEffect: () => {},
   }
   let App
   loaded.factory(() => React).apply({ slots: { inject: (_owner, add) => add(), register: (_options, component) => { App = component; return () => {} } } })

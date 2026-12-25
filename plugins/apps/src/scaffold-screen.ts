@@ -141,6 +141,8 @@ export function screenSource(o: ScreenScaffold): ScreenSource {
   const owes = [...o.screen.shows]
   const optionsSource = lists.length ? `\n/** What each list of the screen offers, as the plan says: a value not among them is refused. */\nexport const OPTIONS = ${JSON.stringify(Object.fromEntries(lists.map(c => [c.key, c.options ?? []])), null, 2)}\n` : ''
   const actions = pressed.map(c => c.label)
+  // A screen with no controls only shows something: it asks for its answer when it opens.
+  const shown = controls.length === 0
 
   const index = `/**
  * ${o.title}: ${o.description}
@@ -170,15 +172,15 @@ ${optionsSource}${actions.length ? `\n/** The buttons the plan gives the screen:
  * The app's work, with the screen's controls as its input${files.length ? ' (a file control arrives as `{ name, bytes }`)' : ''}.
  * Tests and the tool call it directly, so there is one answer for the screen and the agent alike.
  *
- * This example only says what it was given. Replace with what this plugin really does, and keep
+ * ${shown ? 'This example only says that it ran.' : 'This example only says what it was given.'} Replace with what this plugin really does, and keep
  * the shape: apps_check refuses a bundle that still holds this line.
  */
 export function run(input = {}) {
 ${lists.map(c => `  if (input.${c.key} && !OPTIONS.${c.key}.includes(input.${c.key})) throw new Error(\`"\${input.${c.key}}" is not one of ${(c.options ?? []).join(', ')}\`)`).join('\n')}${lists.length ? '\n' : ''}${actions.length ? `  const action = input.action ?? ACTIONS[0]
-  if (!ACTIONS.includes(action)) throw new Error(\`"\${action}" is not one of \${ACTIONS.join(', ')}\`)\n` : ''}  const given = [
+  if (!ACTIONS.includes(action)) throw new Error(\`"\${action}" is not one of \${ACTIONS.join(', ')}\`)\n` : ''}${shown ? "  return { summary: 'It ran' }" : `  const given = [
 ${given.map(c => `    ${q(c.label)} + ': ' + ${c.kind === 'file' && c.multiple ? `(input.${c.key}?.length ? input.${c.key}.map(file => file.name + ' (' + (file.bytes?.length ?? 0) + ' bytes)').join(', ') : 'no files')` : c.kind === 'file' ? `(input.${c.key} ? input.${c.key}.name + ' (' + (input.${c.key}.bytes?.length ?? 0) + ' bytes)' : 'no file')` : c.kind === 'checkbox' ? `(input.${c.key} ? 'on' : 'off')` : `(input.${c.key} || 'nothing')`},`).join('\n')}
   ]
-  return { summary: ${actions.length ? "action + ' with ' + given.join(', ')" : "given.join(', ')"} }
+  return { summary: ${actions.length ? "action + ' with ' + given.join(', ')" : "given.join(', ')"} }`}
 }
 
 /** The route's handler: Node's request and response. A failure is answered with its reason, which the screen shows. */
@@ -225,10 +227,11 @@ ${given.map(c => `      ${c.key}: ${toolParam(c)},`).join('\n')}${actions.length
   const client = `// ${o.title}: the screen. It opens from its tile on the Apps page, in a panel as wide as the main
 // column, and calls the host half through its route.
 //
-// Its controls are the ones the plan names, in the kinds it names, labelled with its words: every
+${shown ? `// The plan gives it no control: it asks the host half for its answer when it opens, and shows it.
+` : `// Its controls are the ones the plan names, in the kinds it names, labelled with its words: every
 // app trial checks them against the plan, and finds each one by the label you see below. Change a
 // label only where the plan changed first.
-//
+`}//
 // What the plan says this screen shows, which the host half's work must put on the page:
 ${owes.map(s => `//   ${s}`).join('\n') || '//   (the plan names no wording of its own)'}
 window.__ModuleLoader__.load({
@@ -258,13 +261,13 @@ window.__ModuleLoader__.load({
       reader.readAsDataURL(file);
     }) : null;` : ''}
     function App() {
-      const [values, setValues] = React.useState({${given.map(c => ` ${c.key}: ${initial(c)}`).join(',')} });
-      // What the host half answered: its \`summary\` in words, and its \`rows\` when it has a list.
+${shown ? '' : `      const [values, setValues] = React.useState({${given.map(c => ` ${c.key}: ${initial(c)}`).join(',')} });
+`}      // What the host half answered: its \`summary\` in words, and its \`rows\` when it has a list.
       const [result, setResult] = React.useState(null);
       const [error, setError] = React.useState('');
       const [busy, setBusy] = React.useState(false);${files.length ? "\n      const [over, setOver] = React.useState('');" : ''}
-      const set = (key, value) => setValues(was => ({ ...was, [key]: value }));
-      async function press(${actions.length ? 'action' : ''}) {
+${shown ? '' : `      const set = (key, value) => setValues(was => ({ ...was, [key]: value }));
+`}      async function press(${actions.length ? 'action' : ''}) {
         setBusy(true);
         setError('');
         try {
@@ -277,21 +280,22 @@ window.__ModuleLoader__.load({
           setBusy(false);
         }
       }
-      return Screen(
+${shown ? `      React.useEffect(() => { press(); }, []);
+` : ''}      return Screen(
         h('p', { className: 'k-lead' }, ${q(o.description)}),
-        h('form', { className: 'k-card k-stack', onSubmit: event => { event.preventDefault(); press(${actions.length ? q(actions[0]) : ''}); } },
+${shown ? '' : `        h('form', { className: 'k-card k-stack', onSubmit: event => { event.preventDefault(); press(${actions.length ? q(actions[0]) : ''}); } },
 ${indent(given.map(controlMarkup).map(s => `${s},`), '          ')}
           h('div', { className: 'k-row' },
 ${indent(pressed.length ? pressed.map((c, i) => `h('button', { type: ${i === 0 ? "'submit'" : "'button'"}, className: 'k-button${i === 0 ? '' : ' k-quiet'}', disabled: busy${i === 0 ? '' : `, onClick: () => press(${q(c.label)})`} }, ${q(c.label)}),`) : ["h('button', { type: 'submit', className: 'k-button', disabled: busy }, 'Go'),"], '            ')}
             busy ? h('progress', { 'aria-label': 'Working' }) : null)),
-        error ? h('p', { className: 'k-error', role: 'status' }, error) : null,
+`}        error ? h('p', { className: 'k-error', role: 'status' }, error) : null,
         h('section', { className: 'k-card' },
           h('div', { className: 'k-head' },
             h('h3', { className: 'k-title' }, 'Result'),
             result?.summary ? h(CopyButton, { text: result.summary, label: 'Copy' }) : null),
           h('output', { 'aria-live': 'polite', className: 'k-result' }, result?.summary ?? ''),
           result?.rows?.length ? Rows(result.rows) : null,
-          result ? null : h('div', { className: 'k-empty' }, Icon('sparkles'), h('strong', null, 'Nothing yet'), 'Fill the form above, then press ${pressed[0]?.label ?? 'Go'}.')));
+          ${shown ? `busy ? h('progress', { 'aria-label': 'Working' }) : null` : `result ? null : h('div', { className: 'k-empty' }, Icon('sparkles'), h('strong', null, 'Nothing yet'), 'Fill the form above, then press ${pressed[0]?.label ?? 'Go'}.')`}));
     }
     ${o.about}
     return {
@@ -310,12 +314,12 @@ import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import * as plugin from '../index.js'
 
-// The input the screen sends when every control is filled. Keep it in step with the plan's screen.
+${shown ? '// What the screen sends when it opens: it has no control.' : "// The input the screen sends when every control is filled. Keep it in step with the plan's screen."}
 const filled = {${given.map(c => ` ${c.key}: ${sample(c)}`).join(',')} }
 
-test('the operation answers with what it was given', () => {
+test('the operation answers${shown ? '' : ' with what it was given'}', () => {
   const { summary } = plugin.run(filled)
-${given.map(c => `  assert.match(summary, /${c.label.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}/)`).join('\n')}
+${shown ? '  assert.ok(summary)\n' : ''}${given.map(c => `  assert.match(summary, /${c.label.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}/)`).join('\n')}
 })
 ${lists.length ? `
 test('a list value the plan does not offer is refused', () => {
@@ -367,9 +371,9 @@ ${o.description}
 
 ## Screen
 
-Opens from its tile on the Apps page. The controls are the ones the plan names:
+Opens from its tile on the Apps page. ${controls.length ? `The controls are the ones the plan names:
 
-${controls.map(c => `- **${c.label}**: ${says(c)}`).join('\n')}
+${controls.map(c => `- **${c.label}**: ${says(c)}`).join('\n')}` : 'It has no control: it asks for its answer when it opens.'}
 
 It shows:
 
