@@ -39,6 +39,12 @@ const items = parsed({
   },
 })
 
+test('a value of a discovery document\'s type `any` may be of every type', () => {
+  const d = parsed({ kind: 'discovery#restDescription', rootUrl: 'https://sheets.googleapis.com/', servicePath: '', schemas: { ValueRange: { id: 'ValueRange', type: 'object', properties: { values: { type: 'array', items: { type: 'array', items: { type: 'any' } } } } } },
+    resources: { values: { methods: { update: { httpMethod: 'PUT', path: 'v4/values/{range}', parameters: { range: { type: 'string', location: 'path', required: true } }, request: { $ref: 'ValueRange' } } } } } })
+  assert.equal(faults(d, { method: 'PUT', url: '/v4/values/A1', body: JSON.stringify({ values: [[100, 'x', true, null]] }) }), '')
+})
+
 test('an OpenAPI document says which value is in the wrong place, and which is missing', () => {
   const post = (url, body) => ({ method: 'POST', url, body: JSON.stringify(body) })
   assert.match(faults(items, post('/v1/items/query', { filter: {}, fields: ['name'] })), /fields/)

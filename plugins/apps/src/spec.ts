@@ -132,7 +132,8 @@ function breaks(root: Json, raw: any, value: unknown, at: string, loose: boolean
   const types = typesOf(s)
   const is = Array.isArray(value) ? 'array' : typeof value === 'object' ? 'object' : typeof value === 'number' ? 'number' : typeof value
   const fitsType = (t: string) => t === is || (t === 'integer' && (is === 'number' ? Number.isInteger(value) : loose && /^-?\d+$/.test(String(value)))) || (loose && is === 'string' && ((t === 'number' && value !== '' && !Number.isNaN(Number(value))) || (t === 'boolean' && /^(true|false)$/i.test(String(value))))) || (loose && t === 'array') || (loose && t === 'object')
-  if (types.length && !types.includes('null') && !types.some(fitsType) && !(types.includes('string') && is !== 'object' && is !== 'array')) out.push(`${at} is ${is === 'object' || is === 'array' ? `an ${is}` : JSON.stringify(value)}, where the service takes ${types.join(' or ')}`)
+  // A Google discovery document says `any` where it takes a value of every type.
+  if (types.length && !types.includes('null') && !types.includes('any') && !types.some(fitsType) && !(types.includes('string') && is !== 'object' && is !== 'array')) out.push(`${at} is ${is === 'object' || is === 'array' ? `an ${is}` : JSON.stringify(value)}, where the service takes ${types.join(' or ')}`)
   if (is === 'object') {
     const props = (s.properties ?? {}) as Json
     for (const need of Array.isArray(s.required) ? s.required : []) if (!((need as string) in (value as Json)) && !deref(root, props[need as string]).readOnly) out.push(`${at} lacks \`${need}\`, which the service requires`)

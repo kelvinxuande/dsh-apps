@@ -30,6 +30,15 @@ It includes third-party material under its own license:
   1.88.0 (https://lucide.dev), Copyright (c) 2026 Lucide Icons and
   Contributors, ISC License; some are derived from Feather, Copyright (c)
   2013-present Cole Bemis, MIT License. See plugins/apps/icons/LICENSE.
+- plugins/apps/test/fixtures/specs/: the published API descriptions of
+  Gmail, Google Drive, Google Sheets and Google Calendar (Google's discovery
+  documents, Apache License, Version 2.0, as in
+  https://github.com/googleapis/discovery-artifact-manager), GitHub
+  (https://github.com/github/rest-api-description, MIT License), Stripe
+  (https://github.com/stripe/openapi, MIT License), Xero
+  (https://github.com/XeroAPI/Xero-OpenAPI, MIT License) and Linear
+  (https://github.com/linear/linear, MIT License), each trimmed to a few
+  operations. test/stand-ins-spec.test.mjs names where each was read.
 
 The outside services that the benchmark's mocks stand in for
 (plugins/apps/bench/integration/ and plugins/apps/bench/stand-ins/) are
