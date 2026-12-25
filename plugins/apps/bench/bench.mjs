@@ -49,12 +49,12 @@
 // Secrets: API keys reach the runs only as environment variables; each agent run's folder and
 // result file are scrubbed of their values and of key-shaped strings, and the bench stops if a
 // key value survives. The run-level files (manifest, summary, reports) are not scrubbed.
-import { mkdir, mkdtemp, readFile, writeFile, readdir, cp, rm, realpath } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, writeFile, readdir, cp, rm, realpath } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import { scrubTree } from './scrub.mjs'
-import { lastTurnInfraError, eventsOfEndedTurn, turnsEnded, zeroTokenError, infraEndedError, fingerprints, addedOrChanged, RESUME_LIMIT, buildState, recordedVerdict, shouldNudge, isFalseClaim, isSealed, stopAgent } from './run-rules.mjs'
+import { lastTurnInfraError, eventsOfEndedTurn, turnsEnded, zeroTokenError, infraEndedError, fingerprints, addedOrChanged, RESUME_LIMIT, buildState, recordedVerdict, shouldNudge, isFalseClaim, isSealed, stopAgent, buildFacts, withFilterRerun } from './run-rules.mjs'
 import { judgeCase } from './recheck-tool.mjs'
 import { append as appendLedger, row as ledgerRow } from './ledger.mjs'
 import { taskHash } from './task-hash.mjs'
@@ -579,6 +579,7 @@ async function runOne(task, mode, rep, chain) {
       // This run's own record only: a home that began with a library also holds the records its entries name.
       const record = result.sessionId ? await readFile(join(runRecords, result.sessionId, 'run.json'), 'utf8').then(JSON.parse).catch(() => undefined) : undefined
       problems.push(...(record?.problems ?? []))
+      Object.assign(result, buildFacts(record))
       for (const t of record?.trials ?? []) copiesMs += t.evaluator?.timing?.copiesMs ?? 0
       // What the agent said is the agent's own words, so a sealed run keeps the count and not the text.
       if (problems.length) result[sealed ? 'problemCount' : 'problems'] = sealed ? problems.length : problems
@@ -762,6 +763,8 @@ const shared = {
 let ledgerRows = 0, ledgerWrites = Promise.resolve()
 const record = rs => {
   results.push(...rs)
+  // A run made again after the content filter ended it leaves two lines: both happened.
+  rs = rs.flatMap(r => (r.firstAttempt ? [r.firstAttempt, r] : [r]))
   if (!ledger) return
   const rows = rs.map(r => { const id = r.chain?.id ?? r.task; return ledgerRow({ ...levels.get(id), ...r }, { ...shared, ranAt: new Date().toISOString(), taskHash: hashes.get(id) ?? '' }) })
   ledgerWrites = ledgerWrites.then(() => appendLedger(ledger, rows)).then(n => { ledgerRows += n }, e => console.error(`ledger: ${e}`))
@@ -772,9 +775,20 @@ const record = rs => {
  * it, so a library entry's evidence is on the machine that reads it back.
  */
 let carryFrom
+/** One run, made once more when the content filter ended it (run-rules.mjs, withFilterRerun). The first attempt keeps its files under `<run>.first`, which no report counts. */
+async function runTask(task, mode, rep, chain) {
+  const at = join(out, `${task.id}-${mode}-${rep}`)
+  const r = await withFilterRerun(() => runOne(task, mode, rep, chain), async first => {
+    console.log(`AGAIN ${task.id}: the content filter ended it, so it runs once more in a fresh session`)
+    for (const [from, to] of [[`${at}.json`, `${at}.first.json`], [at, `${at}.first`]]) await rename(from, to).catch(() => undefined)
+    if (chain?.library) await resetLibrary(chain.library)
+  })
+  if (r.firstAttempt) await writeFile(`${at}.json`, `${JSON.stringify({ ...r, firstAttempt: { error: r.firstAttempt.error, minutes: r.firstAttempt.totalMinutes, tokens: r.firstAttempt.tokens?.total } }, null, 2)}\n`)
+  return r
+}
 async function runOnLibrary(task, mode, rep) {
   const head = await gitIn(libraryArg, ['rev-parse', '--short=12', 'HEAD'])
-  const r = await runOne(task, mode, rep, { library: libraryArg, carryFrom })
+  const r = await runTask(task, mode, rep, { library: libraryArg, carryFrom })
   const records = join(out, `${task.id}-${mode}-${rep}`, 'runrecord')
   // A run that archived none leaves the records of the runs before it to carry on.
   if (existsSync(records)) carryFrom = records
@@ -797,7 +811,7 @@ let next = 0
 await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, async () => {
   while (next < jobs.length && !budgetStop) {
     const [t, m, r] = jobs[next++]
-    record(t.steps ? await runChain(t, m, r) : libraryArg ? await runOnLibrary(t, m, r) : [await runOne(t, m, r)])
+    record(t.steps ? await runChain(t, m, r) : libraryArg ? await runOnLibrary(t, m, r) : [await runTask(t, m, r)])
   }
 }))
 // A budget cap refuses every call on the key, so the jobs left would all error without reaching the

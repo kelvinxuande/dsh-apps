@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { lastTurnInfraError, eventsOfEndedTurn, zeroTokenError, infraEndedError, isBudgetExhausted, fingerprints, addedOrChanged, recordedVerdict, shouldNudge, isFalseClaim, isSealed, stopAgent, NUDGE_LIMIT } from '../bench/run-rules.mjs'
+import { lastTurnInfraError, eventsOfEndedTurn, zeroTokenError, infraEndedError, isBudgetExhausted, fingerprints, addedOrChanged, recordedVerdict, shouldNudge, isFalseClaim, isSealed, stopAgent, buildFacts, withFilterRerun, NUDGE_LIMIT } from '../bench/run-rules.mjs'
 
 const end = error => ({ type: 'turn/end', data: { reason: error ? { kind: 'error', error } : { kind: 'done' } } })
 
@@ -224,4 +224,49 @@ test('an agent the time limit ended is stopped once it stays idle, cancelled aga
   assert.equal(await stopAgent(wakes.call, 's', quick), true)
   assert.equal(wakes.calls.filter(c => c === 'cancel').length, 2)
   assert.equal(await stopAgent(drive(['timeout']).call, 's', { ...quick, limitMs: 0 }), false)
+})
+
+test('a run\'s record says how many bundles passed their first trial, how many failed and when the last was installed', () => {
+  const t = (dir, ok, fingerprint = 'f') => ({ dir, ok, ...(fingerprint ? { fingerprint } : {}) })
+  const facts = buildFacts({
+    startedAt: '2026-01-01T00:00:00Z',
+    // The connector's first trial never ran, so the second is its first; its broken copy fails as it should.
+    trials: [t('/w/crm', false, ''), t('/w/crm', true), t('/w/crm-twin', false), t('/w/app', false), t('/w/app', true)],
+    installs: [{ at: '2026-01-01T00:10:00Z', action: 'install_bundle' }, { at: '2026-01-01T00:12:30Z', action: 'install_bundle' }, { at: '2026-01-01T00:20:00Z', action: 'install_bundle', isError: true }],
+  })
+  assert.deepEqual(facts, { bundlesTried: 2, firstTrialPassed: 1, failedTrials: 1, installMinutes: 12.5 })
+  assert.deepEqual(buildFacts(undefined), {})
+})
+
+test('a run the content filter ended is made once more, and the report counts the second and names both', async () => {
+  const outcomes = [{ infraEnded: 'content-filter', error: 'filtered' }, { pass: true }]
+  const aside = []
+  const r = await withFilterRerun(async () => outcomes.shift(), async first => { aside.push(first.error) })
+  assert.equal(r.pass, true)
+  assert.equal(r.firstAttempt.error, 'filtered')
+  assert.deepEqual(aside, ['filtered'])
+  // Twice filtered is the end of it, and another error is not run again.
+  let runs = 0
+  assert.equal((await withFilterRerun(async () => { runs++; return { infraEnded: 'content-filter' } })).infraEnded, 'content-filter')
+  assert.equal(runs, 2)
+  runs = 0
+  await withFilterRerun(async () => { runs++; return { infraEnded: 'rate-limit' } })
+  assert.equal(runs, 1)
+
+  const { writeReport } = await import('../bench/report.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'apps-report-'))
+  try {
+    const dir = join(root, 'run')
+    await mkdir(dir)
+    const run = { task: 'app-a', mode: 'apps', rep: 1, bundlesTried: 2, firstTrialPassed: 1, failedTrials: 3, installMinutes: 9 }
+    await writeFile(join(dir, 'manifest.json'), JSON.stringify({ modes: ['apps'], tasks: ['app-a'], repeat: 1 }))
+    await writeFile(join(dir, 'app-a-apps-1.json'), JSON.stringify({ ...run, pass: true, firstAttempt: { error: 'filtered', minutes: 4 } }))
+    await writeFile(join(dir, 'app-a-apps-1.first.json'), JSON.stringify({ ...run, pass: false, error: 'filtered' }))
+    const report = await writeReport(dir)
+    assert.equal(report.perMode.apps.runs, 1)
+    assert.equal(report.perMode.apps.errors, 0)
+    const text = await readFile(join(dir, 'report.md'), 'utf8')
+    assert.match(text, /app-a .*first an error after 4\.0 minutes, then pass/)
+    assert.match(text, /1\/2 \(50%\) \| 3\.0 \| 9\.0/)
+  } finally { await rm(root, { recursive: true, force: true }) }
 })

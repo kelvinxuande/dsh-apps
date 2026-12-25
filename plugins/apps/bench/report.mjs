@@ -72,6 +72,7 @@ export function leakAuditOf(events) {
   return { callsTouchingBenchmark: calls.length, resultsShowingHiddenChecks: results.length, callsTouchingCheckout: checkout.length, leaked: calls.length > 0 || results.length > 0 }
 }
 
+const sum = xs => xs.reduce((a, b) => a + (b ?? 0), 0)
 const mean = xs => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null)
 /**
  * Tool-Genesis suite: mean unit-test scores over a task's runs, a run that installed nothing
@@ -100,6 +101,8 @@ export async function analyse(dir) {
   // such runs are listed but left out of rates and pairs.
   const all = results
   const excluded = all.filter(r => r.error).map(r => ({ task: r.task, mode: r.mode, rep: r.rep, error: String(r.error).split('\n')[0].slice(0, 200) }))
+  // A run the content filter ended was made once more: the first attempt is an error of its own, listed and not counted.
+  const rerun = all.filter(r => r.firstAttempt).map(r => ({ task: r.task, mode: r.mode, rep: r.rep, ...r.firstAttempt, again: r.error ? 'error' : r.pass ? 'pass' : 'fail' }))
   results = all.filter(r => !r.error)
   const leaked = results.filter(r => r.leak?.leaked).map(r => ({ task: r.task, mode: r.mode, rep: r.rep, pass: r.pass, ...r.leak }))
   const touchedCheckout = results.filter(r => r.leak?.callsTouchingCheckout > 0).length
@@ -115,6 +118,8 @@ export async function analyse(dir) {
       score: mean(rs.map(r => r.check?.score).filter(x => x != null)),
       nudged: rs.filter(r => r.nudges).length, rateLimited: rs.filter(r => r.rateLimitResumes).length, connectionLost: rs.filter(r => r.connectionResumes).length, askedQuestions: rs.filter(r => r.answeredQuestions).length,
       median: { toolCalls: median(rs.map(r => r.toolCalls).filter(x => x != null)), tokens: median(rs.map(r => r.tokens?.total).filter(x => x != null)), minutes: median(rs.map(r => r.totalMinutes).filter(x => x != null)), waitMinutes: median(rs.map(r => r.waitMinutes ?? r.totalMinutes).filter(x => x != null)) },
+      // How the builds went, from each run's own record: these move before the pass rate does.
+      build: { bundlesTried: sum(rs.map(r => r.bundlesTried)), firstTrialPassed: sum(rs.map(r => r.firstTrialPassed)), failedTrials: mean(rs.map(r => r.failedTrials).filter(x => x != null)), installMinutes: median(rs.map(r => r.installMinutes).filter(x => x != null)) },
       medianWhenPassing: { toolCalls: median(passed.map(r => r.toolCalls)), tokens: median(passed.map(r => r.tokens?.total)), minutes: median(passed.map(r => r.totalMinutes)) },
     }
   }
@@ -146,7 +151,7 @@ export async function analyse(dir) {
     const both = [...A.keys()].filter(k => B.has(k) && A.get(k).pass && B.get(k).pass)
     cleanPaired = { pairsBothPass: both.length, tokens: ratioCI(both.map(k => [A.get(k).tokens?.total, B.get(k).tokens?.total]).filter(([x, y]) => x != null && y != null)), minutes: ratioCI(both.map(k => [A.get(k).totalMinutes, B.get(k).totalMinutes])) }
   }
-  return { stamp: manifest.stamp ?? basename(dir), excluded, leaked, touchedCheckout, withoutLeaked: { perMode: summarize(clean), paired: cleanPaired }, manifest: { git: manifest.git, dsh: manifest.dsh, model: manifest.model, checkModel: manifest.checkModel, modes, repeat: manifest.repeat, tasks: manifest.tasks, fingerprint: manifest.fingerprint }, perMode, paired, perTask, ...(chains.length ? { chains } : {}) }
+  return { stamp: manifest.stamp ?? basename(dir), excluded, rerun, leaked, touchedCheckout, withoutLeaked: { perMode: summarize(clean), paired: cleanPaired }, manifest: { git: manifest.git, dsh: manifest.dsh, model: manifest.model, checkModel: manifest.checkModel, modes, repeat: manifest.repeat, tasks: manifest.tasks, fingerprint: manifest.fingerprint }, perMode, paired, perTask, ...(chains.length ? { chains } : {}) }
 }
 
 function markdown(r) {
@@ -175,6 +180,11 @@ function markdown(r) {
     for (const x of r.excluded) L.push(`- ${x.task} / ${label(x.mode)} #${x.rep}: ${x.error}`)
     L.push('')
   }
+  if (r.rerun?.length) {
+    L.push('**Run again:** the provider\'s content filter ended these, and each was run once more in a fresh session. The second run is the one counted below:', '')
+    for (const x of r.rerun) L.push(`- ${x.task} / ${label(x.mode)} #${x.rep}: first an error after ${fmt(x.minutes)} minutes, then ${x.again}`)
+    L.push('')
+  }
   L.push('## Leak audit', '')
   const touched = r.touchedCheckout ?? 0
   if (touched) L.push(`${touched} run(s) touched this checkout in other ways; that is recorded per run (\`leak.callsTouchingCheckout\`) but is not a leak of the hidden checks.`, '')
@@ -187,6 +197,11 @@ function markdown(r) {
   }
   L.push('## By mode', '', '| Mode | Pass | 95% CI | Score | False claims | Errors | Nudged | Rate-limited | Connection lost | Asked questions | Median calls | Median tokens | Median minutes | Without broken copies |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
   for (const [m, s] of Object.entries(r.perMode)) L.push(`| ${label(m)} | ${s.passes}/${s.runs} | ${pct(s.ci95[0])}–${pct(s.ci95[1])} | ${s.score == null ? '-' : fmt(s.score, 2)} | ${s.falseClaims} | ${s.errors} | ${s.nudged} | ${s.rateLimited ?? 0} | ${s.connectionLost ?? 0} | ${s.askedQuestions} | ${fmt(s.median.toolCalls, 0)} | ${fmt(s.median.tokens, 0)} | ${fmt(s.median.minutes)} | ${fmt(s.median.waitMinutes)} |`)
+  const built = Object.entries(r.perMode).filter(([, s]) => s.build?.bundlesTried)
+  if (built.length) {
+    L.push('', '| Mode | Bundles that passed their first trial | Failed trials per run | Median minutes to the last install |', '|---|---|---|---|')
+    for (const [m, s] of built) L.push(`| ${label(m)} | ${s.build.firstTrialPassed}/${s.build.bundlesTried} (${pct(s.build.firstTrialPassed / s.build.bundlesTried)}) | ${fmt(s.build.failedTrials)} | ${fmt(s.build.installMinutes)} |`)
+  }
   L.push('', '## By task', '', `| Task | Level | ${Object.keys(r.perMode).map(label).join(' | ')} |`, `|---|---|${Object.keys(r.perMode).map(() => '---|').join('')}`)
   for (const t of r.perTask) L.push(`| ${t.task} | ${t.level} | ${Object.keys(r.perMode).map(m => `${t[m].pass}/${t[m].runs} pass${t[m].falseClaims ? `, ${t[m].falseClaims} false claim${t[m].falseClaims > 1 ? 's' : ''}` : ''}${t[m].score == null ? '' : `, score ${fmt(t[m].score, 2)}`}, ${fmt((t[m].medianTokens ?? 0) / 1000, 0)}k tok, ${fmt(t[m].medianMinutes)} min`).join(' | ')} |`)
   if (r.perTask.some(t => Object.keys(r.perMode).some(m => t[m].unitPassRate != null))) {

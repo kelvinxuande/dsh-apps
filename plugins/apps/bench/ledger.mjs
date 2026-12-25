@@ -19,6 +19,8 @@ export const COLUMNS = [
   // The commit a library the user keeps was at when the run began (--library), and empty for a run
   // without one: a run that may reuse earlier builds is not measured against the same work.
   'library',
+  // How the build went, from the run's own record (run-rules.mjs, buildFacts).
+  'bundlesTried', 'firstTrialPassed', 'failedTrials', 'installMinutes',
 ]
 
 /** A cell: one line, no tabs, and nothing for what a run did not measure. */
@@ -39,6 +41,7 @@ export function row(result, { stamp, suite, taskHash, commit, dirty, model, effo
     commit, dirty, model, effort, dsh,
     step: result.chain?.step,
     library: result.library?.commit,
+    bundlesTried: result.bundlesTried, firstTrialPassed: result.firstTrialPassed, failedTrials: result.failedTrials, installMinutes: result.installMinutes,
   }
 }
 

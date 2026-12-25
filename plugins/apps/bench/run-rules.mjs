@@ -138,6 +138,38 @@ export async function buildState(pluginDir) {
   return { built: true, newer, libHash: hash.digest('hex').slice(0, 16) }
 }
 
+/**
+ * What a run's own record says about how the build went, which moves before pass and fail do: how many
+ * bundles passed the first trial of theirs that ran, how many trials failed, and the minutes to the last
+ * install. A trial that never started (it has no fingerprint) and a broken copy's are left out: the first
+ * says nothing about the bundle, and the second is meant to fail.
+ */
+export function buildFacts(record) {
+  if (!record) return {}
+  const ran = (record.trials ?? []).filter(t => t.fingerprint && !/-twin[\\/]*$/.test(t.dir))
+  const first = new Map()
+  for (const t of ran) if (!first.has(t.dir)) first.set(t.dir, t.ok === true)
+  const last = (record.installs ?? []).findLast(i => i.action === 'install_bundle' && !i.isError)
+  return {
+    bundlesTried: first.size, firstTrialPassed: [...first.values()].filter(Boolean).length,
+    failedTrials: ran.filter(t => !t.ok).length,
+    ...(last ? { installMinutes: +((Date.parse(last.at) - Date.parse(record.startedAt)) / 60_000).toFixed(1) } : {}),
+  }
+}
+
+/**
+ * Run a task, and once more in a fresh session when the provider's content filter ended it: the
+ * filter refuses one session's words, and another's often pass. The result is the second run's, with
+ * the first beside it (`firstAttempt`), so both are reported. `put` sets the first one aside before
+ * the second begins.
+ */
+export async function withFilterRerun(run, put = async () => undefined) {
+  const first = await run()
+  if (first.infraEnded !== 'content-filter') return first
+  await put(first)
+  return { ...await run(), firstAttempt: first }
+}
+
 /** Nudges a run gets when its turn ends before it is done. */
 export const NUDGE_LIMIT = 2
 
