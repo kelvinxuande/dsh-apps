@@ -20,6 +20,7 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 - **dsh-apps**: screen steps may expect a text again once the steps left it (a filter set and taken off); a connector scaffolded with `credential: true` waits out a refusal that says when to come back.
 - **dsh-apps**: on a Harness with no model that reads pictures, the agent is no longer sent to look at them.
+- **Benchmark**: a library of many files is read whole between runs of the app suite; git's answer was cut short at 1 MB, which ended the run.
 
 ### Added
 

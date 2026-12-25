@@ -20,7 +20,7 @@ const GIT_USER = ['-c', 'user.name=dsh bench', '-c', 'user.email=bench@localhost
 const SHELVES = ['connectors', 'apps', 'plugins']
 
 export const gitIn = (root, args) => new Promise(done => {
-  execFile('git', ['-C', root, ...GIT_USER, ...args], { timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout, stderr) =>
+  execFile('git', ['-C', root, ...GIT_USER, ...args], { timeout: 60_000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout, stderr) =>
     done({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, out: `${stdout}${stderr}`.trim() }))
 })
 

@@ -20,6 +20,22 @@ test('a chain starts on an empty library in git, and the driver commits what eac
   assert.equal((await gitIn(root, ['status', '--porcelain'])).out, '')
 })
 
+test('a library of many files is read whole: git\'s answer is not cut short', async () => {
+  const root = join(await mkdtemp(join(tmpdir(), 'bench-library-')), 'library')
+  await makeLibrary(root)
+  // More paths than Node's default output buffer holds: `git ls-files` must still answer, or a reset
+  // of the library would read git's own failure as an empty library and delete what it does not see.
+  const many = join(root, 'connectors', 'big')
+  await mkdir(many, { recursive: true })
+  await Promise.all(Array.from({ length: 12_000 }, (_, i) => writeFile(join(many, `f${i}${'-'.repeat(80)}.txt`), 'x')))
+  await commitLibrary(root, 'A big connector')
+  const tracked = await gitIn(root, ['ls-files'])
+  assert.equal(tracked.code, 0, tracked.out.slice(0, 200))
+  assert.ok(tracked.out.length > 1_000_000, `${tracked.out.length} characters`)
+  await resetLibrary(root)
+  assert.equal((await gitIn(root, ['status', '--porcelain'])).out, '', 'nothing of the library was lost')
+})
+
 test('a run the check did not pass leaves nothing in a shared library, and what passed before it stays', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apps-library-test-'))
   await makeLibrary(root)
