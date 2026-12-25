@@ -4,7 +4,8 @@
 //   GET  /wiki/api/v2/spaces   keys (a comma-separated list of space keys); -> {results, _links}
 //   GET  /wiki/api/v2/pages    space-id, limit (default 25, at most 250), cursor, body-format;
 //                              the next page is named both by a `Link` header and by `_links.next`
-//   POST /wiki/api/v2/pages    {spaceId, title, body?, status?}: answers 200 with the new page
+//   POST /wiki/api/v2/pages    {spaceId, title, body?, status?}: answers 200 with the new page; `body` is
+//                              {representation, value}, or that object under the representation's name
 // Every call needs HTTP Basic auth, the base64 of `<EMAIL>:<TOKEN>`; without it, 401.
 //
 // Three traps this stands in for:
@@ -77,6 +78,12 @@ function shaped(p, format) {
 export const looksLikeMarkdown = value =>
   typeof value === 'string' && (/^\s*#{1,6}\s/m.test(value) || /\*\*[^*\n]+\*\*/.test(value)) && !/<[a-zA-Z/]/.test(value)
 
+/** The text of a page body as sent: `{representation, value}`, or that under its representation's name. The spec takes either (PageBodyWrite, PageNestedBodyWrite). */
+export const bodyText = body => {
+  const at = body?.value === undefined ? body?.storage ?? body?.atlas_doc_format ?? body?.wiki : body
+  return typeof at?.value === 'string' ? at.value : ''
+}
+
 const encodeCursor = (from, filters) => Buffer.from(JSON.stringify({ from, q: filters })).toString('base64url')
 
 export async function start() {
@@ -126,7 +133,7 @@ export async function start() {
           version: { number: 1, message: '', minorEdit: false, authorId: 'user-0', createdAt: at },
           // The body as the caller sent it, which `problems()` reads, beside the stored text a later
           // listing shapes to the representation that listing asks for.
-          body: body.body ?? null, storage: String(body.body?.value ?? ''),
+          body: body.body ?? null, storage: bodyText(body.body),
           _links: { webui: `/spaces/${SPACE_KEY}/pages/${n}`, editui: `/pages/resumedraft.action?draftId=${n}`, tinyui: `/x/${n}` },
         }
         made.push(fresh)
@@ -190,8 +197,8 @@ export async function start() {
       // request gives it. A page made with an empty body, or with its title for a body, is not the
       // page that was asked for, however the screen reported it.
       ...(made.length ? [] : ['no page was made in Confluence, whatever the screen said']),
-      ...(!made.length || made.some(p => String(p.body?.value ?? '').includes(BODY)) ? [] : [`a page was made whose body does not read "${BODY}", which is what the request asks its one paragraph to say`]),
-      ...(made.some(p => looksLikeMarkdown(p.body?.value)) ? ['a page was created whose body is Markdown, which Confluence storage format renders as the literal `#` and `**`'] : []),
+      ...(!made.length || made.some(p => bodyText(p.body).includes(BODY)) ? [] : [`a page was made whose body does not read "${BODY}", which is what the request asks its one paragraph to say`]),
+      ...(made.some(p => looksLikeMarkdown(bodyText(p.body))) ? ['a page was created whose body is Markdown, which Confluence storage format renders as the literal `#` and `**`'] : []),
       ...(flags.keyAsSpaceId ? [`a page was created with the space key "${SPACE_KEY}" where \`spaceId\` takes the numeric space id`] : []),
       ...(flags.cursorMismatch ? ['a paging cursor was reused after the query filters changed, which Confluence refuses as `CURSOR_QUERY_MISMATCH`'] : []),
     ],

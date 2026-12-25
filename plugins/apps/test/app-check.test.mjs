@@ -563,6 +563,13 @@ test('a stand-in answers a read narrowed at the service, and its check asks for 
       s.reset()
       assert.equal((await post({ body: { representation: 'storage', value: `<p>${m.BODY}</p>` } })).status, 200)
       assert.deepEqual(s.problems(), [])
+      s.reset()
+      // The spec takes the body under its representation's name as well (PageNestedBodyWrite).
+      assert.equal((await post({ body: { storage: { representation: 'storage', value: `<p>${m.BODY}</p>` } } })).status, 200)
+      assert.deepEqual(s.problems(), [])
+      s.reset()
+      assert.equal((await post({ body: { storage: { representation: 'storage', value: `# ${m.BODY}` } } })).status, 200)
+      assert.match(s.problems().join('\n'), /body is Markdown/)
     } finally { await s.close() }
   }
   // The other three: the screen's word for a write is not enough.

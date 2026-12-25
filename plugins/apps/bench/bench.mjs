@@ -576,11 +576,10 @@ async function runOne(task, mode, rep, chain) {
       const problems = []
       let copiesMs = 0
       // Read from the run's own home, not from the copy, so a sealed run still gives up its numbers.
-      for (const s of await readdir(runRecords).catch(() => [])) {
-        const record = await readFile(join(runRecords, s, 'run.json'), 'utf8').then(JSON.parse).catch(() => undefined)
-        problems.push(...(record?.problems ?? []))
-        for (const t of record?.trials ?? []) copiesMs += t.evaluator?.timing?.copiesMs ?? 0
-      }
+      // This run's own record only: a home that began with a library also holds the records its entries name.
+      const record = result.sessionId ? await readFile(join(runRecords, result.sessionId, 'run.json'), 'utf8').then(JSON.parse).catch(() => undefined) : undefined
+      problems.push(...(record?.problems ?? []))
+      for (const t of record?.trials ?? []) copiesMs += t.evaluator?.timing?.copiesMs ?? 0
       // What the agent said is the agent's own words, so a sealed run keeps the count and not the text.
       if (problems.length) result[sealed ? 'problemCount' : 'problems'] = sealed ? problems.length : problems
       // The evaluator's runs on broken copies are the benchmark's own measurement: a user never waits for them.
