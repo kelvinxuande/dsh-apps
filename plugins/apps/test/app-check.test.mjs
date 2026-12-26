@@ -483,6 +483,27 @@ test('each stand-in serves the counts its task\'s check asserts', async () => {
   }
 })
 
+// A stand-in holds a build to the write its train task's request asks for, which a read-only request
+// on the same service never asked: without `expectWrite: false` such a task could not pass at all,
+// however well the build read.
+test('a stand-in asks for a write only where the request asked for one', async () => {
+  for (const name of ['google-sheets', 'stripe']) {
+    const mod = await import(`../bench/stand-ins/${name}.mjs`)
+    const asked = await mod.start()
+    const read = await mod.start({ expectWrite: false })
+    try {
+      // Each has had one request, so neither complains about an unused `baseUrl`.
+      await fetch(`${asked.url}/`); await fetch(`${read.url}/`)
+      assert.equal(asked.problems().filter(p => /whatever the screen said/.test(p)).length, 1, name)
+      assert.deepEqual(read.problems().filter(p => /whatever the screen said/.test(p)), [], name)
+    } finally { await asked.close(); await read.close() }
+  }
+  // And the two read-only holdout tasks on those services say so.
+  for (const id of ['app-cost-report', 'app-charge-totals']) {
+    assert.equal(tasks.find(t => t.id === id).check.screen.standInOptions.expectWrite, false, id)
+  }
+})
+
 // The holdout's ten checks (the test split of bench/tasks-app.yml) name numbers of their own, and a
 // sealed run says nothing about why it failed, so a dataset that drifted from them would read as a
 // regression with nothing to read back. They are pinned here for the same reason as the twenty above.

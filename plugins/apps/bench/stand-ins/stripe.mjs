@@ -88,7 +88,7 @@ function keyOf(auth) {
 /** The path a request means, whichever part of the documented address the caller's base URL held. */
 const readPath = under('/v1')
 
-export async function start() {
+export async function start({ expectWrite = true } = {}) {
   const received = []
   /** The charges refunded in this run, by number, and how much of each is refunded. */
   const refundedHere = new Map()
@@ -179,8 +179,9 @@ export async function start() {
         ...(received.length ? [] : ['the stand-in for Stripe received no request: the setting `baseUrl` was not used']),
         ...(received.some(r => !r.authorized) ? ['a request reached Stripe without the secret key, which goes in as the Basic username or as `Authorization: Bearer …`'] : []),
         ...(received.some(r => r.json) ? ['a POST sent its body as JSON, where the API reads form-encoded parameters and so read none of them'] : []),
-        // The screen said "Refunded" on a new row by now: a refund has to have been made.
-        ...(made.length ? [] : ['no refund was made at Stripe, whatever the screen said']),
+        // The screen said "Refunded" on a new row by now: a refund has to have been made. A task that
+        // asked for no refund at all passes `expectWrite: false`.
+        ...(!expectWrite || made.length ? [] : ['no refund was made at Stripe, whatever the screen said']),
         ...(refunds.some(r => !r.idempotencyKey) ? ['a refund was posted with no `Idempotency-Key` header, so a retry of it would charge the refund twice'] : []),
         ...(twice.length ? [`more than one refund was created for ${twice.join(', ')}`] : []),
       ]

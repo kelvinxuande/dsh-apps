@@ -65,7 +65,10 @@ const scored = r => {
  */
 export async function checkScreen(screen, bundles, { dsh, resolveKey, sourceProfileDir, baseEnv, evidenceDir, trial = runTrial }) {
   if (screen.bundles && bundles.length < screen.bundles) return { pass: false, stepsPassed: 0, stepsTotal: screen.steps.length, score: 0, why: `${bundles.length} bundle(s) installed where the request asks for ${screen.bundles} separate plugins`, bundles: bundles.map(b => b.name) }
-  const standIn = screen.standIn ? await (await import(`./stand-ins/${screen.standIn}.mjs`)).start() : undefined
+  // `standInOptions` is how a task says which of a stand-in's expectations are its own: a stand-in
+  // whose train task asks for a write holds every build to that write unless a read-only task says
+  // otherwise (`expectWrite: false`), and would fail a build for not doing what it was never asked.
+  const standIn = screen.standIn ? await (await import(`./stand-ins/${screen.standIn}.mjs`)).start(screen.standInOptions ?? {}) : undefined
   const steps = screen.steps.map(s => (s.action === 'upload' && s.file ? { ...s, file: join(here, 'stand-ins', s.file) } : s))
   try {
     const given = standIn ? await settingsFor(bundles, standIn.settings) : new Map()

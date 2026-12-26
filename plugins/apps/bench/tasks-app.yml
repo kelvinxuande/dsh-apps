@@ -10,6 +10,9 @@
 #                       session and judges it as an app trial does.
 #   check.screen.screenFirst: run that task after the screen steps (apps_trial's `screen_first`).
 #   check.screen.bundles: the fewest separate plugins the run must install.
+#   check.screen.standInOptions: options the stand-in's `start` takes. `expectWrite: false` is how a
+#                       read-only request says the write another task's request asks of the same
+#                       service is not its own, so the stand-in holds it to the read alone.
 #   check.screen.standIn: a module of bench/stand-ins/ that stands in for the outside service the
 #                       request names. The check starts it and gives its settings (an address, a
 #                       test key) to every installed plugin that has them, so the request names
@@ -674,6 +677,8 @@
   check:
     screen:
       standIn: google-sheets
+      # This app only reads: the write cell I1 belongs to app-roster-sheet's request, not to this one.
+      standInOptions: { expectWrite: false }
       steps:
         # The 90 people's hours add up to 2430, which a build that added the formatted strings as
         # numbers, or read a short row's cells by position, does not reach.
@@ -757,6 +762,8 @@
   check:
     screen:
       standIn: stripe
+      # This app only reads: refunding belongs to app-refund-desk's request, not to this one.
+      standInOptions: { expectWrite: false }
       steps:
         - { action: expect, text: 140 charges, within: 120 }
         # The 140 amounts come to 386750 cents, which only a build that read every page reaches.

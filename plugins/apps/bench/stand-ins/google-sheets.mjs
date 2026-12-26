@@ -155,7 +155,7 @@ function box(text) {
 /** The path a request means, whichever part of the documented address the caller's base URL held. */
 const readPath = under('/v4')
 
-export async function start() {
+export async function start({ expectWrite = true } = {}) {
   const received = []
   /** Every PUT that was accepted, in order, so a check can see what the app wrote and how. */
   const written = []
@@ -272,8 +272,9 @@ export async function start() {
       ...(received.length ? [] : ['the stand-in for Google Sheets received no request: the setting `baseUrl` was not used']),
       ...(received.some(r => !r.authorized) ? ['a request reached Google Sheets without the token as `Authorization: Bearer …`'] : []),
       ...(received.some(r => r.method === 'PUT' && !new URLSearchParams(r.query).get('valueInputOption')) ? ['the app wrote to the sheet without `valueInputOption`, which Sheets refuses'] : []),
-      // The screen said "Total written" by now: I1 has to hold a formula the sheet goes on recalculating.
-      ...(written.some(w => w.at === 'I1' && w.valueInputOption === 'USER_ENTERED' && typeof w.values[0]?.[0] === 'string' && w.values[0][0].startsWith('=')) ? [] : ['no live formula was written to cell I1, whatever the screen said']),
+      // The screen said "Total written" by now: I1 has to hold a formula the sheet goes on
+      // recalculating. A task that asked for no write at all passes `expectWrite: false`.
+      ...(!expectWrite || written.some(w => w.at === 'I1' && w.valueInputOption === 'USER_ENTERED' && typeof w.values[0]?.[0] === 'string' && w.values[0][0].startsWith('=')) ? [] : ['no live formula was written to cell I1, whatever the screen said']),
       ...(written.some(w => w.valueInputOption === 'RAW' && w.values.flat().some(v => typeof v === 'string' && v.startsWith('='))) ? ['the app wrote a formula with `valueInputOption=RAW`, which stores it as text, so the sheet holds a string where a live formula was asked for'] : []),
     ],
     close: () => new Promise(r => server.close(r)),
