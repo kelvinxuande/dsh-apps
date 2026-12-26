@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { readFile } from 'node:fs/promises'
-import { checkFault, describesScreen, ensureWritten, writeAhead, quotedSpans, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorPrompt, evaluatorText, journeyProblem, journeyed, parseWritten, pastOf, planKey, planWords, readWritten, rewriteJourney, runJourneys, settingsKey, ungrounded } from '../lib/evaluator.js'
+import { checkFault, describesScreen, ensureWritten, writeAhead, quotedSpans, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorPrompt, evaluatorText, journeyProblem, journeyShown, journeyed, parseWritten, pastOf, planKey, planWords, readWritten, rewriteJourney, runJourneys, settingsKey, ungrounded } from '../lib/evaluator.js'
 
 const plan = {
   at: '2026-12-10T09:00:00.000Z',
@@ -584,4 +584,21 @@ test('a plan none of whose examples is seen on the app\'s screen is told apart f
   assert.equal((await ensureWritten({ dir: await dir(), bundle, plan, ask: twice([none, 'no JSON']) })).unseen, undefined)
   assert.equal((await ensureWritten({ dir: await dir(), bundle, plan, ask: async () => { throw new Error('offline') } })).unseen, undefined, 'a model that cannot be asked says nothing about the plan')
   assert.deepEqual((await ensureWritten({ dir: await dir(), bundle, plan: { ...plan, examples: [] }, ask: async () => { throw new Error('asked') } })).unseen, [])
+})
+
+test("one journey is shown step by step, and that run counts for nothing", () => {
+  const journey = { example: 'E2', steps: [{ action: 'type', label: 'Status', text: 'Blocked' }, { action: 'click', text: 'Apply' }, { action: 'expect', text: '1 task' }] }
+  const ran = { ok: false, steps: [{ step: 'type "Blocked" in Status', ok: true }, { step: 'click "Apply"', ok: true }, { step: 'expect "1 task"', ok: false, detail: 'not shown within 10 s' }] }
+  const text = journeyShown(journey, ran)
+  assert.match(text, /journey for E2, which failed, step by step/)
+  assert.match(text, /✓ click "Apply"/)
+  assert.match(text, /✗ expect "1 task"\n    not shown within 10 s/)
+  assert.match(text, /counts for nothing/)
+  // The app did not load: the steps are still shown, from the journey itself.
+  const dead = journeyShown(journey, { ok: false, steps: [], why: 'the app did not load: no such route' })
+  assert.match(dead, /– type "Blocked" into the field "Status"/)
+  assert.match(dead, /it could not run: the app did not load/)
+  // A failed run names the option that shows the journey.
+  const run = { journeys: 2, passed: 1, failures: [{ example: 'E2', step: 'expect "1 task"' }], faults: [], answered: ['E1'], unloadable: false, trace: '', written: { plan: 'p', journeys: [] } }
+  assert.match(evaluatorText(run), /run this trial again with `example: "E2"`/)
 })

@@ -47,7 +47,7 @@ import { loadIndex, lookup } from './integrations.js'
 import { playbookEntryProblems } from './playbook.js'
 import { trialNumber, verifyEvidence, writeReceipt } from './evidence.js'
 import { lookPrompt, lookText, parseFindings, LOOK_SYSTEM, type Look } from './look.js'
-import { ensureWritten as ensureJourneys, writeAhead, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorText, journeyed, pastOf, rewriteJourney, runJourneys, saveWritten, settingsKey, type Journey, type JourneyRun } from './evaluator.js'
+import { ensureWritten as ensureJourneys, writeAhead, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorText, journeyed, journeyShown, pastOf, rewriteJourney, runJourneys, saveWritten, settingsKey, type Journey, type JourneyRun } from './evaluator.js'
 import { runWritten, specRun, verifierDir, verifierPassed, verifierText, verifierTrial, VERIFIER_KEY, VERIFIER_URL, type Ask, type Spec, type SpecRun } from './verifier.js'
 import { countKills, killCounts, killsEnough, killsText, mutantsOf, type Kills, type Mutant } from './mutants.js'
 import { sandboxProblem, startSandbox } from './sandbox.js'
@@ -756,6 +756,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       with: { type: 'array', items: { type: 'object', properties: { dir: { type: 'string', required: true }, settings: { type: 'json' } }, additionalProperties: false }, description: 'Other bundle folders to install beside this one for the trial: the connectors an app names. Each may have its own `settings` for this trial (a stand-in\'s address, a test token).' },
       screen: { type: 'array', items: { type: 'object', properties: { action: { type: 'string', enum: ['open', 'click', 'type', 'upload', 'expect'], required: true }, path: { type: 'string' }, selector: { type: 'string' }, label: { type: 'string' }, text: { type: 'string' }, file: { type: 'string' }, within: { type: 'number' } }, additionalProperties: false }, description: 'For kind "app": what a user does on the screen, in order, and what it must then show. An app on the Apps page is opened from its tile first, by the trial: give no step for that. Steps: {action:"click", text or selector}, {action:"type", label or selector, text} (the field is left holding `text`, in place of what it held; in a list to choose from, a `<select>`, it chooses the option with that text), {action:"upload", label or selector, file} (chooses a file in a file field, named by its label: dsh\'s own page has a file field too; `file` is a small sample kept in the bundle\'s folder, its path relative to that folder), {action:"expect", text, selector?, within?} (the text must be shown within 10 s, or within `within` seconds, up to 180, when a model or a service takes longer), {action:"open", path}. Name things as a user would: a field by its `label` (its label, placeholder or aria-label), a button or link by its visible `text`; `selector` is CSS, for anything else. End with an "expect" that only the working behaviour gives, e.g. [{"action":"type","selector":"#words","text":"a b c"},{"action":"click","text":"Count"},{"action":"expect","selector":"#result","text":"3 words"}].' },
       evaluator: { type: 'boolean', description: `Only where the Harness has the evaluator on (apps_plan's checklist then asks for it), and only for an app of the agreed plan. true: the trial does not run your own \`screen\` steps but journeys written from the plan by a model that never saw your bundle, kept where you cannot read them. Give \`with\` and \`settings\` as you would for your own app trial; leave \`screen\`, \`task\` and the expectations out (\`kind\` too: an evaluator trial is an app trial). You are told which journey the screen did not answer and where it stopped.` },
+      example: { type: 'string', description: 'With `evaluator: true`: run only the journey for this acceptance example (e.g. "E2"), and be shown its steps, each marked as it ran. Use it to see what a journey asked for after a run of all of them failed on it. Such a run counts for nothing towards the install, and the held-out journey is never shown.' },
       screen_first: { type: 'boolean', description: 'For kind "app" with both `screen` and `task`: do the screen steps before the task. Set it when the task reads what the screen wrote (notes added on the screen, then listed in chat). Default: the task first, for a screen that shows what the task did.' },
       work_files: { type: 'array', items: { type: 'object', properties: { path: { type: 'string', required: true }, content: { type: 'string' }, file: { type: 'string' } }, additionalProperties: false }, description: 'Files to place in the trial workspace before its task runs (any kind given a task), for tools that read workspace files. Each has a `path` relative to the workspace and either `content` (its text) or `file` (a sample kept in the bundle\'s folder, its path relative to that folder, copied byte for byte: use it for a photo, a recording, a PDF). Name the same path in the task.' },
       mode: { type: 'string', description: 'For kind "mode" or "app": the new mode\'s preset id (default: the one new mode the bundle adds).' },
@@ -772,6 +773,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       const dsh = findDsh()
       if (!dsh) throw new Error('cannot find the dsh command (set DSH_BIN)')
       const kind = trialKind(args)
+      if (args.example?.trim() && args.evaluator !== true) throw new Error('`example` runs one journey of the evaluator\'s, so it goes with `evaluator: true`. To show an acceptance example with a trial of your own, name it in `examples`')
       if (kind === 'task' && !args.task?.trim()) throw new Error('kind "task" needs a task; use kind "mode" for an agent mode, "app" for a screen a user acts on, "boot" for a decoration or configuration-only bundle')
       const refusal = args.expect_error?.trim()
       if (refusal && (!args.expect_tool?.trim() || args.expect_text?.trim() || !args.task?.trim())) throw new Error('`expect_error` is the text a refused call must fail with: give it with a `task` and the `expect_tool` whose error it is, and without `expect_text`')
@@ -880,6 +882,8 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const bundle = plan?.approved ? (plan.bundles ?? []).find(b => b.role === 'app' && b.build && b.name === basename(dir)) : undefined
         if (!plan || !bundle || !sid) throw new Error(`an evaluator trial is for an app of the plan the user agreed to, and ${plan?.approved ? `the plan names no app to build called ${basename(dir)}` : 'no agreed plan is recorded'}`)
         if (kind !== 'app') throw new Error('an evaluator trial is an app trial: give `kind: "app"`')
+        const one = args.example?.trim()
+        if (one && !plan.examples.some(e => e.id === one)) throw new Error(`\`example\` names one acceptance example of the plan to run the journey for, and the plan has no ${one}. Its examples: ${plan.examples.map(e => e.id).join(', ')}`)
         if (!findChrome()) throw new Error('no Chromium-family browser was found on this machine, so no screen can be used. Ask the user to install Google Chrome')
         const started = Date.now()
         const evidence = entry ? join(entry.dir, String(entry.n)) : undefined
@@ -902,6 +906,18 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
           const steps = (r.screen ?? []).map(x => ({ step: x.step, ok: x.ok, ...(x.detail ? { detail: x.detail } : {}), ...(x.note ? { note: x.note } : {}) }))
           const picture = at && !unread && existsSync(join(at, 'screen.png')) ? join(at, 'screen.png') : undefined
           return { ok: r.ok, steps, ...(picture ? { picture } : {}), ...(r.loaded ? {} : { unloadable: true }), ...(r.ok ? {} : { why: r.setupError ?? (r.loaded ? trialWhy(r) : `the app did not load: ${r.loadFailures.join('; ')}`) }) }
+        }
+        // One journey, shown step by step: what an example's journey asked for, after a run of them all failed on it (evaluator.ts).
+        if (one) {
+          const journey = written.written.journeys.find(j => !j.held && j.example === one)
+          if (!journey) return plainJson(refuse(`not trialled: the evaluator has no journey for ${one}. It writes one per acceptance example of the agreed plan: ${written.written.journeys.filter(j => !j.held).map(j => j.example).join(', ') || 'none'}`)) as never
+          const ran = await journeyTrial(dir, true)(journey)
+          const shown: TrialResult = {
+            ok: ran.ok, loaded: !ran.unloadable, loadFailures: [], completed: true, finalReason: 'evaluator', toolsCalled: [], bundleTools: [], issues: [], durationMs: Date.now() - started,
+            evaluator: { text: journeyShown(journey, ran), journeys: 1, passed: ran.ok ? 1 : 0, plan: written.written.plan }, sandbox: { on: sandbox },
+          }
+          againstService(shown)
+          return plainJson(shown) as never
         }
         // A journey that fails for a reason of its own is written again once, then set aside: never counted against the app (evaluator.ts).
         const evaluatorHome = evaluatorDir(sid, bundle.name)

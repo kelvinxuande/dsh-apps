@@ -50,8 +50,25 @@ import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { appsHome } from './runtime.js'
 import type { ControlKind, Plan, PlanBundle, ScreenContract } from './runs.js'
-import { stepsProblem, type ScreenStep } from './screen.js'
+import { describeStep, stepsProblem, type ScreenStep } from './screen.js'
 import type { Ask } from './verifier.js'
+
+/**
+ * One journey as the builder is shown it: the steps the evaluator wrote for one example, each
+ * marked as it ran. Only an example's own journey is ever shown this way, never the held-out one,
+ * and a run of one journey counts for nothing: the install needs a run of them all (tools.ts).
+ */
+export function journeyShown(journey: Journey, ran: Pick<JourneyRun, 'ok' | 'steps' | 'why'>): string {
+  const steps = ran.steps.length
+    ? ran.steps.map(s => `  ${s.ok ? '\u2713' : '\u2717'} ${s.step}${s.detail ? `\n    ${s.detail}` : ''}${s.note ? `\n    ${s.note}` : ''}`)
+    : journey.steps.map(s => `  \u2013 ${describeStep(s)}`)
+  return [
+    `The evaluator's journey for ${journey.example}, ${ran.ok ? 'which passed' : 'which failed'}, step by step:`,
+    ...steps,
+    ...(ran.ok || !ran.why ? [] : [`  it could not run: ${ran.why}`]),
+    `This run is of one journey, so it counts for nothing: the app is installed only once a run of every journey passes (\`evaluator: true\` with no \`example\`). The steps are the evaluator's own, written from the plan: change the screen to answer them, not the plan, and nothing here is a step to copy into a trial of your own.`,
+  ].join('\n')
+}
 
 /** What a person does on the screen for one example, and what the screen must then show. */
 export interface Journey {
@@ -618,6 +635,7 @@ export function evaluatorText(run: EvaluatorRun): string {
   for (const f of run.faults.filter(f => f.outcome === 'disputed')) lines.push(`– the journey for ${f.example} was set aside: ${f.fault}. ${f.example} is owed to a trial of your own that names it in \`examples\`. Say in your report that the evaluator's check of ${f.example} never passed, and what the screen showed at that step.`)
   for (const f of run.faults.filter(f => f.outcome === 'other settings')) lines.push(`– the journey for ${f.example} was set aside: ${f.fault}. What it needs is in the settings and not in the app: change nothing in the app for it. ${f.example} is owed to a trial of your own, given the settings it needs, that names it in \`examples\`.`)
   for (const f of run.faults.filter(f => f.outcome === 'set aside')) lines.push(`– ${f.held ? 'the held-out journey' : `the journey for ${f.example}`} was set aside: ${f.fault}. That is the journey's fault, not the app's: change nothing in the app for it.${f.held ? '' : ` ${f.example} is owed to a trial of your own that names it in \`examples\`.`}`)
+  if (run.failures.some(f => !f.held)) lines.push(`to see one of these journeys step by step, as it ran, run this trial again with \`example: "${run.failures.find(f => !f.held)!.example}"\`: that run is of the one journey and counts for nothing, and the held-out journey is never shown.`)
   if (run.failures.some(f => !f.held)) lines.push('what to do: these journeys were written from the plan the user agreed to, by a model that never saw this bundle. They do what a person does on the screen: type in the fields the plan names, choose from the lists it names, press the buttons it names, and read what the screen then shows. Make the screen do what the plan says, with the labels and the wording it gives. Keep each control the kind the plan says or the user would expect (a list stays a list, a file is chosen and not typed): the journeys work a list and a file field as a person does. Do not fit the screen to the words above, and do not change the plan to get past them: the plan changes only when the user asks.')
   else if (!evaluatorPassed(run) && !run.notRun) lines.push('No journey could be run that counts, so this run shows nothing about the app. Tell the user that the evaluator could not write a usable check from the plan, and ask whether to reword an example so that it names what the screen newly shows.')
   return lines.join('\n')
