@@ -164,7 +164,7 @@ export function trialText(r: TrialResult): string {
     const called = r.toolsCalled.includes(r.expectTool)
     lines.push(`expected tool ${r.expectTool} returned a result: ${r.expectToolCalled ? 'yes' : called ? 'NO (every call of it failed; see the errors below)' : 'NO (the model answered without it)'}`)
   }
-  if (r.expectTextFound !== undefined) lines.push(`expected text in the answer: ${r.expectTextFound ? 'yes' : 'NO'}`)
+  if (r.expectTextFound !== undefined) lines.push(`expected text in the tool's result or the answer: ${r.expectTextFound ? 'yes' : 'NO'}`)
   if (r.toolsCalled.length) lines.push(`tools called: ${r.toolsCalled.join(', ')}`)
   for (const e of r.toolErrors ?? []) lines.push(`✗ call of ${e.tool} failed (${e.code}): ${e.message}`)
   if (r.bundleTools.length) lines.push(`bundle tools the model saw: ${r.bundleTools.join(', ')}`)
@@ -749,7 +749,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       dir: { type: 'string', required: true, description: 'The bundle directory; relative paths resolve from the working directory.' },
       task: { type: 'string', description: 'For kind "task": what to ask the trial agent, phrased so that it must use the new tool, e.g. "Count the words in: the quick brown fox". For kind "mode" or "app", optional: a task to run in a session in the mode, for a bundle that also defines tools (expect_tool and expect_text then apply).' },
       expect_tool: { type: 'string', description: 'Tool the task must make the model call; the trial fails if it is not called.' },
-      expect_text: { type: 'string', description: 'Text the final answer must contain (case-insensitive), e.g. the value the tool returns. A value under four characters ("3", "NO") counts only as a word of its own, so prefer a longer value only the real behaviour gives.' },
+      expect_text: { type: 'string', description: 'Text that what `expect_tool` returned (any tool\'s, with no `expect_tool`) or the final answer must contain (case-insensitive): the value the tool returns, as it returns it. A value under four characters ("3", "NO") counts only as a word of its own, so prefer a longer value only the real behaviour gives.' },
       expect_error: { type: 'string', description: 'For a trial of a refusal (a wrong key, a thing that is not there): text the error of `expect_tool` must contain. The trial then passes when a call of that tool fails saying so, and the words of the answer are not judged. Give it in place of `expect_text`, with a task that makes the model call the tool. Every tool still needs a trial of its own in which it returns.' },
       kind: { type: 'string', enum: ['task', 'mode', 'app', 'boot'], description: '"task" (default) runs the task headlessly; "mode" opens a session in the bundle\'s new agent mode; "app" does what "mode" does when the bundle adds a mode, then uses the screen in a browser as `screen` says; "boot" only checks that a bundle with no tools and no screen a user acts on loads.' },
       profile: { type: 'string', enum: ['headless', 'web'], description: 'For kind "task": "web" runs the task in a full web profile instead of headless (default). Use it when the plugin needs a service headless lacks: credentials, schedule, webServer (a webhook route), fileUploads.' },

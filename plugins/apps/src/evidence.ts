@@ -84,7 +84,7 @@ function trialCall(record: Pick<RunRecord, 'tools'>, t: Pick<TrialEntry, 'at' | 
 }
 
 /** The lines of a failed trial that say a check of the behaviour failed. */
-const ASSERTION = /expected text in the answer: NO|returned a result: NO|^expected error from \S+: NO|^✗ screen:|required tools NOT offered|forbidden tools offered|✗ service/m
+const ASSERTION = /expected text in (?:the tool's result or )?the answer: NO|returned a result: NO|^expected error from \S+: NO|^✗ screen:|required tools NOT offered|forbidden tools offered|✗ service/m
 /** A failure that says nothing about the behaviour. */
 const NOT_THE_BEHAVIOUR = /plugin loaded: NO|apps_check fails|did not finish|rate limit|could not run|not trialled/i
 

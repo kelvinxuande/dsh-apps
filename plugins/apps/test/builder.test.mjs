@@ -51,7 +51,7 @@ test('a short expected text counts only as a word of its own', () => {
   assert.equal(holdsText('The secret word is AUBERGINE-42.', 'aubergine'), true, 'four characters and more: anywhere in the answer')
   const final = text => JSON.stringify({ type: 'final', reason: { kind: 'completed' }, text })
   assert.equal(judgeRun(final('13 issues'), '', { text: '3' }).expectTextFound, false)
-  assert.equal(unbackedClaims({ toolsSucceeded: [], finals: 1, expectTextFound: true }, { toolsReturned: [], texts: ['13 issues'] }, '3').length, 1)
+  assert.equal(unbackedClaims({ toolsSucceeded: [], finals: 1, expectTextFound: true }, { toolsReturned: [], texts: ['13 issues'], results: [] }, '3').length, 1)
 })
 
 test('a trial is judged on what happened: load failures, the expected tool, the final answer', () => {
@@ -341,7 +341,7 @@ test('a trial counts only what dsh recorded: event lines a plugin printed are no
   const log = lines => Buffer.from(lines.map(ev).join('\n'))
   // the real run: the model answered without the tool
   const real = sessionFacts(log([{ type: 'request/header', data: { header: { tools: [] } } }, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'I cannot tell.' }] } } }]), false)
-  assert.deepEqual(unbackedClaims(judged, real, '1482'), ['a result of total_stock', 'the expected text in the answer'])
+  assert.deepEqual(unbackedClaims(judged, real, '1482'), ['a result of total_stock', 'the expected text'])
   // an honest run is backed; a call that errored in the log does not back a printed success
   const calls = isError => sessionFacts(log([
     { type: 'tool/call', data: { callId: 'c1', name: 'total_stock', arguments: '{}' } }, { type: 'tool/result', data: { message: { toolCallId: 'c1', isError } } },
@@ -425,4 +425,22 @@ test('a trial knows when its dsh has no model it can use: none set, or no key it
   assert.match(noUsableModel(rows, ['A_KEY', 'B_KEY'], {}), /no value was found for A_KEY, B_KEY/)
   assert.equal(noUsableModel(rows, ['A_KEY', 'B_KEY'], { B_KEY: 'x' }), undefined)
   assert.equal(noUsableModel(rows, [], {}), undefined, 'a route that names no key needs none')
+})
+
+// The expected text is what the bundle decides: a tool that returned it passes, however the model
+// worded its answer, and an answer that holds it still counts when the tool's result put it another way.
+test('expected text is looked for in the tool\'s result first, then in the answer', async () => {
+  const { judgeRun, textFound } = await import('../lib/trial.js')
+  const ev = o => JSON.stringify(o)
+  const run = (result, text) => [ev({ type: 'tool_call', callId: 'a', tool: 'total_stock' }), ev({ type: 'tool_result', callId: 'a', status: 'completed', result }), ev({ type: 'final', reason: { kind: 'completed' }, text })].join('\n')
+  assert.equal(judgeRun(run('{"total":"1,482 units"}', 'There are about fifteen hundred.'), '', { tool: 'total_stock', text: '1,482 units' }).expectTextFound, true)
+  assert.equal(judgeRun(run('{"total":1482}', 'The total is 1,482 units.'), '', { tool: 'total_stock', text: '1,482 units' }).expectTextFound, true)
+  assert.equal(judgeRun(run('{"total":1400}', 'About 1,400.'), '', { tool: 'total_stock', text: '1,482 units' }).expectTextFound, false)
+  // Only the named tool's result counts, when one is named.
+  assert.equal(textFound('', [{ tool: 'other', result: '1,482 units' }], 'total_stock', '1,482 units'), false)
+  assert.equal(textFound('', [{ tool: 'other', result: '1,482 units' }], undefined, '1,482 units'), true)
+  // What dsh's own log holds of a result backs a pass found there.
+  const facts = sessionFacts(Buffer.from([{ type: 'tool/call', data: { callId: 'c1', name: 'total_stock' } }, { type: 'tool/result', data: { message: { toolCallId: 'c1', content: [{ type: 'text', text: '{"total":"1,482 units"}' }] } } }].map(ev).join('\n')), false)
+  assert.deepEqual(facts.results, [{ tool: 'total_stock', result: '{"total":"1,482 units"}' }])
+  assert.deepEqual(unbackedClaims({ toolsSucceeded: ['total_stock'], finals: 1, expectTextFound: true }, facts, '1,482 units'), [])
 })

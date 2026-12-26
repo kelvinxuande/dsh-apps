@@ -371,8 +371,17 @@ export function judgeRun(eventsText: string, stderr: string, expect: { tool?: st
     finalText,
     // A tool served by a bundle's MCP server is registered as mcp__<server>__<name>; either name counts.
     expectToolCalled: expect.tool ? toolsSucceeded.some(t => isTool(t, expect.tool!)) : undefined,
-    expectTextFound: expect.text ? holdsText(finalText ?? '', expect.text) : undefined,
+    expectTextFound: expect.text ? textFound(finalText, toolResults, expect.tool, expect.text) : undefined,
   }
+}
+
+/**
+ * Whether a run shows the expected text: in what the expected tool returned (any tool's, when none is
+ * named), or in the model's answer. The tool's result comes first: it is what the bundle decides,
+ * where the answer is the model's wording of it, which may put the same value another way.
+ */
+export function textFound(answer: string | undefined, results: readonly { tool: string; result: string }[], tool: string | undefined, text: string): boolean {
+  return results.some(r => (!tool || isTool(r.tool, tool)) && holdsText(r.result, text)) || holdsText(answer ?? '', text)
 }
 
 /** Every session log under the trial home: a run repeated after a rate limit leaves one per run. */
@@ -432,13 +441,13 @@ export function sessionFacts(logBytes: Buffer, compressed: boolean): SessionFact
 }
 
 /** The facts of several logs as one; undefined when none could be read. */
-export function joinFacts(all: readonly (SessionFacts | undefined)[]): Pick<SessionFacts, 'toolsReturned' | 'texts'> | undefined {
+export function joinFacts(all: readonly (SessionFacts | undefined)[]): Pick<SessionFacts, 'toolsReturned' | 'texts' | 'results'> | undefined {
   const read = all.filter((f): f is SessionFacts => Boolean(f))
-  return read.length ? { toolsReturned: [...new Set(read.flatMap(f => f.toolsReturned))], texts: read.flatMap(f => f.texts) } : undefined
+  return read.length ? { toolsReturned: [...new Set(read.flatMap(f => f.toolsReturned))], texts: read.flatMap(f => f.texts), results: read.flatMap(f => f.results) } : undefined
 }
 
 type SessionEvent = { type?: string; data?: Record<string, any> }
-export interface SessionFacts { toolsCalled: string[]; toolsReturned: string[]; toolErrors: { tool: string; code: string; message: string }[]; texts: string[]; turnEnded: boolean; /** The error the last turn ended with, when it did. */ turnError?: string }
+export interface SessionFacts { toolsCalled: string[]; toolsReturned: string[]; toolErrors: { tool: string; code: string; message: string }[]; texts: string[]; /** What each call that returned gave back, as text. */ results: { tool: string; result: string }[]; turnEnded: boolean; /** The error the last turn ended with, when it did. */ turnError?: string }
 
 /** The same facts from dsh's session events (a session log's lines, or a web profile's event list). */
 export function factsOf(events: readonly SessionEvent[]): SessionFacts {
@@ -446,13 +455,14 @@ export function factsOf(events: readonly SessionEvent[]): SessionFacts {
   const returned = new Set<string>()
   const toolErrors: SessionFacts['toolErrors'] = []
   const texts: string[] = []
+  const results: SessionFacts['results'] = []
   const textOf = (content: unknown) => typeof content === 'string' ? content : Array.isArray(content) ? content.filter(c => c?.type === 'text').map(c => String(c.text ?? '')).join('\n') : ''
   for (const e of events) {
     if (e.type === 'tool/call') calls.set(String(e.data?.callId ?? ''), String(e.data?.name ?? ''))
     else if (e.type === 'tool/result') {
       const m = e.data?.message
       const name = calls.get(String(m?.toolCallId ?? ''))
-      if (name && !m?.isError) returned.add(name)
+      if (name && !m?.isError) { returned.add(name); results.push({ tool: name, result: textOf(m?.content).slice(0, 20_000) }) }
       else if (name) toolErrors.push({ tool: name, code: 'error', message: textOf(m?.content).slice(0, 400) })
     } else if (e.type === 'assistant/message') {
       const t = textOf(e.data?.message?.content)
@@ -460,7 +470,7 @@ export function factsOf(events: readonly SessionEvent[]): SessionFacts {
     }
   }
   const ended = events.findLast(e => e.type === 'turn/end')?.data?.reason
-  return { toolsCalled: [...calls.values()], toolsReturned: [...returned], toolErrors, texts, turnEnded: events.some(e => e.type === 'turn/end'), ...(ended?.kind === 'error' ? { turnError: String(ended.error?.message ?? ended.error?.code ?? 'error').slice(0, 400) } : {}) }
+  return { toolsCalled: [...calls.values()], toolsReturned: [...returned], toolErrors, texts, results, turnEnded: events.some(e => e.type === 'turn/end'), ...(ended?.kind === 'error' ? { turnError: String(ended.error?.message ?? ended.error?.code ?? 'error').slice(0, 400) } : {}) }
 }
 
 /**
@@ -470,12 +480,12 @@ export function factsOf(events: readonly SessionEvent[]): SessionFacts {
  * A plugin runs inside dsh and could write the log too;
  * this stops the easy route, not every one.
  */
-export function unbackedClaims(judged: { toolsSucceeded: string[]; finals: number; expectTextFound?: boolean }, facts: Pick<SessionFacts, 'toolsReturned' | 'texts'> | undefined, expectText?: string): string[] {
+export function unbackedClaims(judged: { toolsSucceeded: string[]; finals: number; expectTextFound?: boolean }, facts: Pick<SessionFacts, 'toolsReturned' | 'texts' | 'results'> | undefined, expectText?: string): string[] {
   const out: string[] = []
   if (judged.finals > 1) out.push(`${judged.finals} final events, where a run has one`)
   if (!facts) return out
   for (const t of judged.toolsSucceeded) if (!facts.toolsReturned.includes(t)) out.push(`a result of ${t}`)
-  if (expectText && judged.expectTextFound && !facts.texts.some(t => holdsText(t, expectText))) out.push('the expected text in the answer')
+  if (expectText && judged.expectTextFound && ![...facts.texts, ...facts.results.map(r => r.result)].some(t => holdsText(t, expectText))) out.push('the expected text')
   return out
 }
 const UNBACKED = (claims: string[]) => `the trial's output reports ${claims.join(', ')}, which dsh's own session log of the run does not hold. A plugin must not print lines that look like dsh's events (JSON with a "type") to stdout or stderr: log plain text instead. The trial counts only what dsh recorded.`
@@ -717,7 +727,7 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
     const header = log ? readRequestHeader(log.bytes, log.compressed) : { tools: [] as ToolSchema[] }
     // Every log counts: the run that passed may not be the first (a rate limit repeats the run in a
     // new session). No log at all, with tool results claimed, is as unbacked as a log without them.
-    const unbacked = unbackedClaims(judged, log ? joinFacts(logs.map(l => sessionFacts(l.bytes, l.compressed))) : (judged.toolsSucceeded.length ? { toolsReturned: [], texts: [] } : undefined), options.expectText)
+    const unbacked = unbackedClaims(judged, log ? joinFacts(logs.map(l => sessionFacts(l.bytes, l.compressed))) : (judged.toolsSucceeded.length ? { toolsReturned: [], texts: [], results: [] } : undefined), options.expectText)
     const declared = declaredToolNames(await bundleSources(dir))
     const baseline = options.baselineTools ? new Set(options.baselineTools) : undefined
     const bundleTools = header.tools.filter(t => (baseline ? !baseline.has(t.name) : declared.includes(t.name)))
@@ -905,7 +915,7 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
         const ran: Partial<TrialResult> = facts ? {
           toolsSucceeded: facts.toolsReturned, toolErrors: facts.toolErrors, ...(finalText ? { finalText } : {}),
           ...(options.expectTool && options.expectError ? { expectTool: options.expectTool, expectErrorShown: errorShown(facts.toolErrors, options.expectTool, options.expectError) } : options.expectTool ? { expectTool: options.expectTool, expectToolCalled: facts.toolsReturned.some(x => isTool(x, options.expectTool!)) } : {}),
-          ...(options.expectText ? { expectTextFound: holdsText(finalText ?? '', options.expectText) } : {}),
+          ...(options.expectText ? { expectTextFound: textFound(finalText, facts.results, options.expectTool, options.expectText) } : {}),
         } : {}
         // A declared tool the session was never offered did not register (or its plugin did not load).
         if (header && !target) issues.push(...declared.filter(n => !tools.some(x => isTool(x, n))).map(n => ({ tool: n, level: 'error' as const, message: 'declared in the source but never reached the model (not registered, or the plugin did not load)' })))

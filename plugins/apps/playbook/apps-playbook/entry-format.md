@@ -19,7 +19,7 @@ evidence:                    # required for proven; one item per trial, each wit
       trial: <n>             # run after the passing trial, so its number is higher
       fingerprint: <hex>
       broke: the second page is never fetched
-      failed_on: 'expected text in the answer: NO'
+      failed_on: "expected text in the tool's result or the answer: NO"
 proven_against: stand-in     # a proven connector: stand-in | real (real only when a passing trial called the service itself)
 dsh: '>=0.2.2-rc.3 <0.3.0'   # the dsh versions it was checked on: a range, or one version
 checked: 2026-11-30
