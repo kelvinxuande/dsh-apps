@@ -78,12 +78,15 @@ export function sentMissing(examples: Plan['examples'], log: string, digests: Re
   return out
 }
 
+/** Each moment the user could speak: a turn ended, the agent put a question to them, or they answered one apps_plan put (agree.ts). */
+export const userTurns = (record: Pick<RunRecord, 'turnEnds' | 'tools' | 'answers'>): string[] =>
+  [...(record.turnEnds ?? []), ...record.tools.filter(t => t.tool === 'ask_user_question' && !t.isError).map(t => t.at), ...(record.answers ?? []).filter(a => !a.closed).map(a => a.at)]
+
 /**
- * Whether the user has had the chance to answer since a moment: a turn ended after it, or a question
- * was put to them. An agreement recorded with neither is the agent's own, not the user's.
+ * Whether the user has had the chance to answer since a moment. An agreement recorded with none is the
+ * agent's own, not the user's.
  */
-export const userCouldAnswerSince = (since: string, record: Pick<RunRecord, 'turnEnds' | 'tools'>): boolean =>
-  (record.turnEnds ?? []).some(at => at > since) || record.tools.some(t => t.tool === 'ask_user_question' && !t.isError && t.at > since)
+export const userCouldAnswerSince = (since: string, record: Pick<RunRecord, 'turnEnds' | 'tools' | 'answers'>): boolean => userTurns(record).some(at => at > since)
 
 /**
  * What `apps_plan` says of an app whose plan has no example seen on its screen: its evaluator would
@@ -98,7 +101,7 @@ export const noScreenExample = (app: string, reasons: readonly string[]): string
  * no chance to speak since. A plan changed to get a trial or the evaluator past a failure is no longer
  * what the user agreed to, so it changes only once they have had a turn.
  */
-export const agreedPlanFrozen = (plan: Pick<Plan, 'at' | 'approved'>, record: Pick<RunRecord, 'turnEnds' | 'tools'>): string | undefined =>
+export const agreedPlanFrozen = (plan: Pick<Plan, 'at' | 'approved'>, record: Pick<RunRecord, 'turnEnds' | 'tools' | 'answers'>): string | undefined =>
   plan.approved && !userCouldAnswerSince(plan.at, record) ? 'the user agreed to this plan, and has not spoken since: it changes only when they ask. If a trial or the evaluator fails, change the app so that it does what the plan says. If you think the plan itself is wrong, tell the user why and ask with `ask_user_question` whether to change it (end your turn only when that tool is not offered)' : undefined
 
 /** How many trials of one bundle may fail between two turns of the user before the user is asked. */
@@ -108,8 +111,8 @@ export const FAIL_LIMIT = 8
  * check until it passes is how a check gets gamed, so past the limit the user decides whether to go on.
  * A broken twin is its own folder and is meant to fail; a trial a failing check stopped never ran.
  */
-export function failedSinceUser(dir: string, trials: readonly { at: string; dir: string; ok: boolean; fingerprint?: string }[], record: Pick<RunRecord, 'turnEnds' | 'tools'> | undefined): number {
-  const since = [...(record?.turnEnds ?? []), ...(record?.tools ?? []).filter(t => t.tool === 'ask_user_question' && !t.isError).map(t => t.at)].sort().at(-1) ?? ''
+export function failedSinceUser(dir: string, trials: readonly { at: string; dir: string; ok: boolean; fingerprint?: string }[], record: Pick<RunRecord, 'turnEnds' | 'tools' | 'answers'> | undefined): number {
+  const since = record ? userTurns(record).sort().at(-1) ?? '' : ''
   return trials.filter(t => resolve(t.dir) === resolve(dir) && !t.ok && Boolean(t.fingerprint) && t.at > since).length
 }
 
@@ -218,11 +221,15 @@ export const RESEARCH_LIMIT = 10
  * Past that, more reads are guesses, and the user often knows the page's address. Counted by turn,
  * so an address the user then gives can be read.
  */
-export function researchSpent(record: Pick<RunRecord, 'tools' | 'turnEnds' | 'plan'>): boolean {
-  if (record.plan?.bundles?.length) return false
+export const researchSpent = (record: Pick<RunRecord, 'tools' | 'turnEnds' | 'plan'>): boolean => researchLeft(record) === 0
+/** How many more pages this turn may read, counting one just read (`url`) that the record may not hold yet; undefined once a plan with bundles is recorded, when there is no limit. */
+export function researchLeft(record: Pick<RunRecord, 'tools' | 'turnEnds' | 'plan'>, url?: string): number | undefined {
+  if (record.plan?.bundles?.length) return undefined
   const since = (record.turnEnds ?? []).at(-1) ?? ''
-  const urls = new Set(record.tools.filter(t => READERS.includes(t.tool) && t.at > since).map(t => String((t.args as { url?: unknown } | undefined)?.url ?? t.at).trim().replace(/[#?].*$/, '').replace(/\/$/, '')))
-  return urls.size >= RESEARCH_LIMIT
+  const page = (address: string) => address.trim().replace(/[#?].*$/, '').replace(/\/$/, '')
+  const pages = new Set(record.tools.filter(t => READERS.includes(t.tool) && t.at > since).map(t => page(String((t.args as { url?: unknown } | undefined)?.url ?? t.at))))
+  if (url) pages.add(page(url))
+  return Math.max(0, RESEARCH_LIMIT - pages.size)
 }
 export const RESEARCH_SPENT = `Not fetched: ${RESEARCH_LIMIT} pages were read in this turn and no plan is recorded. More guessing will not find the page. Stop reading and do one of two things. (Follow a documentation's own links, which apps_page lists, rather than guessing addresses: that is how the page is found inside the limit.) If the pages you read tell the service's operations and how a call is let in, for this service and not a sister product or another region's edition of it, write the brief from them and call apps_plan. Otherwise end your turn and ask the user for the address of the service's reference page for what they asked (they often know it), or for a saved copy of it; say in one line what you looked for and did not find.`
 
@@ -681,7 +688,7 @@ export const needsAgreement = (plan: Pick<Plan, 'examples' | 'bundles'>): boolea
 /** Whether a plan is recorded and still waits for the user's agreement, so nothing of it is built or installed yet. */
 export const awaitsAgreement = (plan: Plan | undefined): boolean => Boolean(plan && !plan.approved && needsAgreement(plan))
 /** What apps_scaffold and the install gate say while the plan waits for the user's agreement. */
-export const AWAITING_AGREEMENT = 'the plan recorded in this session waits for the user\'s agreement, and nothing of it is built or installed before they give it: a change they ask for would throw the work away, and an install would put into their Harness what they have not agreed to. Show the user the part of the plan written for them, exactly as apps_plan returned it, and ask with `ask_user_question` whether they agree, so their answer comes back in this turn (end your turn only when that tool is not offered). Once they agree, record it with apps_plan (`approved: true`), then start'
+export const AWAITING_AGREEMENT = 'the plan recorded in this session waits for the user\'s agreement, and nothing of it is built or installed before they give it: a change they ask for would throw the work away, and an install would put into their Harness what they have not agreed to. Call apps_plan with no arguments: it shows the user the plan, asks whether they agree and returns their answer. Start once it says they agreed'
 
 /** Whether a brief's `auth` says the service takes calls with no credential ("None: every endpoint is public"). */
 export const takesNoKey = (auth: string | undefined): boolean => /^\s*(none|no (credential|key|auth\w*|token))\b(?!\s+(was\s+)?(found|documented|stated|given))/i.test(auth ?? '')

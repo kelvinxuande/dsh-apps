@@ -73,7 +73,9 @@ export function stages(record: RunRecord): Stage[] {
   const last = record.updatedAt
   const firstPlan = tools.findIndex(t => isPlan(t) && hasBundles(t))
   // The plan that is in force when the user is asked: the last one recorded with bundles before the agreement.
-  const agreedAt = firstPlan < 0 ? -1 : tools.findIndex((t, i) => i >= firstPlan && isPlan(t) && argsOf(t).approved === true)
+  // An agreement apps_plan asked for itself (agree.ts) belongs to the call that asked, and came when the user answered.
+  const yes = firstPlan < 0 ? undefined : record.answers?.find(a => a.agreed && a.at >= tools[firstPlan]!.at)
+  const agreedAt = firstPlan < 0 ? -1 : yes ? tools.findLastIndex(t => t.tool === 'apps_plan' && t.at <= yes.at) : tools.findIndex((t, i) => i >= firstPlan && isPlan(t) && argsOf(t).approved === true)
   const plans = tools.map((t, i) => ({ t, i })).filter(({ t, i }) => isPlan(t) && hasBundles(t) && (agreedAt < 0 || i <= agreedAt))
   const shown = plans.at(-1)
   const bundles = (shown ? argsOf(shown.t).bundles : []) as { role?: unknown }[]
@@ -127,19 +129,19 @@ export function stages(record: RunRecord): Stage[] {
   if (firstPlan < 0) return out
 
   const planStart = discoverEnd!
-  const planEnd = !needsYes ? planStart : agreedAt >= 0 ? tools[agreedAt]!.at : undefined
+  const planEnd = !needsYes ? planStart : agreedAt >= 0 ? yes?.at ?? tools[agreedAt]!.at : undefined
   const during = tools.filter((_, i) => i > firstPlan && (agreedAt < 0 || i <= agreedAt))
   const turnsBetween = record.turnEnds?.filter(at => at >= planStart && (planEnd === undefined || at <= planEnd)).length
   const asked = during.some(t => t.tool === 'ask_user_question' && !t.isError)
   out.push(span('plan', planStart, planEnd, needsYes ? during : [], {
     needsAgreement: needsYes,
     /** The agreement was recorded in the very call that first recorded the plan: the user cannot have seen it. */
-    agreedInFirstCall: needsYes && agreedAt === firstPlan,
+    agreedInFirstCall: needsYes && !yes && agreedAt === firstPlan,
     /**
      * Whether the user had a chance to answer between the plan and the recorded agreement: a turn
      * ended, or a question was put to them. Undefined when the record holds no turn times.
      */
-    userCouldAnswer: !needsYes ? undefined : agreedAt === firstPlan ? false : asked || (turnsBetween === undefined ? undefined : turnsBetween > 0),
+    userCouldAnswer: !needsYes ? undefined : yes ? true : agreedAt === firstPlan ? false : asked || (turnsBetween === undefined ? undefined : turnsBetween > 0),
     /** Plans recorded with bundles up to the agreement; more than one means the plan was changed. */
     plansRecorded: plans.length,
     examples: examplesGiven,

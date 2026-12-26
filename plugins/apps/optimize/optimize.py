@@ -34,7 +34,7 @@ try with `npm run bench -- --prompts <that folder>/best.yml`, and commit yoursel
     uv run optimize.py --dry-run          # check the plumbing with stand-in scores, no model calls
 
 Options:
-    --key <dotted.key>       a prompts.yml text to rewrite (repeat; default persona.suffix and the six tool descriptions)
+    --key <dotted.key>       a prompts.yml text to rewrite (repeat; default persona.suffix, the two steps' rules and the six tool descriptions)
     --budget <n>             most task runs on the train side (each is one full agent run, a few minutes)
     --parallel <n>           task runs at once (default 3)
     --minibatch <n>          tasks per reflection step (default 3)
@@ -74,7 +74,7 @@ TASKS = [PLUGIN / "bench" / "tasks.yml", PLUGIN / "bench" / "tasks-tool-genesis.
 BENCH = PLUGIN / "bench" / "bench.mjs"
 # Tuning runs are kept with the benchmarks: every candidate's agent runs, fully logged, for replay and later tuning.
 RUNS = PLUGIN.parent.parent / "benchmarks" / "plugins" / "apps" / "tuning"
-DEFAULT_KEYS = ["persona.suffix", "tools.apps_scaffold.description", "tools.apps_check.description", "tools.apps_trial.description", "tools.apps_verdict.description", "tools.apps_plan.description", "tools.apps_library.description"]
+DEFAULT_KEYS = ["persona.suffix", "steps.build", "steps.handover", "tools.apps_scaffold.description", "tools.apps_check.description", "tools.apps_trial.description", "tools.apps_verdict.description", "tools.apps_plan.description", "tools.apps_library.description"]
 PLACEHOLDER = re.compile(r"\{\{\s*([\w.]+)\s*\}\}")
 OBJECTIVE = (
     "These are instructions for an AI agent that builds plugins for an agent harness (DeepSeek Harness), "

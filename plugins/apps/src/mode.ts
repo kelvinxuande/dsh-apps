@@ -37,6 +37,8 @@ import { installGate, keptAt, keptPaths, keptShell, keptWrite, killByName, local
 import { isLocalAddress } from './lint.js'
 import { READERS, RESEARCH_SPENT, isServiceAddress, researchSpent, serviceBases } from './plan.js'
 import { continuation } from './continue.js'
+import { loadPrompts } from './prompts.js'
+import { researchNote, stepsDue } from './steps.js'
 import { gateRecord, readRecord, runsRoot, trialLedger, updateRecord } from './runs.js'
 import { bundleFingerprint } from './fingerprint.js'
 import { dshVersion, installedInProfile, linkedFolders, profileDir } from './runtime.js'
@@ -115,7 +117,7 @@ const START_CHECK_MS = 3000
 const GIVE_UP_MS = 60_000
 const unknownTool = (error: unknown) => /unknown global tool/.test(String((error as Error)?.message ?? error))
 
-type PostExecute = (exec: { name: string; arguments: unknown }, result: { isError?: boolean; value?: unknown; content?: { type?: string; text?: unknown }[] } | undefined, next: () => Promise<unknown>) => Promise<unknown>
+type PostExecute = (exec: { name: string; arguments: unknown; agent?: unknown }, result: { isError?: boolean; value?: unknown; content?: { type?: string; text?: unknown }[] } | undefined, next: () => Promise<unknown>) => Promise<unknown>
 type PreExecute = (exec: { name: string; arguments: unknown; agent?: unknown; signal?: AbortSignal }, next: () => Promise<unknown>) => Promise<unknown>
 
 /** Whether a tool call's arguments name Apps Agent's run-record folder (or its runs/ part under a dsh home). */
@@ -266,7 +268,14 @@ export function apply(ctx: Context, config: Config = {}): void {
       const blocks = result?.content
       if (result?.isError === false && Array.isArray(blocks) && blocks.length === 1 && blocks[0]?.type === 'text' && typeof blocks[0].text === 'string') {
         const text = trimmed(exec.name, exec.arguments, result.value, blocks[0].text)
-        if (text !== undefined) return { kind: 'accept', content: [{ type: 'text', text }] }
+        // Then what the step this result begins needs, and how much reading is left (steps.ts).
+        const id = (exec.agent as { id?: string } | undefined)?.id
+        const wanted = id && (exec.name.startsWith('apps_') || READERS.includes(exec.name)) ? await readRecord(id) : undefined
+        const due = id ? stepsDue(exec, result.value, wanted?.told ?? []) : []
+        const added = [...due.map(s => loadPrompts().steps[s]), ...(wanted ? [researchNote(exec, wanted)] : [])].filter(Boolean)
+        const fresh = due.filter(s => !wanted?.told?.includes(s))
+        if (id && fresh.length) await updateRecord(id, 'apps', r => { r.told = [...new Set([...(r.told ?? []), ...fresh])] })
+        if (text !== undefined || added.length) return { kind: 'accept', content: [{ type: 'text', text: [text ?? blocks[0].text, ...added].join('\n\n') }] }
       }
     } catch { /* the long form is only longer */ }
     return next()

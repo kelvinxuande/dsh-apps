@@ -134,7 +134,7 @@ Every Apps Agent session gets `<dsh home>/dsh-apps/runs/<session id>/`, written 
 | Stage | From | To | Facts |
 |---|---|---|---|
 | `discover` | The session's start | The first plan `apps_plan` accepts | Library and playbook looked at, the research guide read, pages fetched, calls to a service's own API address (a host that begins `api.`, a path that begins with a version or holds `api/v<n>`, or any address under a base address a brief of the first plan names), plans refused, and for each connector what stands behind each part of its brief |
-| `plan` | That plan | The call that records the user's agreement (no length for a single plugin) | Whether a turn ended or a question was asked before the agreement was recorded, plans recorded, examples, each brief as it stood at the agreement |
+| `plan` | That plan | The user's answer, when `apps_plan` asked them, or else the call that records their agreement (no length for a single plugin) | Whether a turn ended or a question was asked before the agreement was recorded, plans recorded, examples, each brief as it stood at the agreement |
 | `build` | The agreement | The end of the record | Scaffolds, trials, installs, the continuation, the verdict, evaluator runs and journeys set aside, plans recorded after the agreement, questions, and the seconds to the first passing app trial of the builder's own and from there to the last install. One span: not split into each connector, its broken copy, the app and hand over |
 
 `bench/stages.mjs` scores the first two ([`bench/README.md`](../bench/README.md#scoring-one-stage)).
@@ -167,7 +167,7 @@ So a dsh update that changes Creator reaches Apps Agent on the next start, with 
 |---|---|
 | `cordis.patch.yml` | The bundle patch: one host row, `dsh-apps` |
 | `preset/mode.yml` | What Apps Agent changes on top of Creator: rows removed, replaced and appended, and rows added into one of Creator's groups (`into`) |
-| `prompts.yml` | The persona and the `apps_*` tools' descriptions, the texts `optimize/` tunes (by default `persona.suffix` and the descriptions `DEFAULT_KEYS` in `optimize/optimize.py` names; `$APPS_PROMPTS` names another file). Parameter descriptions, refusals and hints are in `src/` |
+| `prompts.yml` | The persona, the `apps_*` tools' descriptions and the rules given when a step of the build begins, the texts `optimize/` tunes (by default `persona.suffix`, `steps` and the descriptions `DEFAULT_KEYS` in `optimize/optimize.py` names; `$APPS_PROMPTS` names another file). Parameter descriptions, refusals and hints are in `src/` |
 | `playbook/apps-playbook/` | The playbook skill, loaded in Apps Agent only |
 | `client/apps.js` | The Apps page: Apps Agent's browser half, plain JavaScript with no build step ([The Apps page](apps.md#the-apps-page)) |
 | `src/index.ts` | The host plugin: copies Creator live, registers the mode, fills in the playbook's folder, runs the recorder |
@@ -199,6 +199,8 @@ So a dsh update that changes Creator reaches Apps Agent on the next start, with 
 | `src/stages.ts` | The stages of a build read from a run record, each with its cost and facts (pure, tested) |
 | `src/units.ts`, `src/web.ts`, `src/screen.ts` | Calling an installed bundle's tools with no model (the benchmark's hidden checks); a throwaway web profile for mode, app and web-profile task trials; and the headless browser an app trial drives |
 | `src/prompts.ts` | Loads and validates `prompts.yml` |
+| `src/steps.ts` | Which rules of a step go with a tool result, and how much reading is left |
+| `src/agree.ts` | Puts a plan to the user through dsh's question service and reads their answer |
 | `src/spec.ts` | Reads a service's own description (OpenAPI, Google discovery, GraphQL) and says what it refuses of the requests a trial sent (pure, tested) |
 | `src/spec-store.ts` | Fetches the description a brief names when the plan is recorded, and keeps it under Apps Agent's home for the trials |
 | `src/tap.ts` | Stands between a bundle on trial and its stand-in: records each request and answer, or answers from a recording |

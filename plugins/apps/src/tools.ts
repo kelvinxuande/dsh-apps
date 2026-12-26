@@ -43,6 +43,7 @@ import { copyRuns, limitAt, limitRun, NOT_WAITED, type CopyRuns, type LimitRun }
 import { callsService, isServiceAddress, noScreenExample, AWAITING_AGREEMENT, awaitsAgreement, isRequest, owedHint, BUNDLE_NAME, FAIL_LIMIT, failedSinceUser, serviceBases, THIN_PAGE, bodyWords, briefFromArgs, briefGaps, checklist, entryWithBrief, FOR_USER_CLOSE, FOR_USER_OPEN, pagesFetched, planForUser, quotesUser, renderPlan, ROLES, localAddress, realSettings, screenFromArgs, screenGaps, sentFile, sentMissing, shownExamples, credentialOf, sourcesEmpty, sourcesUnread, trialChecks, userCouldAnswerSince, agreedPlanFrozen, type ChecksForUser } from './plan.js'
 import { bundleDir, entryPath, hostsIn, itemHosts, lastAsked, libraryFault, libraryRoot, listLibrary, renderLibrary, reuseState, SHORTENED, shortenedEvidence, unbumped, updates, type Shown, type Updates } from './library.js'
 import { loadPrompts } from './prompts.js'
+import { AGREED_NOW, askAgreement, notAgreed, type Questions } from './agree.js'
 import { loadIndex, lookup } from './integrations.js'
 import { playbookEntryProblems } from './playbook.js'
 import { trialNumber, verifyEvidence, writeReceipt } from './evidence.js'
@@ -137,6 +138,9 @@ async function onMutant<T>(dir: string, m: Mutant, use: (copy: string) => Promis
 /** How many times a trial whose pass rests on a model's words must pass. */
 const MODEL_JUDGED_RUNS = 3
 
+/** A trial as an entry's `evidence` names it. Its folder is Apps Agent's own data, which the agent may not open, so the path is not given. */
+const evidenceName = (dir: string): string => { const m = /[\\/]runs[\\/]([^\\/]+)[\\/]trials[\\/](\d+)/.exec(dir); return m ? `session ${m[1]}, trial ${m[2]}` : 'kept' }
+
 export function trialText(r: TrialResult): string {
   if (r.setupError && !r.completed && !r.modes) return `Trial could not run: ${r.setupError}`
   const lines = [
@@ -172,7 +176,7 @@ export function trialText(r: TrialResult): string {
   for (const i of r.issues) lines.push(`${i.level === 'error' ? '✗' : '!'} ${i.tool}: ${i.message}`)
   for (const h of r.hints ?? []) lines.push(`what to do: ${h}`)
   if (r.finalText) lines.push(`final answer: ${r.finalText.slice(0, 600)}`)
-  if (r.evidence) lines.push(`evidence: ${r.evidence}`)
+  if (r.evidence) lines.push(`evidence: ${evidenceName(r.evidence)}`)
   if (r.fingerprint) lines.push(`bundle fingerprint: ${r.fingerprint}`)
   return lines.join('\n')
 }
@@ -318,7 +322,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         // The entry's evidence is held to the session's own record, as a later reuse will hold it.
         const proof = item.proofs.find(p => p.fingerprint === item.fingerprint)
         const wrong = proof ? await verifyEvidence({ ...proof, ...(item.provenAgainst ? { against: item.provenAgainst } : {}) }) : 'its `evidence` gives no session and trial number for that fingerprint'
-        if (wrong) return `its entry is \`proven\`, and the run record does not bear its \`evidence\` out: ${wrong}. Name the passing trial of the folder as it is and the twin trial that failed the same trial after it (each trial's number is the last part of its \`evidence:\` line), or record the entry as \`proposed\``
+        if (wrong) return `its entry is \`proven\`, and the run record does not bear its \`evidence\` out: ${wrong}. Name the passing trial of the folder as it is and the twin trial that failed the same trial after it (each trial's \`evidence:\` line gives its session and number), or record the entry as \`proposed\``
         // With the verifier on, a connector is proven only when its checks failed on enough of the host's broken copies (mutants.ts).
         if (options.verifier === 'connectors' && item.role === 'connector') {
           const ran = (await gateRecord(id, PRESET)).trials.filter(t => t.ok && t.verifier && t.fingerprint === item.fingerprint).at(-1)
@@ -444,7 +448,9 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
     },
   }))
 
-  tools.register(defineTool({
+  // The plan tool calls itself once, to record the agreement the user gave when it asked them.
+  let recordPlan: (args: { approved: true }, exec: ToolExecution) => Promise<unknown>
+  const planTool = defineTool({
     name: 'apps_plan',
     description: described.apps_plan!.description,
     parameters: {
@@ -479,7 +485,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       examples: { type: 'array', items: { type: 'object', properties: { input: { type: 'string', required: true }, expect: { type: 'string', required: true }, from: { type: 'string', description: 'The words of the user\'s request this example shows, copied exactly as they wrote them: a phrase, not your summary ("a post that mentions kubernetes", "my filters are still there when I come back"). Each thing the request says the user can do or will see is shown by an example that quotes it; the plan lists for the user every sentence of the request no example quotes.' }, sent: { type: 'array', items: { type: 'string' }, description: 'What the outside service must receive when this example runs, each value word for word as the user gave it (a name, an email, a note, the address looked up). A trial that cites the example then checks the stand-in\'s log of requests for each. Give it on every example that sends the user\'s input to a connector\'s service; leave it out when nothing is sent (a validation error). A plan with a connector needs at least one example with `sent`, even when the service only answers what it is asked: what the user typed is then what it receives. A file the user gives is named as `file: <path>` (a sample kept in the bundle\'s folder, e.g. "file: test/sample.wav"): the stand-in logs the SHA-256 of each file or body it receives, and the trial looks for the sample\'s. Name the file only when the service must get its bytes unchanged.' } }, additionalProperties: false }, description: 'Acceptance examples, 3 to 5 for an app or a connector, and for each app you will build at least one seen on its own screen: `input` is what goes in (what the user types, sends or uploads, or asks the agent), `expect` the result it must give, in words a trial can check (a value on the screen, a text in the answer, a request the service receives). Added to those already recorded.' },
       replace: { type: 'boolean', description: 'true starts the examples again (the user changed the plan); by default new examples are added, as when the user reports a problem that becomes one.' },
       full: { type: 'boolean', description: 'With no other arguments: true returns the whole plan as well as the checklist, for when the chat no longer holds it (a summary stands in place of the earlier chat). By default a call with no arguments returns only the checklist and the next item.' },
-      approved: { type: 'boolean', description: 'true once the user has seen this plan and agreed to it. Never set it for them. Give it in a call of its own: it is refused in a call that also changes the plan, and when no turn has ended (and no question was answered) since the plan last changed.' },
+      approved: { type: 'boolean', description: 'true once the user has seen this plan and agreed to it. Needed only when they agreed in words: apps_plan asks them itself and records the answer. Never set it for them. Before they have answered, it asks them.' },
     },
     output: { schema: { type: 'json' }, render: (_a, v) => text(String((v as { summary: string }).summary)) },
     async execute(args, exec) {
@@ -534,20 +540,23 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       }
       const before = await planOf(id)
       const content = given.length > 0 || bundles !== undefined || args.summary !== undefined || args.needs !== undefined || args.replace === true
-      const changes = content || args.approved !== undefined
+      const questions = host.get('userQuestions') as Questions | undefined
+      // Agreement given before the user could answer, or with a change they have not seen, is not theirs: they are asked instead.
+      const since = before?.changedAt ?? before?.at
+      const waiting = given.length > 0 || Boolean(before?.examples.length && !args.replace) || (bundles ?? before?.bundles ?? []).some(b => b.role !== 'plugin')
+      const early = args.approved === true && waiting && (content || Boolean(!before?.approved && since && !userCouldAnswerSince(since, await gateRecord(id, PRESET))))
+      const approving = early && questions ? undefined : args.approved
+      const changes = content || approving !== undefined
       if (!before && !changes) throw new Error('no plan is recorded yet: give `summary`, `bundles` and, for an app or a connector, `examples`')
       let plan = before
       // The user's agreement is theirs: it is recorded only for a plan they have had the chance to answer to.
-      if (args.approved === true) {
-        const after = bundles ?? before?.bundles ?? []
-        const waits = given.length > 0 || Boolean(before?.examples.length && !args.replace) || after.some(b => b.role !== 'plugin')
-        if (waits && content) throw new Error('this call changes the plan and records the user\'s agreement to it at once, so they cannot have seen what it now says. Record the change without `approved`, show the user the plan as returned, ask them with `ask_user_question`, so their answer comes back in this turn (end your turn only when that tool is not offered), and record `approved: true` on its own once they have agreed')
-        const since = before?.changedAt ?? before?.at
-        if (waits && since && !userCouldAnswerSince(since, await gateRecord(id, PRESET))) throw new Error(`the plan last changed at ${since}, and the user has not had a turn since: nothing they said can be an agreement to it. Show them the plan as apps_plan returned it, say what changed and why, and ask with \`ask_user_question\` whether they agree, so their answer comes back in this turn (end your turn only when that tool is not offered). Record \`approved: true\` only after they answer`)
+      if (approving === true) {
+        if (waiting && content) throw new Error('this call changes the plan and records the user\'s agreement to it at once, so they cannot have seen what it now says. Record the change without `approved`, show the user the plan as returned, ask them with `ask_user_question`, so their answer comes back in this turn (end your turn only when that tool is not offered), and record `approved: true` on its own once they have agreed')
+        if (early) throw new Error(`the plan last changed at ${since}, and the user has not had a turn since: nothing they said can be an agreement to it. Show them the plan as apps_plan returned it, say what changed and why, and ask with \`ask_user_question\` whether they agree, so their answer comes back in this turn (end your turn only when that tool is not offered). Record \`approved: true\` only after they answer`)
       }
       const journeysOf = (b: PlanBundle, of: Plan) => ensureJourneys({ dir: evaluatorDir(id, b.name), bundle: b, plan: of, ask: options.ask ?? askModel }).catch(() => undefined)
       // Agreed to, the plan is frozen, so an app whose screen no example shows is refused here, while an example can still be added.
-      if (args.approved === true && !content && before && !before.approved && options.evaluator === 'apps') for (const b of before.bundles ?? []) {
+      if (approving === true && !content && before && !before.approved && options.evaluator === 'apps') for (const b of before.bundles ?? []) {
         if (b.role !== 'app' || !b.build) continue
         const w = await journeysOf(b, before)
         if (w && 'unseen' in w && w.unseen) throw new Error(`the user's agreement is not recorded: ${noScreenExample(b.name, w.unseen)}. Then show the user the plan as returned and ask again`)
@@ -568,7 +577,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const needsGiven: unknown = typeof args.needs === 'string' ? (() => { try { return JSON.parse(args.needs as string) as unknown } catch { return [args.needs] } })() : args.needs
         const needs = needsGiven === undefined || needsGiven === null ? before?.needs : list(Array.isArray(needsGiven) ? needsGiven : [needsGiven])
         // A plan that changed is a plan the user has not agreed to yet, unless this call says they have.
-        const approved = args.approved ?? (given.length || bundles || args.replace ? false : before?.approved)
+        const approved = approving ?? (given.length || bundles || args.replace ? false : before?.approved)
         // What the screen shows is not what the service got: with a connector in the plan, one example at least says what its service receives.
         const all = [...(args.replace ? [] : before?.examples ?? []), ...added]
         if (given.length && kept?.some(b => b.role === 'connector') && !all.some(e => e.sent?.length)) throw new Error('this plan has a connector, and no example says what its service receives. Give `sent` on each example that sends the user\'s input to the service: the values word for word (every field the user fills in, or the address looked up). A trial that cites the example checks them against the stand-in\'s log, so a field the screen takes and never sends cannot pass')
@@ -649,12 +658,35 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         if (w && 'unseen' in w && w.unseen) unseen.push(noScreenExample(b.name, w.unseen))
         if (w && 'written' in w) checks.push({ app: b.name, journeys: w.written.journeys, ...(w.questions?.length ? { questions: w.questions } : {}) })
       }
-      const forUser = unseen.length ? `The plan is recorded, but do not show it to the user yet: ${unseen.join('\n\n')}.\n\nThe plan and checklist so far, for you:\n` : waits ? `${FOR_USER_OPEN}\n${planForUser(plan!, used, (await readRecord(id))?.asked ?? [], checks)}\n${FOR_USER_CLOSE}\n\n${first}Show the user the part between the two lines exactly as it is: every line, no summary of your own, nothing left out. You may add one sentence before it and nothing after it: it ends by asking for their agreement. Then ask with \`ask_user_question\`: one question, "Do you agree to this plan?", with the options "Agree, go ahead" and "Change something". Their answer comes back in this turn (end your turn to wait only when that tool is not offered). Do not call apps_plan with approved: true before they answer: it is refused. When they agree, call it with approved: true on its own; if they change it, record the change first.\n\nThe full plan and checklist, for you:\n` : ''
+      // The user is asked here, with the plan as it reads for them, once nothing about it is owed first: a page still to be read holds
+      // the question back in the call that records the plan, and not in one made only to ask.
+      const shownPlan = waits && !unseen.length ? planForUser(plan!, used, (await readRecord(id))?.asked ?? [], checks) : ''
+      // One question for one version of the plan in a turn: an answer that was not a yes is acted on, not asked for again.
+      const spoken = await readRecord(id)
+      const replied = !changes && (spoken?.answers ?? []).some(a => a.at > (plan!.changedAt ?? plan!.at) && !(spoken?.turnEnds ?? []).some(t => t > a.at))
+      const agreement = shownPlan && !replied && !(first && changes) ? await askAgreement(questions, shownPlan, exec) : undefined
+      // A call made beside this one may have changed the plan while the user read it: their answer is to what they saw, and is not kept for another version.
+      const now = await planOf(id)
+      if (agreement && agreement.kind !== 'unasked' && (now?.changedAt ?? now?.at) !== (plan!.changedAt ?? plan!.at)) throw new Error('the plan was changed by another call while the user was reading it, so their answer is not recorded: call apps_plan with no arguments, which shows them the plan as it is now and asks again')
+      if (agreement && agreement.kind !== 'unasked') {
+        // An answer comes after the plan it answers, whatever the clock's grain.
+        while (new Date().toISOString() <= (plan!.changedAt ?? plan!.at)) await new Promise(r => setTimeout(r, 1))
+        await record(exec, r => { (r.answers ??= []).push({ at: new Date().toISOString(), agreed: agreement.kind === 'agreed', ...(agreement.kind === 'closed' ? { closed: true } : {}) }) })
+      }
+      if (agreement?.kind === 'agreed') {
+        const agreed = await recordPlan({ approved: true }, exec) as { summary: string }
+        return { ...agreed, summary: `${AGREED_NOW}\n\n${agreed.summary}` } as never
+      }
+      const answered = agreement && agreement.kind !== 'unasked' ? `${notAgreed(agreement)}\n\n` : undefined
+      const held = questions && shownPlan && replied ? `The user has already answered this version of the plan in this turn, and has not agreed to it. Do what their answer asks: record the change they want, or end your turn when they gave none.\n\nThe plan and checklist, for you:\n` : questions && shownPlan && first && changes ? `${first}The user has not been asked about this plan yet: the next call of apps_plan shows it to them and asks.\n\nThe plan and checklist so far, for you:\n` : undefined
+      const forUser = answered ?? held ?? (unseen.length ? `The plan is recorded, but do not show it to the user yet: ${unseen.join('\n\n')}.\n\nThe plan and checklist so far, for you:\n` : waits ? `${FOR_USER_OPEN}\n${shownPlan}\n${FOR_USER_CLOSE}\n\n${first}Show the user the part between the two lines exactly as it is: every line, no summary of your own, nothing left out. You may add one sentence before it and nothing after it: it ends by asking for their agreement. Then ask with \`ask_user_question\`: one question, "Do you agree to this plan?", with the options "Agree, go ahead" and "Change something". Their answer comes back in this turn (end your turn to wait only when that tool is not offered). Do not call apps_plan with approved: true before they answer: it is refused. When they agree, call it with approved: true on its own; if they change it, record the change first.\n\nThe full plan and checklist, for you:\n` : '')
       // The library bundles this plan does not use matter while the plan can still change, not at each look at the checklist.
       const shown = status ? notes.filter(n => !n.startsWith('Also in the library, not in this plan')) : notes
       return { summary: `${forUser}${renderPlan(plan!, items, used, { checklistOnly: status, asked: (await readRecord(id))?.asked ?? [] })}${changed.length ? `\nExamples:\n${changed.map(n => `  - ${n}`).join('\n')}` : ''}${shown.length ? `\nLibrary:\n${shown.map(n => `  - ${n}`).join('\n')}` : ''}${waits || status ? '' : '\n\nWork down the checklist in order. Its ticks come from this session\'s record, so call apps_plan with no arguments to see where the build stands.'}`, ...(JSON.parse(JSON.stringify({ plan, checklist: items })) as { plan: never; checklist: never }) }
     },
-  }))
+  })
+  recordPlan = (args, exec) => planTool.execute(args as never, exec as never) as Promise<unknown>
+  tools.register(planTool)
 
   tools.register(defineTool({
     name: 'apps_scaffold',

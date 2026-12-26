@@ -8,7 +8,8 @@ import { parsePrompts, loadPrompts, promptsPath } from '../lib/prompts.js'
 test("the shipped prompts.yml has the persona and every tool's description", async () => {
   const p = parsePrompts(await readFile(new URL('../prompts.yml', import.meta.url), 'utf8'))
   assert.match(p.persona.prefix, /You are Apps Agent/)
-  assert.match(p.persona.suffix, /apps_check/)
+  assert.match(p.steps.build, /apps_check/)
+  assert.match(p.steps.handover, /Once every bundle of the plan is installed, and not before, stop working/)
   for (const t of ['apps_scaffold', 'apps_check', 'apps_trial', 'apps_verdict', 'apps_plan', 'apps_library', 'apps_page', 'apps_problem', 'apps_look', 'apps_integrations']) assert.ok(p.tools[t].description.length > 40, t)
 })
 
@@ -27,9 +28,11 @@ test('a prompts file with missing texts or unknown template variables is refused
   assert.throws(() => parsePrompts('persona: { prefix: x }'), /persona.suffix/)
   const four = Object.fromEntries(['apps_scaffold', 'apps_check', 'apps_trial', 'apps_verdict'].map(t => [t, { description: 'd' }]))
   assert.throws(() => parsePrompts(JSON.stringify({ persona: { prefix: 'On {{model}}', suffix: '' }, tools: four })), /tools.apps_plan.description/)
+  const steps = { build: 'b', handover: 'h' }
   const tools = { ...four, apps_plan: { description: 'd' }, apps_library: { description: 'd' }, apps_page: { description: 'd' }, apps_problem: { description: 'd' }, apps_integrations: { description: 'd' } }
-  assert.throws(() => parsePrompts(JSON.stringify({ persona: { prefix: 'On {{model}}', suffix: '' }, tools })), /tools.apps_look.description/)
+  assert.throws(() => parsePrompts(JSON.stringify({ persona: { prefix: 'On {{model}}', suffix: '' }, tools, steps })), /tools.apps_look.description/)
   tools.apps_look = { description: 'd' }
-  assert.throws(() => parsePrompts(JSON.stringify({ persona: { prefix: 'Hi {{cwd}}', suffix: '' }, tools })), /\{\{cwd\}\}/)
-  assert.equal(parsePrompts(JSON.stringify({ persona: { prefix: 'On {{model}}', suffix: '' }, tools })).tools.apps_page.description, 'd')
+  assert.throws(() => parsePrompts(JSON.stringify({ persona: { prefix: 'Hi {{cwd}}', suffix: '' }, tools, steps })), /\{\{cwd\}\}/)
+  assert.throws(() => parsePrompts(JSON.stringify({ persona: { prefix: 'x', suffix: '' }, tools, steps: { build: 'b' } })), /steps\.handover/)
+  assert.equal(parsePrompts(JSON.stringify({ persona: { prefix: 'On {{model}}', suffix: '' }, tools, steps })).tools.apps_page.description, 'd')
 })

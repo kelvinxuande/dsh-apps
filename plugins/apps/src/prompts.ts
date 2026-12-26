@@ -1,15 +1,18 @@
 /**
- * Apps Agent's own model-facing texts (prompts.yml): the persona and the tool
- * descriptions. $APPS_PROMPTS names another file to use instead, which is how
+ * Apps Agent's own model-facing texts (prompts.yml): the persona, the tool
+ * descriptions and the rules of each step. $APPS_PROMPTS names another file to use instead, which is how
  * a benchmark scores a candidate rewrite without touching this package.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
+import { STEPS, type Step } from './steps.js'
 
 export interface Prompts {
   persona: { prefix: string; suffix: string }
   tools: Record<string, { description: string }>
+  /** The rules of a step of the build, given when the step begins (steps.ts). */
+  steps: Record<Step, string>
 }
 
 const TOOLS = ['apps_scaffold', 'apps_check', 'apps_trial', 'apps_verdict', 'apps_plan', 'apps_library', 'apps_page', 'apps_problem', 'apps_look', 'apps_integrations']
@@ -26,6 +29,7 @@ export function parsePrompts(text: string): Prompts {
   if (typeof p?.persona?.prefix !== 'string' || !p.persona.prefix.trim()) problems.push('persona.prefix')
   if (typeof p?.persona?.suffix !== 'string') problems.push('persona.suffix')
   for (const t of TOOLS) if (typeof p?.tools?.[t]?.description !== 'string' || !p.tools[t]!.description.trim()) problems.push(`tools.${t}.description`)
+  for (const s of STEPS) if (typeof p?.steps?.[s] !== 'string' || !p.steps[s].trim()) problems.push(`steps.${s}`)
   if (problems.length) throw new Error(`prompts file is missing ${problems.join(', ')}`)
   // Persona texts are dsh templates; a brace group other than a known variable fails prompt assembly.
   for (const key of ['prefix', 'suffix'] as const) {

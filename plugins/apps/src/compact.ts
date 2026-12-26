@@ -11,6 +11,7 @@
  * outside the chat: the plan and its checklist (apps_plan with `full: true`), the bundle's folder, its entry.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { AGREED_NOW, NOT_AGREED } from './agree.js'
 
 export const name = 'dsh-apps-compact'
 export const inject = ['compaction', 'tokenMeter']
@@ -51,12 +52,13 @@ interface Services {
 export function apply(ctx: Context, config: Config = {}): void {
   const { compaction, tokenMeter, logger, on } = ctx as unknown as Services
   const just = new Map<string, 'agreed' | 'installed'>()
-  on.call(ctx, 'tools/result', (async (exec: { name: string; arguments?: unknown; agent?: { id?: string } }, result: { isError?: boolean }) => {
+  on.call(ctx, 'tools/result', (async (exec: { name: string; arguments?: unknown; agent?: { id?: string } }, result: { isError?: boolean; content?: { text?: unknown }[] }) => {
     const id = exec.agent?.id
     if (!id || result?.isError === true) return
     const args = exec.arguments as { action?: unknown; approved?: unknown } | undefined
-    // The user's agreement recorded: the research behind the plan is on record, and the build starts.
-    if (exec.name === 'apps_plan' && args?.approved === true) just.set(id, 'agreed')
+    // The user's agreement recorded, asked for by apps_plan itself or given to it: the research behind the plan is on record, and the build starts.
+    const said = String(result?.content?.[0]?.text ?? '')
+    if (exec.name === 'apps_plan' && (said.startsWith(AGREED_NOW) || (args?.approved === true && !said.startsWith(NOT_AGREED)))) just.set(id, 'agreed')
     // A plugin_manager install that returned without an error: the gate let it through, and the bundle is in.
     if (exec.name === 'plugin_manager' && args?.action === 'install_bundle') just.set(id, 'installed')
   }) as never)

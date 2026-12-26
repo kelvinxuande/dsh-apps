@@ -142,8 +142,8 @@ test('the prompt names the way to mark a secret setting', async () => {
   assert.match(loadPrompts().persona.suffix, /Schema\.string\(\)\.role\('secret'\)/)
   assert.match(loadPrompts().persona.suffix, /no `\.secret\(\)`/)
   // and the trial's port for a listener, how to stop a stand-in, and how to end when nothing is installed
-  assert.match(loadPrompts().persona.suffix, /the trial sets that setting to a free local port, because that is what a user will do, and fails if the bundle does not load with it; it also says whether anything listens there/)
-  assert.match(loadPrompts().persona.suffix, /never use `pkill` or `killall`, never `kill` by a name or pattern, and never signal this app/)
+  assert.match(loadPrompts().steps.build, /the trial sets that setting to a free local port, because that is what a user will do, and fails if the bundle does not load with it; it also says whether anything listens there/)
+  assert.match(loadPrompts().steps.build, /never use `pkill` or `killall`, never `kill` by a name or pattern, and never signal this app/)
   assert.match(loadPrompts().persona.suffix, /begin your final reply with "Not installed:"/)
 })
 
@@ -430,11 +430,12 @@ test('an async call where a value belongs is a warning, naming the function and 
 test('a turn that ends with the plan unasked, or with the build installed and no verdict, is continued once for each', () => {
   const rec = () => emptyRecord('s', 'apps', '2026-11-25T08:00:00.000Z')
   const plan = { at: '2026-11-25T08:01:00.000Z', summary: 'notes', bundles: [{ name: 'notes', role: 'app', build: true }], examples: [{ id: 'E1', input: 'type milk', expect: '1 note' }] }
-  // the plan waits and the user was not asked: ask with ask_user_question, in this turn
+  // the plan waits and the user was not asked: call apps_plan, which asks them in this turn
   const waiting = { ...rec(), plan }
   const agree = continuation(waiting)
   assert.equal(agree.reason, 'agree:2026-11-25T08:01:00.000Z')
-  assert.match(agree.text, /Ask now with `ask_user_question`[^]*do not end it to wait/)
+  assert.match(agree.text, /Call `apps_plan` with no arguments now: it shows them the plan, asks/)
+  assert.equal(continuation({ ...waiting, answers: [{ at: '2026-11-25T08:02:00.000Z', agreed: false, closed: true }] }), undefined, 'apps_plan asked, and they closed the question')
   // asked: the turn may end while the question waits; once sent for this plan, not again
   assert.equal(continuation({ ...waiting, tools: [{ at: '2026-11-25T08:02:00.000Z', tool: 'ask_user_question', args: {} }] }), undefined)
   assert.equal(continuation({ ...waiting, continuedFor: [agree.reason] }), undefined)

@@ -24,8 +24,12 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 - **dsh-apps**: on a Harness with no model that reads pictures, the agent is no longer sent to look at them.
 - **Benchmark**: a library of many files is read whole between runs of the app suite; git's answer was cut short at 1 MB, which ended the run.
 
+- **dsh-apps**: the plan is put to you with a button by the host itself, and your answer is recorded as you gave it. The agent used to show the plan, ask, and report your answer in three steps it often took out of order.
+- **dsh-apps**: the agent is told how many pages it may still read before the limit stops it, and gets the rules for trialling and for handing over when each step begins, not all at the start.
+
 ### Added
 
+- **Benchmark**: `--library new` makes a dated library, and `--against <commit>` compares with an earlier commit in a checkout it makes and removes, both in one folder beside the repository. The report counts failed trials that were wrong about the bundle, and refusals the host could have predicted.
 - **dsh-apps**: Apps Agent, an agent mode listed after Creator, that builds apps for end users, the connectors they need to outside services, and single plugins.
   - **Plan.** It researches each service before it plans, citing sources or the user's own quoted words, and the brief says what the build does about each limit it names: a refusal that says when to try again is waited out, not shown to the user, and agrees the plan with the user through acceptance examples that quote the request; an app's plan also names its screen, control by control. Nothing is built or installed before the user agrees.
   - **Scaffold.** An app is scaffolded from the agreed screen, with a look kit on dsh's theme tokens and an icon; a connector an app uses is scaffolded with the service the app calls. The playbook carries tested recipes for common pieces (a filtered list, a download, saved state, a connector's service) and a guide to dsh's own services.

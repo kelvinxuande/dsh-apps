@@ -529,7 +529,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
       for (const h of again.box?.refused() ?? []) refusedHosts.add(h)
       if (next.ok) { passed++; continue }
       // What failed is what the caller reads; the trial's folder stays the first run's.
-      result = { ...next, ok: false, ...(result.evidence ? { evidence: result.evidence } : {}), hints: [`the same trial passed ${passed} time${passed === 1 ? '' : 's'} and then failed (run ${n} of ${of}; its files are in ${next.evidence ?? 'no folder'}). A pass that does not repeat is chance: make the behaviour hold every time, or make the check one the behaviour decides (a value the tool returns, not a phrase the model may or may not write).`, ...(next.hints ?? [])] }
+      result = { ...next, ok: false, ...(result.evidence ? { evidence: result.evidence } : {}), hints: [`the same trial passed ${passed} time${passed === 1 ? '' : 's'} and then failed (run ${n} of ${of}). A pass that does not repeat is chance: make the behaviour hold every time, or make the check one the behaviour decides (a value the tool returns, not a phrase the model may or may not write).`, ...(next.hints ?? [])] }
     }
     result.passes = { of, passed }
   }

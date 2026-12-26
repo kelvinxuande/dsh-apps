@@ -265,6 +265,7 @@ export async function startProfile({ dsh, sourceProfileDir, bundles = [], privat
    * on a connection that allows interactions. Calling `userQuestions/answer` alone is not
    * enough: it answers timed-out (continued) questions only, so blocking questions would never
    * be answered and the run would wait for its time limit.
+   * The plan Apps Agent puts to the user (src/agree.ts) is agreed to with its button, as a user would.
    * Every other waterfall (approvals) is passed on with `next`, as if no client claimed it.
    */
   const questions = { answered: 0, asked: [], errors: [] }
@@ -296,7 +297,7 @@ export async function startProfile({ dsh, sourceProfileDir, bundles = [], privat
         const isQuestion = item.event === 'user-questions/request'
         const asked = isQuestion ? item.request?.questions ?? [] : []
         const outcome = isQuestion
-          ? { kind: 'result', value: { answers: asked.map((q, i) => ({ id: q.id ?? String(i), selected: [], custom: answerText })) } }
+          ? { kind: 'result', value: { answers: asked.map((q, i) => ({ id: q.id ?? String(i), ...(q.id === 'agree-to-plan' && q.options?.length ? { selected: [q.options[0].label] } : { selected: [], custom: answerText }) })) } }
           : { kind: 'next' }
         try {
           const { response, text } = await fetchWithin(`${at.base}/api/$events/result`, {

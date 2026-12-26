@@ -98,6 +98,6 @@ test('a task that ended with an error and left the process up is stopped the sam
 
 test('a trial result shows the bundle fingerprint, which playbook entries cite as evidence', () => {
   const base = { ok: true, loaded: true, loadFailures: [], completed: true, finalReason: 'completed', toolsCalled: [], bundleTools: [], issues: [], durationMs: 1000 }
-  assert.match(trialText({ ...base, fingerprint: '0123456789abcdef', evidence: '/h/dsh-apps/runs/s-1/trials/2' }), /evidence: \/h\/dsh-apps\/runs\/s-1\/trials\/2\nbundle fingerprint: 0123456789abcdef/)
+  assert.match(trialText({ ...base, fingerprint: '0123456789abcdef', evidence: '/h/dsh-apps/runs/s-1/trials/2' }), /evidence: session s-1, trial 2\nbundle fingerprint: 0123456789abcdef/)
   assert.doesNotMatch(trialText(base), /fingerprint/)
 })

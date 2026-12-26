@@ -12,7 +12,7 @@ title: WhatsApp Cloud API
 use_when: the app sends or receives WhatsApp messages   # the same words as its index row
 status: proposed             # proposed | proven | stale | retired
 evidence:                    # required for proven; one item per trial, each with its own twin
-  - session: <session id>    # from the trial's `evidence:` line: .../runs/<session id>/trials/<n>
+  - session: <session id>    # from the trial's `evidence:` line: session <session id>, trial <n>
     trial: <n>               # the trial that passed
     fingerprint: <hex>       # the whole of its `bundle fingerprint:` line, never cut short
     twin:                    # the same trial on the broken copy (`SKILL.md`, *Broken twin*); in its place, `broken_copy: host` when that trial's result says it failed on a copy the host broke

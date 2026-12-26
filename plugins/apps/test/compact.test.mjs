@@ -18,7 +18,7 @@ function fake(tokens, { fails = false } = {}) {
   }
   const agent = { id: 's1', session: { requestHeader: () => ({}) } }
   const step = () => listeners['agent/pre-step']({ agent, signal: new AbortController().signal }, () => 'next')
-  const result = (name, args, isError = false) => listeners['tools/result']({ name, arguments: args, agent }, { isError })
+  const result = (name, args, isError = false, text) => listeners['tools/result']({ name, arguments: args, agent }, { isError, ...(text ? { content: [{ type: 'text', text }] } : {}) })
   return { ctx, agent, step, result, condensed, warned }
 }
 
@@ -94,4 +94,16 @@ test('the first step after the user\'s agreement is recorded condenses the chat;
   assert.deepEqual(f.condensed, [['s1', 'context-overflow']])
   await f.step()
   assert.equal(f.condensed.length, 1, 'once for an agreement')
+})
+
+test('an agreement apps_plan asked for itself condenses as one given to it does, and a no does not', async () => {
+  const { AGREED_NOW, NOT_AGREED } = await import('../lib/agree.js')
+  const f = fake({ value: AFTER_AGREEMENT })
+  apply(f.ctx, {})
+  await f.result('apps_plan', { approved: true }, false, `${NOT_AGREED} They wrote: "no"`)
+  await f.step()
+  assert.equal(f.condensed.length, 0)
+  await f.result('apps_plan', { summary: 'x' }, false, `${AGREED_NOW}\n\nPlan`)
+  await f.step()
+  assert.equal(f.condensed.length, 1)
 })

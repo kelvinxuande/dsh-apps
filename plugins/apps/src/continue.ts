@@ -4,8 +4,8 @@
  *
  * dsh asks its plugins before a turn closes (`agent/turn-stopping`). Apps Agent answers, at most once
  * for each reason in a session, then lets the turn end:
- * - `agree`: the plan waits for the user's agreement and they were not asked with ask_user_question,
- *   whose answer comes back in the same turn (once for each version of the plan);
+ * - `agree`: the plan waits for the user's agreement and they were not asked for it, by apps_plan or
+ *   with ask_user_question (once for each version of the plan);
  * - `build`: the last trial failed, or a passing bundle is not installed, with the reason the trial
  *   or check gave and the next step;
  * - `verdict`: every bundle of the plan is installed and working, and the user's verdict is not
@@ -49,10 +49,10 @@ export function continuation(record: RunRecord | undefined): { reason: string; w
   const plan = record.plan
   if (plan && awaitsAgreement(plan)) {
     const reason = `agree:${plan.at}`
-    const asked = record.tools.some(t => t.tool === 'ask_user_question' && !t.isError && t.at > plan.at)
+    const asked = record.tools.some(t => t.tool === 'ask_user_question' && !t.isError && t.at > plan.at) || (record.answers ?? []).some(a => a.at > plan.at)
     if (asked || sent.has(reason)) return undefined
     const why = 'the plan waits for the user\'s agreement, and they have not been asked for it'
-    return { reason, why, text: `[Apps Agent] Your turn is ending, but ${why}. Ask now with \`ask_user_question\`: one question, "Do you agree to this plan?", with the options "Agree, go ahead" and "Change something". Their answer comes back in this turn: do not end it to wait. On their agreement call \`apps_plan\` with \`approved: true\` and go on with the checklist.` }
+    return { reason, why, text: `[Apps Agent] Your turn is ending, but ${why}. Call \`apps_plan\` with no arguments now: it shows them the plan, asks, and returns their answer in this turn. On their agreement go on with the checklist.` }
   }
   const built = working(record)
   if (built !== true) {
@@ -61,7 +61,7 @@ export function continuation(record: RunRecord | undefined): { reason: string; w
   }
   if (!plan || record.verdict || sent.has('verdict') || !(plan.bundles ?? []).every(b => installedBundle(b.name, record))) return undefined
   const why = 'every bundle of the plan is installed, and the user\'s verdict is not recorded'
-  return { reason: 'verdict', why, text: `[Apps Agent] Your turn is ending, but ${why}. Finish the hand over now, in this turn: report briefly as step 6 says (unless you already have), then ask with \`ask_user_question\`: "Keep what was built?", with the options "Keep it", "Change something" and "Revert it", and record their answer with \`apps_verdict\`. Then call \`apps_plan\` with no arguments, and end your turn only when its checklist has nothing left but what waits on the user.` }
+  return { reason: 'verdict', why, text: `[Apps Agent] Your turn is ending, but ${why}. Finish the hand over now, in this turn: report briefly as the hand-over rules say (unless you already have), then ask with \`ask_user_question\`: "Keep what was built?", with the options "Keep it", "Change something" and "Revert it", and record their answer with \`apps_verdict\`. Then call \`apps_plan\` with no arguments, and end your turn only when its checklist has nothing left but what waits on the user.` }
 }
 
 /** Whether the build works (true), has nothing to judge (undefined), or why it does not and what to do next. */

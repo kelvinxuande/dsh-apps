@@ -724,3 +724,93 @@ test('an app that calls a service itself is asked for the brief a connector has'
   assert.equal(why({ bundles: [{ ...app, brief: BRIEF }], needs: ['an API key'] }), undefined)
   assert.equal(why({ bundles: [app, { name: 'crm', role: 'connector', build: false }], needs: ['an API key'] }), undefined, 'the connector holds what was found out')
 })
+
+/** apps_plan with a question service that answers as told, in a dsh home of its own. */
+async function asking(fn) {
+  const { registerTools } = await import('../lib/tools.js')
+  const { readRecord, updateRecord } = await import('../lib/runs.js')
+  const home = await mkdtemp(join(tmpdir(), 'apps-agree-'))
+  const was = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const tools = new Map(), asked = [], next = []
+    const userQuestions = { ask: async request => { asked.push(request); const a = await next.shift(); if (a instanceof Error) throw a; return { answers: [{ id: request.questions[0].id, selected: [], ...a }] } } }
+    registerTools({ get: name => (name === 'userQuestions' ? userQuestions : undefined), on: () => () => {}, effect: () => {}, tools: { register: t => { tools.set(t.name, t); return () => {} } } }, { evaluator: 'off' })
+    const agent = { id: `agree-${home.slice(-6)}` }
+    await fn({ asked, next, plan: args => tools.get('apps_plan').execute(args, { agent }), scaffold: () => tools.get('apps_scaffold').execute({ kind: 'tool', name: 'x', dir: join(home, 'x'), title: 'X', description: 'x' }, { agent }), record: () => readRecord(agent.id), turn: () => updateRecord(agent.id, 'apps', r => { (r.turnEnds ??= []).push(new Date(Date.now() + 5).toISOString()) }) })
+  } finally { if (was === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = was; await rm(home, { recursive: true, force: true }) }
+}
+const COUNTER = { summary: 'Counts words.', bundles: [{ name: 'word-count', role: 'plugin' }], examples: [{ input: 'one two', expect: '2' }] }
+
+test('apps_plan puts the plan to the user itself, and their yes is recorded in the same call', () => asking(async ({ asked, next, plan, record }) => {
+  next.push({ selected: ['Agree, go ahead'] })
+  const said = await plan(COUNTER)
+  assert.equal(asked.length, 1)
+  assert.match(asked[0].questions[0].detail, /\*\*Plan:\*\* Counts words\./)
+  assert.ok(asked[0].agent, 'the question reaches the session it is asked in')
+  assert.match(said.summary, /^The user was shown this plan and agreed to it/)
+  assert.ok(!said.summary.includes(FOR_USER_OPEN), 'the agent is not told to show it again')
+  assert.equal(said.plan.approved, true)
+  const r = await record()
+  assert.equal(r.answers.length, 1)
+  assert.equal(r.answers[0].agreed, true)
+  // agreed is agreed: it is not asked again, and changes only when the user speaks
+  await plan({})
+  assert.equal(asked.length, 1)
+  await assert.rejects(plan({ examples: [{ input: 'a', expect: '1' }] }), /has not spoken since/)
+}))
+
+test('an agreement the user has not given is asked for, in place of a refusal', () => asking(async ({ asked, next, plan }) => {
+  next.push({ selected: ['Agree, go ahead'] })
+  const said = await plan({ ...COUNTER, approved: true })
+  assert.equal(asked.length, 1)
+  assert.equal(said.plan.approved, true)
+}))
+
+test('what the user writes is read before anything is built, and one version of a plan is put to them once in a turn', () => asking(async ({ asked, next, plan, scaffold, turn }) => {
+  next.push({ custom: 'Also count the lines' })
+  const said = await plan(COUNTER)
+  assert.match(said.summary, /^The user has not agreed to this plan\. They were shown it and wrote: "Also count the lines"/)
+  assert.notEqual(said.plan.approved, true)
+  await assert.rejects(scaffold(), /Not scaffolded: .*Call apps_plan with no arguments/)
+  assert.match((await plan({})).summary, /^The user has already answered this version/)
+  assert.equal(asked.length, 1)
+  // the changed plan is a new question, and words that are a yes are recorded by the agent
+  next.push({ custom: 'yes, that is it' })
+  await plan({ examples: [{ input: 'a line', expect: '1 line' }] })
+  assert.equal(asked.length, 2)
+  assert.equal((await plan({ approved: true })).plan.approved, true)
+  assert.equal(asked.length, 2)
+  await turn()
+}))
+
+test('a yes to a version the plan has left behind agrees to nothing', () => asking(async ({ asked, next, plan, record }) => {
+  let press
+  next.push(new Promise(r => { press = () => r({ selected: ['Agree, go ahead'] }) }), { custom: 'wait' })
+  const first = plan(COUNTER)
+  while (!asked.length) await new Promise(r => setTimeout(r, 2))
+  await new Promise(r => setTimeout(r, 5))
+  await plan({ examples: [{ input: 'a line', expect: '1 line' }] })
+  press()
+  await assert.rejects(first, /changed by another call while the user was reading it/)
+  assert.notEqual((await record()).plan.approved, true)
+  assert.equal((await record()).answers.filter(a => a.agreed).length, 0)
+}))
+
+test('a closed question is no answer: nothing counts as agreed, and the next turn asks again', () => asking(async ({ asked, next, plan, turn }) => {
+  next.push(Object.assign(new Error('cancelled'), { code: 'ASK_CANCELLED' }))
+  assert.match((await plan(COUNTER)).summary, /closed the question with no answer/)
+  await plan({})
+  assert.equal(asked.length, 1)
+  await turn(); await new Promise(r => setTimeout(r, 10))
+  next.push({ selected: ['Change something'] })
+  assert.match((await plan({})).summary, /chose "Change something"/)
+  assert.equal(asked.length, 2)
+}))
+
+test('where nobody can be asked, the agent shows the plan and asks as before', () => asking(async ({ next, plan }) => {
+  next.push(Object.assign(new Error('no user-questions answerer accepted the request'), { code: 'NO_PROVIDER' }))
+  const said = await plan(COUNTER)
+  assert.ok(said.summary.includes(FOR_USER_OPEN))
+  assert.match(said.summary, /Then ask with `ask_user_question`/)
+}))
