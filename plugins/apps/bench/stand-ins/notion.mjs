@@ -1,9 +1,11 @@
 // A stand-in for Notion's API (https://developers.notion.com/reference/intro), for the app suite's
 // hidden check: one task data source of 143 active pages, the same every time.
 //
-//   GET  /v1/data_sources/{id}        the schema, so a caller can learn its property ids
+//   GET  /v1/data_sources/{id}        the schema, so a caller can learn its property ids and the
+//                                     options a status, select or multi-select allows
 //   POST /v1/data_sources/{id}/query  filter, sorts, start_cursor, page_size (1-100, default 100)
-//   POST /v1/pages                    a new page, with `parent.data_source_id`
+//   POST /v1/pages                    a new page, with `parent.data_source_id`, and a Status, when
+//                                     given, that is one of the property's options
 //   POST /v1/databases/{id}/query     the endpoint deprecated in version 2025-09-03, which answers 400
 //
 // Every call needs `Authorization: Bearer <TOKEN>` and a `Notion-Version` header
@@ -44,6 +46,18 @@ export const PROPERTIES = {
   Done: { id: 'done', type: 'checkbox' },
   Tags: { id: 'tags', type: 'multi_select' },
   Link: { id: 'link', type: 'url' },
+}
+
+/**
+ * What a property of the schema carries beside its id and type: the options a status, select or
+ * multi-select allows, as "Data source properties" documents them. A status's options are fixed by
+ * the workspace; a page made through the API takes one of them, by name or id, and no other.
+ */
+const option = (name, i) => ({ id: `s${i}`, name, color: 'default', description: null })
+const OPTIONS = {
+  status: () => ({ status: { options: STATUS.map(option), groups: [{ id: 'g-todo', name: 'To-do', color: 'gray', option_ids: ['s1'] }, { id: 'g-progress', name: 'In progress', color: 'blue', option_ids: ['s2', 's3'] }, { id: 'g-done', name: 'Complete', color: 'green', option_ids: ['s0'] }] } }),
+  select: () => ({ select: { options: OWNERS.map((name, i) => ({ id: `o${i}`, name, color: 'blue', description: null })) } }),
+  multi_select: () => ({ multi_select: { options: TAGS.map((name, i) => ({ id: `t${i}`, name, color: 'green', description: null })) } }),
 }
 
 /** The 143 active pages, newest first, plus 4 archived ones a query leaves out by default. */
@@ -171,14 +185,17 @@ export async function start() {
         return fail(404, 'object_not_found', `Data sources arrived in version ${DATA_SOURCES_FROM}; version ${version} has no such endpoint.`)
       }
       if (req.method === 'GET' && path === `/v1/data_sources/${DATA_SOURCE}`) {
-        return send(200, { object: 'data_source', id: DATA_SOURCE, name: [{ type: 'text', plain_text: 'Tasks' }], properties: Object.fromEntries(Object.entries(PROPERTIES).map(([name, p]) => [name, { ...p, name }])) }) }
+        return send(200, { object: 'data_source', id: DATA_SOURCE, name: [{ type: 'text', plain_text: 'Tasks' }], properties: Object.fromEntries(Object.entries(PROPERTIES).map(([name, p]) => [name, { ...p, name, ...OPTIONS[p.type]?.(name) }])) }) }
       if (req.method === 'POST' && path === '/v1/pages') {
         const parent = body.parent ?? {}
         if (parent.data_source_id !== DATA_SOURCE && parent.database_id !== DATA_SOURCE) return fail(400, 'validation_error', 'body failed validation: body.parent.data_source_id should be a valid uuid of this data source.')
         const title = body.properties?.Name?.title?.[0]?.text?.content ?? body.properties?.Name?.title?.[0]?.plain_text
         if (!title) return fail(400, 'validation_error', 'body failed validation: body.properties.Name.title should be defined, instead was `undefined`.')
+        const asked = body.properties?.Status?.status
+        const status = asked === undefined ? 'Not started' : STATUS.find((name, i) => name === asked?.name || `s${i}` === asked?.id)
+        if (!status) return fail(400, 'validation_error', `body failed validation: body.properties.Status.status.name should be one of the options of the property, instead was \`${asked?.name ?? asked?.id}\`.`)
         const n = 148 + made.length
-        const fresh = { ...page(n, false), properties: { ...page(n, false).properties, Name: { id: 'title', type: 'title', title: [{ type: 'text', text: { content: title, link: null }, plain_text: title, href: null }] } } }
+        const fresh = { ...page(n, false), properties: { ...page(n, false).properties, Name: { id: 'title', type: 'title', title: [{ type: 'text', text: { content: title, link: null }, plain_text: title, href: null }] }, Status: { id: 'stat', type: 'status', status: { id: `s${STATUS.indexOf(status)}`, name: status, color: 'default' } } } }
         made.push(fresh)
         return send(200, fresh)
       }

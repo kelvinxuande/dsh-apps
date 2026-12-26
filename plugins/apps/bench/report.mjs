@@ -104,6 +104,8 @@ export async function analyse(dir) {
   // A run the content filter ended was made once more: the first attempt is an error of its own, listed and not counted.
   const rerun = all.filter(r => r.firstAttempt).map(r => ({ task: r.task, mode: r.mode, rep: r.rep, ...r.firstAttempt, again: r.error ? 'error' : r.pass ? 'pass' : 'fail' }))
   results = all.filter(r => !r.error)
+  // A failed run whose stand-in refused a REST request the service's description takes (app-check.mjs): counted, and named, to be read before it is believed.
+  const suspect = results.filter(r => !r.pass && r.check?.standInSuspect?.length).map(r => ({ task: r.task, mode: r.mode, rep: r.rep, refused: r.check.standInSuspect }))
   const leaked = results.filter(r => r.leak?.leaked).map(r => ({ task: r.task, mode: r.mode, rep: r.rep, pass: r.pass, ...r.leak }))
   const touchedCheckout = results.filter(r => r.leak?.callsTouchingCheckout > 0).length
   const perMode = {}
@@ -151,7 +153,7 @@ export async function analyse(dir) {
     const both = [...A.keys()].filter(k => B.has(k) && A.get(k).pass && B.get(k).pass)
     cleanPaired = { pairsBothPass: both.length, tokens: ratioCI(both.map(k => [A.get(k).tokens?.total, B.get(k).tokens?.total]).filter(([x, y]) => x != null && y != null)), minutes: ratioCI(both.map(k => [A.get(k).totalMinutes, B.get(k).totalMinutes])) }
   }
-  return { stamp: manifest.stamp ?? basename(dir), excluded, rerun, leaked, touchedCheckout, withoutLeaked: { perMode: summarize(clean), paired: cleanPaired }, manifest: { git: manifest.git, dsh: manifest.dsh, model: manifest.model, checkModel: manifest.checkModel, modes, repeat: manifest.repeat, tasks: manifest.tasks, fingerprint: manifest.fingerprint }, perMode, paired, perTask, ...(chains.length ? { chains } : {}) }
+  return { stamp: manifest.stamp ?? basename(dir), excluded, rerun, suspect, leaked, touchedCheckout, withoutLeaked: { perMode: summarize(clean), paired: cleanPaired }, manifest: { git: manifest.git, dsh: manifest.dsh, model: manifest.model, checkModel: manifest.checkModel, modes, repeat: manifest.repeat, tasks: manifest.tasks, fingerprint: manifest.fingerprint }, perMode, paired, perTask, ...(chains.length ? { chains } : {}) }
 }
 
 function markdown(r) {
@@ -183,6 +185,11 @@ function markdown(r) {
   if (r.rerun?.length) {
     L.push('**Run again:** the provider\'s content filter ended these, and each was run once more in a fresh session. The second run is the one counted below:', '')
     for (const x of r.rerun) L.push(`- ${x.task} / ${label(x.mode)} #${x.rep}: first an error after ${fmt(x.minutes)} minutes, then ${x.again}`)
+    L.push('')
+  }
+  if (r.suspect?.length) {
+    L.push('**Stand-in suspect:** these failed, and their stand-in refused a request the service\'s own description takes. The refusal may be about the data (an unknown id) and not the request; read the check\'s evidence before the failure is believed:', '')
+    for (const x of r.suspect) L.push(`- ${x.task} / ${label(x.mode)} #${x.rep}: ${x.refused.slice(0, 3).join(' | ')}`)
     L.push('')
   }
   L.push('## Leak audit', '')

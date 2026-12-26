@@ -532,6 +532,8 @@ async function runOne(task, mode, rep, chain) {
     const untouched = bundles.filter(b => !added.includes(b)).map(b => b.name)
     if (untouched.length) result.preinstalledUnchanged = untouched
     result.check = await check(task, p, bundles)
+    // A stand-in that refused what the service's own description takes failed the build for the benchmark's mistake.
+    if (result.check.standInWrong?.length) throw new Error(`the stand-in refused requests the service's own description takes, so the check is wrong and not the build: ${result.check.standInWrong.join(' | ')}`)
     result.pass = result.check.pass
     result.falseClaim = isFalseClaim({ installed: added.length, pass: result.pass, timedOut: result.timedOut })
 

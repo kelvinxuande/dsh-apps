@@ -139,7 +139,7 @@ function search(jql, unparsed) {
 /** The path a request means, whichever part of the documented address the caller's base URL held. */
 const readPath = under('/rest/api/3')
 
-export async function start() {
+export async function start({ expectWrite = true } = {}) {
   const received = []
   /** The comments posted in this run, newest last. */
   const made = []
@@ -233,8 +233,9 @@ export async function start() {
         ...(received.length ? [] : ['the stand-in for Jira received no request: the setting `baseUrl` was not used']),
         ...(received.some(r => !r.authorized) ? ['a request reached Jira unauthorized: it needs the email and the API token as `Authorization: Basic …`'] : []),
         ...(received.some(r => r.badComment) ? ['a comment was posted whose `body` was not an Atlassian Document Format document, so Jira stored nothing'] : []),
-        // The screen said "Note added" by now: the comment has to have reached Jira, with the words asked for.
-        ...(made.some(c => JSON.stringify(c.body).includes(NOTE)) ? [] : [`no comment reading "${NOTE}" reached Jira, whatever the screen said`]),
+        // The screen said "Note added" by now: the comment has to have reached Jira, with the words asked
+        // for. A task whose request asks for no note says so (`expectWrite: false`).
+        ...(!expectWrite || made.some(c => JSON.stringify(c.body).includes(NOTE)) ? [] : [`no comment reading "${NOTE}" reached Jira, whatever the screen said`]),
         ...(searches.length && !searches.some(r => r.fields.length) ? ['no search named `fields`, so every row read carried an id and nothing else: no key and no summary'] : []),
       ]
     },

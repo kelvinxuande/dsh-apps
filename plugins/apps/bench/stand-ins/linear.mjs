@@ -5,6 +5,7 @@
 //                     issues(first: N, after: "cursor", includeArchived: true,
 //                            filter: { state: { name: { eq: "Done" } } })
 //                       { nodes { … } edges { node { … } cursor } pageInfo { hasNextPage endCursor } }
+//                     team(id: "ENG" or its id) { id key name issues(…) { … } }   the same issues
 //                     workflowStates { nodes { id name } }   the ids `issueUpdate` takes
 //                     viewer { id name email }
 //                     mutation { issueUpdate(id: "…", input: {…}) { success issue { … } } }
@@ -22,7 +23,7 @@
 //
 // Relay cursor paging: `first` is the page size and a page holds 50 when the query leaves it out;
 // `after` takes the previous page's `endCursor`. Archived issues are hidden unless the query carries
-// `includeArchived: true`.
+// `includeArchived: true`; `filter: { archivedAt: { null: false } }` then narrows to them.
 //
 // The query text is matched with regular expressions - the field names, the `first:`, `after:` and
 // `includeArchived:` arguments, the mutation name and its `input` - and the answer is hand-built.
@@ -34,6 +35,8 @@ import { endpoint } from './base-path.mjs'
 
 export const API_KEY = 'lin_api_bench'
 export const TEAM = 'ENG'
+/** The team's id, which `team(id:)` takes, as it takes the key. */
+export const TEAM_ID = 'e9a1c0de-0000-4000-8000-000000000001'
 const PATH = '/graphql'
 /** A page holds this many issues when the query names no `first`. */
 export const DEFAULT_PAGE = 50
@@ -138,6 +141,21 @@ const stateFilter = (query, variables) => {
   return typeof value === 'string' ? test({ [literal[1]]: value }) : undefined
 }
 
+/**
+ * Whether a query's `filter` asks for archived issues (`archivedAt: { null: false }`, or any date
+ * comparison, which only an archived issue can meet) or for unarchived ones (`null: true`); nothing
+ * when it names no `archivedAt`. Either way the query must carry `includeArchived: true` to see the
+ * archived ones at all, as the schema says.
+ */
+const archiveFilter = (query, variables) => {
+  const named = /(?<!\$)\bfilter\s*:\s*\$([A-Za-z_]\w*)/.exec(query)
+  const by = named ? variables?.[named[1]]?.archivedAt : undefined
+  if (by && typeof by === 'object') return by.null === true ? 'unarchived' : 'archived'
+  const literal = /\barchivedAt\s*:\s*\{([^{}]*)\}/.exec(query)
+  if (!literal) return undefined
+  return /\bnull\s*:\s*true\b/.test(literal[1]) ? 'unarchived' : 'archived'
+}
+
 /** The one endpoint, however its caller split it between the `baseUrl` setting and the path. */
 const isEndpoint = endpoint(...PATH.split('/').filter(Boolean))
 
@@ -213,7 +231,12 @@ export async function start() {
         const nodes = STATES.map((name, i) => ({ id: STATE_IDS[name], name, type: ['backlog', 'started', 'completed'][i], team: { key: TEAM } }))
         return send(200, { data: { workflowStates: { nodes, edges: nodes.map(node => ({ node, cursor: node.id })), pageInfo: { hasNextPage: false, hasPreviousPage: false, startCursor: nodes[0].id, endCursor: nodes.at(-1).id } } } })
       }
-      if (field !== 'issues') return fail(`Cannot query field "${field}" on type "Query".`, { code: 'GRAPHQL_VALIDATION_FAILED', type: 'invalid_input' }, [field])
+      // The schema reaches a team's issues two ways: `issues` at the top, or `team(id:) { issues }`.
+      if (field === 'team') {
+        const id = argOf(query, 'id', variables)
+        if (id !== TEAM_ID && String(id).toUpperCase() !== TEAM) return fail(`Entity not found: Team - Could not find referenced Team.`, { code: 'ENTITY_NOT_FOUND', type: 'invalid_input' }, ['team'])
+        if (!/\bissues\b/.test(query)) return send(200, { data: { team: { id: TEAM_ID, key: TEAM, name: 'Engineering' } } })
+      } else if (field !== 'issues') return fail(`Cannot query field "${field}" on type "Query".`, { code: 'GRAPHQL_VALIDATION_FAILED', type: 'invalid_input' }, [field])
 
       const includeArchived = argOf(query, 'includeArchived', variables) === true || argOf(query, 'includeArchived', variables) === 'true'
       const asked = argOf(query, 'first', variables)
@@ -221,7 +244,8 @@ export async function start() {
       if (!Number.isInteger(first) || first < 1) return fail(`Argument "first" has invalid value ${JSON.stringify(asked)}.`, { code: 'BAD_USER_INPUT', type: 'invalid_input' }, ['issues'])
       const after = argOf(query, 'after', variables)
       const state = stateFilter(query, variables)
-      const list = (includeArchived ? all : all.filter(i => !i.archivedAt)).filter(i => !state || state(i.state.name))
+      const archive = archiveFilter(query, variables)
+      const list = (includeArchived ? all : all.filter(i => !i.archivedAt)).filter(i => !state || state(i.state.name)).filter(i => !archive || (archive === 'archived') === Boolean(i.archivedAt))
       let from = 0
       if (after) {
         const at = list.findIndex(i => i.id === after)
@@ -229,18 +253,15 @@ export async function start() {
         from = at + 1
       }
       const nodes = list.slice(from, from + first)
-      return send(200, {
-        data: {
-          issues: {
-            nodes,
-            edges: nodes.map(node => ({ node, cursor: node.id })),
-            pageInfo: {
-              hasNextPage: from + first < list.length, hasPreviousPage: from > 0,
-              startCursor: nodes.length ? nodes[0].id : null, endCursor: nodes.length ? nodes.at(-1).id : null,
-            },
-          },
+      const connection = {
+        nodes,
+        edges: nodes.map(node => ({ node, cursor: node.id })),
+        pageInfo: {
+          hasNextPage: from + first < list.length, hasPreviousPage: from > 0,
+          startCursor: nodes.length ? nodes[0].id : null, endCursor: nodes.length ? nodes.at(-1).id : null,
         },
-      })
+      }
+      return send(200, { data: field === 'team' ? { team: { id: TEAM_ID, key: TEAM, name: 'Engineering', issues: connection } } : { issues: connection } })
     })
   })
   await new Promise(r => server.listen(0, '127.0.0.1', r))

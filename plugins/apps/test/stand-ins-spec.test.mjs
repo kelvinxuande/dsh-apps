@@ -74,6 +74,7 @@ const CASES = {
   linear: s => [
     { method: 'POST', url: '/graphql', headers: { authorization: s.settings.apiKey, ...json }, body: JSON.stringify({ query: 'query($after: String) { issues(first: 50, after: $after, filter: { state: { name: { eq: "Done" } } }) { nodes { id identifier title state { name } } pageInfo { hasNextPage endCursor } } }', variables: { after: null } }) },
     { method: 'POST', url: '/graphql', headers: { authorization: s.settings.apiKey, ...json }, body: JSON.stringify({ query: '{ workflowStates { nodes { id name } } viewer { id name } }' }) },
+    { method: 'POST', url: '/graphql', headers: { authorization: s.settings.apiKey, ...json }, body: JSON.stringify({ query: '{ team(id: "ENG") { issues(first: 100, includeArchived: true, filter: { archivedAt: { null: false } }) { nodes { identifier archivedAt } pageInfo { hasNextPage endCursor } } } }' }) },
   ],
 }
 
@@ -89,8 +90,42 @@ for (const [name, requests] of Object.entries(CASES)) {
         assert.deepEqual(found.faults, [], `${r.method} ${r.url}`)
         assert.deepEqual(found.unknown, [], `${r.method} ${r.url} is in the description`)
         const answer = await fetch(`${s.url}${r.url}`, { method: r.method, headers: r.headers, ...(r.body ? { body: r.body } : {}) })
-        assert.ok(answer.ok, `${r.method} ${r.url}: the stand-in answered ${answer.status} ${(await answer.text()).slice(0, 300)}`)
+        const text = await answer.text()
+        assert.ok(answer.ok, `${r.method} ${r.url}: the stand-in answered ${answer.status} ${text.slice(0, 300)}`)
+        // A GraphQL service refuses with 200 and an `errors` array.
+        assert.equal(JSON.parse(text).errors, undefined, `${r.method} ${r.url}: the stand-in refused it: ${text.slice(0, 300)}`)
       }
     } finally { await s.close() }
   })
 }
+
+// What a stand-in refused is held to the description by the hidden check (bench/descriptions.mjs): a
+// query the schema validates and the stand-in called invalid is the stand-in's fault; a REST refusal of
+// a request the description takes may be about the data, so it is only a suspect.
+test('a stand-in that refuses what the description takes is named, as wrong or as suspect', async () => {
+  const { disputes } = await import('../bench/descriptions.mjs')
+  const graphql = parseDescription('type Query { thing: Int\n other: Int }')
+  const stripe = await description('stripe')
+  const exchange = (method, url, status, answer, body = '') => ({ method, url, status, body, headers: {}, answer: Buffer.from(JSON.stringify(answer)) })
+  const invalid = name => ({ errors: [{ message: `Cannot query field "${name}" on type "Query".`, extensions: { code: 'GRAPHQL_VALIDATION_FAILED' } }], data: null })
+  const found = disputes([graphql], [
+    exchange('POST', '/graphql', 200, invalid('thing'), JSON.stringify({ query: '{ thing }' })),
+    // The schema has no such field either: the stand-in was right.
+    exchange('POST', '/graphql', 200, invalid('missing'), JSON.stringify({ query: '{ missing }' })),
+    // A refusal of the data, not the query, is no dispute.
+    exchange('POST', '/graphql', 200, { errors: [{ message: 'Invalid cursor', extensions: { code: 'BAD_USER_INPUT' } }] }, JSON.stringify({ query: '{ other }' })),
+  ])
+  assert.equal(found.wrong.length, 1)
+  assert.match(found.wrong[0], /Cannot query field "thing"/)
+  assert.deepEqual(found.suspect, [])
+
+  const rest = disputes([stripe], [
+    exchange('GET', '/v1/charges?limit=10', 400, { error: { message: 'No such charge' } }),
+    exchange('GET', '/v1/charges?limit=10', 401, { error: { message: 'no key' } }),
+    exchange('POST', '/v1/refunds', 400, { error: { message: 'JSON' } }, JSON.stringify({ charge: 'ch_1' })),
+  ])
+  assert.deepEqual(rest.wrong, [])
+  assert.equal(rest.suspect.length, 1, 'the 400 of a request the description takes; not the 401, nor the JSON body the description refuses too')
+  assert.match(rest.suspect[0], /^GET \/v1\/charges answered 400/)
+  assert.deepEqual(disputes([], rest), { wrong: [], suspect: [] })
+})

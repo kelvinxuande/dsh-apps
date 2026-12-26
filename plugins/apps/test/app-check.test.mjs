@@ -1,4 +1,5 @@
 // The app suite's hidden check and its stand-ins (bench/app-check.mjs, bench/stand-ins/).
+import { parseDescription } from '../lib/spec.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -428,6 +429,29 @@ test('a stand-in\'s settings go to the bundles that name them, and the check jud
   assert.match(few.why, /2 bundle\(s\) installed where the request asks for 3/)
 })
 
+// The bundles reach the stand-in through the host's taps, so what the stand-in refused is known,
+// and a refusal the service's own description settles against the stand-in is named as its fault.
+test('the check names a stand-in that refused what the service\'s description takes', async () => {
+  const app = await bundle('lin-app', 'export const Config = { baseUrl: "https://api.linear.app", apiKey: "" }\n')
+  const screen = tasks.find(t => t.id === 'app-archive-review').check.screen
+  let given
+  const trial = async o => {
+    given = o.settings
+    // A query the stand-in does not know, which the schema below has.
+    await fetch(`${o.settings.baseUrl}/graphql`, { method: 'POST', headers: { authorization: o.settings.apiKey, 'content-type': 'application/json' }, body: JSON.stringify({ query: '{ projects { nodes { id } } }' }) })
+    return { ok: false, loaded: true, loadFailures: [], screen: [{ step: 'expect', ok: false }], setupError: 'not shown' }
+  }
+  const schema = parseDescription('type Query { projects: ProjectConnection }\ntype ProjectConnection { nodes: [Project] }\ntype Project { id: ID }')
+  const result = await checkScreen(screen, [app], { trial, descriptions: async name => (name === 'linear' ? [schema] : []) })
+  assert.equal(result.pass, false)
+  assert.match(given.baseUrl, /^http:\/\/127\.0\.0\.1:\d+$/)
+  assert.equal(result.standInWrong.length, 1)
+  assert.match(result.standInWrong[0], /Cannot query field "projects"/)
+  // Without a description, nothing is judged.
+  const blind = await checkScreen(screen, [app], { trial, descriptions: async () => [] })
+  assert.equal(blind.standInWrong, undefined)
+})
+
 test('when none passes, the bundle reported is the one that got furthest through the steps, not the one tried first', async () => {
   const connector = await bundle('hn-conn2', 'export const Config = { baseUrl: "https://example.com" }\n')
   const app = await bundle('hn-app2', 'export const inject = ["hn"]\n')
@@ -487,7 +511,7 @@ test('each stand-in serves the counts its task\'s check asserts', async () => {
 // on the same service never asked: without `expectWrite: false` such a task could not pass at all,
 // however well the build read.
 test('a stand-in asks for a write only where the request asked for one', async () => {
-  for (const name of ['google-sheets', 'stripe']) {
+  for (const name of ['google-sheets', 'jira']) {
     const mod = await import(`../bench/stand-ins/${name}.mjs`)
     const asked = await mod.start()
     const read = await mod.start({ expectWrite: false })
@@ -499,7 +523,7 @@ test('a stand-in asks for a write only where the request asked for one', async (
     } finally { await asked.close(); await read.close() }
   }
   // And the two read-only holdout tasks on those services say so.
-  for (const id of ['app-cost-report', 'app-charge-totals']) {
+  for (const id of ['app-cost-report', 'app-open-work']) {
     assert.equal(tasks.find(t => t.id === id).check.screen.standInOptions.expectWrite, false, id)
   }
 })
@@ -527,8 +551,10 @@ test('each stand-in serves the counts the holdout\'s checks assert', async () =>
   const locked = shopify.products().find(p => p.id === shopify.LOCKED)
   assert.ok(locked, 'app-rename-desk: the product a mutation is refused on is one the shop holds')
 
-  const stripe = await load('stripe')
-  assert.deepEqual([stripe.charges().length, stripe.totalCents(), stripe.refunded()], [140, 386_750, 20], 'app-charge-totals')
+  const jira = await load('jira')
+  const openIssues = jira.issues().filter(i => i.fields.status.name !== 'Done')
+  const webhook = openIssues.find(i => i.fields.summary === 'Webhook retries arrive out of order')
+  assert.deepEqual([openIssues.length, openIssues[0].key, openIssues[0].fields.assignee.displayName, Boolean(webhook)], [116, 'HSP-173', 'Linus Torvalds', true], 'app-open-work')
 
   const drive = await load('google-drive')
   const biggest = drive.sized().sort((a, b) => Number(b.size) - Number(a.size))[0]
@@ -863,4 +889,23 @@ test('the Confluence stand-in lists a space\'s pages by either documented endpoi
     assert.equal(byQuery, 148)
     assert.equal(byPath, 148, 'GET /wiki/api/v2/spaces/{id}/pages reached fewer pages than the listing that takes space-id')
   } finally { await stand.close() }
+})
+
+// A request may ask for a list of the statuses a database allows; Notion gives them in the data
+// source's schema, so the stand-in must, and takes a new page's status only from among them.
+test('the Notion stand-in lists the options a property allows, and a new page takes only one of them', async () => {
+  const notion = await import('../bench/stand-ins/notion.mjs')
+  const s = await notion.start()
+  const head = { authorization: `Bearer ${notion.TOKEN}`, 'notion-version': '2026-03-11', 'content-type': 'application/json' }
+  try {
+    const schema = await (await fetch(`${s.url}/v1/data_sources/${notion.DATA_SOURCE}`, { headers: head })).json()
+    assert.deepEqual(schema.properties.Status.status.options.map(o => o.name), ['Done', 'Not started', 'In progress', 'Blocked'])
+    assert.deepEqual(schema.properties.Owner.select.options.map(o => o.name), ['Ada', 'Grace', 'Linus'])
+    const make = status => fetch(`${s.url}/v1/pages`, { method: 'POST', headers: head, body: JSON.stringify({ parent: { data_source_id: notion.DATA_SOURCE }, properties: { Name: { title: [{ text: { content: 'Draft the retro notes' } }] }, ...(status ? { Status: { status } } : {}) } }) })
+    const made = await (await make({ name: 'In progress' })).json()
+    assert.equal(made.properties.Status.status.name, 'In progress')
+    assert.equal((await (await make({ id: 's3' })).json()).properties.Status.status.name, 'Blocked')
+    assert.equal((await make({ name: 'To do' })).status, 400)
+    assert.equal((await (await make()).json()).properties.Status.status.name, 'Not started')
+  } finally { await s.close() }
 })

@@ -52,10 +52,6 @@ export function charges() {
 
 /** How many charges are not already refunded, and so can still be refunded. */
 export const refundable = () => charges().filter(c => !c.refunded).length
-/** How many are already refunded. */
-export const refunded = () => charges().filter(c => c.refunded).length
-/** What every charge comes to, in the currency's smallest unit: the list envelope carries no such sum. */
-export const totalCents = () => charges().reduce((sum, c) => sum + c.amount, 0)
 
 /** The customer as expand[]=customer returns it, in place of the id string. */
 const customerOf = n => ({ id: `cus_${n}`, object: 'customer', name: `Customer ${n}`, email: `customer${n}@example.com` })
@@ -88,7 +84,7 @@ function keyOf(auth) {
 /** The path a request means, whichever part of the documented address the caller's base URL held. */
 const readPath = under('/v1')
 
-export async function start({ expectWrite = true } = {}) {
+export async function start() {
   const received = []
   /** The charges refunded in this run, by number, and how much of each is refunded. */
   const refundedHere = new Map()
@@ -179,9 +175,8 @@ export async function start({ expectWrite = true } = {}) {
         ...(received.length ? [] : ['the stand-in for Stripe received no request: the setting `baseUrl` was not used']),
         ...(received.some(r => !r.authorized) ? ['a request reached Stripe without the secret key, which goes in as the Basic username or as `Authorization: Bearer …`'] : []),
         ...(received.some(r => r.json) ? ['a POST sent its body as JSON, where the API reads form-encoded parameters and so read none of them'] : []),
-        // The screen said "Refunded" on a new row by now: a refund has to have been made. A task that
-        // asked for no refund at all passes `expectWrite: false`.
-        ...(!expectWrite || made.length ? [] : ['no refund was made at Stripe, whatever the screen said']),
+        // The screen said "Refunded" on a new row by now: a refund has to have been made.
+        ...(made.length ? [] : ['no refund was made at Stripe, whatever the screen said']),
         ...(refunds.some(r => !r.idempotencyKey) ? ['a refund was posted with no `Idempotency-Key` header, so a retry of it would charge the refund twice'] : []),
         ...(twice.length ? [`more than one refund was created for ${twice.join(', ')}`] : []),
       ]

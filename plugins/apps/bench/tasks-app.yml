@@ -742,34 +742,35 @@
         - { action: click, text: Rename }
         - { action: expect, text: Product is not available for update, within: 60 }
 
-- id: app-charge-totals
+- id: app-open-work
   split: test
   level: hard
   prompt: >-
-    Build me an app called Charge Totals over our Stripe account. It shows the charges as rows with the
-    description, the customer's id and the amount in dollars and cents as, for example, "$45.00" —
-    Stripe gives an amount in the currency's smallest unit, so 4500 is $45.00. There are more charges
-    than one page of the API holds, so every page has to be read. Above the rows it says how many there
-    are as, for example, "12 charges" (or "1 charge"), what they come to altogether as, for example,
-    "$123.45 in total", and how many of them are already refunded as, for example, "3 refunded". It
-    needs a secret key, which it takes from a setting called `apiKey` and sends as Stripe documents, as
-    the user name of HTTP basic authentication with no password; it takes Stripe's address from a
-    setting called `baseUrl`, by default the real one, so that I can point it at a test server. Stripe's
-    API is documented at https://docs.stripe.com/api/charges/list: mind how few charges a page holds by
-    default, that the answer carries no count of its own so the only way to the whole set is to page
-    with `starting_after` until it says there are no more, and that the `customer` of a charge is an id
-    and not an object.
+    Build me an app called Open Work over our Jira project HSP. It shows the issues that are not done
+    yet as rows with the key, the summary, the status and the assignee's name, newest first, and above
+    them says how many there are as, for example, "12 open issues" (or "1 open issue"). Done issues do
+    not belong on this screen, and there are more open issues than one page of the API holds, so every
+    page has to be read. It needs an API token, which it takes from a setting called `apiToken`, with
+    the account's address from a setting called `email`, and sends the two as HTTP basic
+    authentication the way Atlassian documents; it takes Jira's address from a setting called
+    `baseUrl`, by default the real one, so that I can point it at a test server. Jira's API is
+    documented at
+    https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/: mind that
+    issues are searched for with JQL at `/rest/api/3/search/jql`, that the answer carries only each
+    issue's id unless the request says which fields it wants, and that paging is by `nextPageToken`,
+    which is simply absent on the last page.
   check:
     screen:
-      standIn: stripe
-      # This app only reads: refunding belongs to app-refund-desk's request, not to this one.
+      standIn: jira
+      # This app only reads: the note belongs to app-sprint-desk's request, not to this one.
       standInOptions: { expectWrite: false }
       steps:
-        - { action: expect, text: 140 charges, within: 120 }
-        # The 140 amounts come to 386750 cents, which only a build that read every page reaches.
-        - { action: expect, text: '$3,867.50 in total', within: 30 }
-        - { action: expect, text: 20 refunded }
-        - { action: expect, text: cus_140 }
+        # 116 of the 173 issues are not Done, which only a search that leaves Done out and reads every page shows.
+        - { action: expect, text: 116 open issues, within: 120 }
+        - { action: expect, text: Webhook retries arrive out of order, within: 30 }
+        # The assignee is a field beyond the id, so it reaches the screen only if the search asked for it.
+        - { action: expect, text: Linus Torvalds }
+        - { action: expect, text: HSP-173 }
 
 - id: app-large-files
   split: test
