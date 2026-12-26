@@ -10,10 +10,9 @@
  *   - one more journey that is held out, which does what two examples do in one run, in one go.
  *     A screen that does each thing alone and loses the first when the second is done fails it,
  *     and the builder is told only that it failed, never its steps. It does not stop the install:
- *     a check the builder cannot read is one it can only guess at, so its failure goes to the user. It ends on what the second
- *     part newly shows, a count or a total over both parts where the plan names one: the first
- *     part's own text is on the screen by then, and screen.ts counts text that was already there
- *     only where it is shown anew, so asking for it again would fail every app.
+ *     a check the builder cannot read is one it can only guess at, so its failure goes to the user. Its last steps must between them
+ *     show something the second part changed, a count or a total over both parts where the plan
+ *     names one; they may also name what the first part left on the screen (screen.ts).
  *
  * A journey may name only what the plan names. The model is not asked which of its checks are
  * mechanical: every step is a click, some typing or text that must show, and the browser decides
