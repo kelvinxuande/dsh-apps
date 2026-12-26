@@ -18,7 +18,7 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 - **dsh-whitelabel**: the Desktop build follows dsh 0.3.0-rc.4's files, takes a logo that states its own size, and takes a relative `--src`.
 - **Developer setup**: `npm test` runs on every supported Node; `npm run profile:push` keeps an added provider when a row has no `id`, writes a new profile's patch laid out as `profiles/` has it, and tries a refused install again.
 
-- **dsh-apps**: screen steps may expect a text again once the steps left it (a filter set and taken off); a connector scaffolded with `credential: true` waits out a refusal that says when to come back.
+- **dsh-apps**: after a click or typing, a screen step's expects need between them show only one thing that step changed, and may also name what stayed (a row left after a filter); a word that moved to another element, such as a row that went from "Not refunded" to "Refunded", counts as changed. Each expect used to have to raise its text's count on the page, which failed many right screens. A connector scaffolded with `credential: true` waits out a refusal that says when to come back.
 - **dsh-apps**: on a Harness with no model that reads pictures, the agent is no longer sent to look at them.
 - **Benchmark**: a library of many files is read whole between runs of the app suite; git's answer was cut short at 1 MB, which ended the run.
 

@@ -143,19 +143,6 @@ export function stepsProblem(steps: readonly ScreenStep[] | undefined, opts: { o
   if (lastAct < 0 && !opts.opened) return 'the screen steps do nothing a user would do: add a "click", "type" or "upload" step before the "expect"'
   if (lastAct < 0 && !steps.some(s => s.action === 'expect')) return 'the screen steps check nothing: add an "expect" step that says what the screen must show'
   if (!steps.slice(lastAct + 1).some(s => s.action === 'expect')) return 'the screen steps end without an "expect" after the last click, type or upload: say what the screen must show once the user has acted'
-  // The same text expected twice with nothing opened between: the second is on the page already, and the screen refuses it.
-  // Unless the steps left it and came back: an act that showed something else, then another act (a filter set and taken off again).
-  // `left`: an act since showed something else. Whether the text is new the second time is then for the screen to tell.
-  const seen = new Map<string, { acted: boolean; left: boolean }>()
-  for (const s of steps) {
-    if (s.action === 'open') seen.clear()
-    if (s.action !== 'expect') { for (const [t, was] of seen) if (was.left) seen.delete(t); else was.acted = true; continue }
-    if (s.selector) continue
-    const t = s.text!.trim().toLowerCase()
-    if (seen.has(t)) return `the steps expect "${s.text!.trim()}" twice. The second time it is on the page already, so it shows nothing about the step before it and the screen refuses it. Expect text that only that step's result shows (a count or a total that changed, a new line)`
-    for (const was of seen.values()) if (was.acted) was.left = true
-    seen.set(t, { acted: false, left: false })
-  }
   // What the page shows before anyone acts is no result.
   const own = steps.flatMap(s => [s.action === 'click' ? s.text : undefined, s.action !== 'expect' ? s.label : undefined]).filter((t): t is string => Boolean(t?.trim())).map(t => t.toLowerCase())
   const idle = steps.slice(lastAct + 1).filter(s => s.action === 'expect' && !s.selector).find(s => own.some(t => t.includes(s.text!.trim().toLowerCase())))
@@ -223,6 +210,28 @@ const SETTLE_MS = 5_000
 // Runs in the page after a step acted: resolves once no request is out and nothing on the page has changed for a
 // moment, or when the wait is up. A person sees the answer to a click before the next one; steps a few milliseconds
 // apart would type into a field the page is about to empty, or press a button that is still greyed out.
+/**
+ * What the page shows, kept just before a user acts, so that an "expect" after it can tell what the
+ * act changed: each shown element and the text it shows. Kept in the page, which a later step reads.
+ */
+const SNAPSHOT = `(() => { window.__appsBefore = [...document.body.querySelectorAll('*')].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && el.checkVisibility?.() !== false).map(el => [el, el.innerText ?? '']); return true })()`
+
+/**
+ * Whether the act before an "expect" changed what shows its text: the smallest elements that hold the
+ * text, read as the words each holds, include words more often now than before the act. So a row
+ * that went from "Not refunded" to "Refunded" shows "Refunded" anew, though the page holds the word
+ * as often as it did; and a page drawn again from scratch, with the same words, shows nothing new.
+ */
+const CHANGED = `(want) => {
+  const times = ${timesShown.toString()}
+  const shown = () => [...document.body.querySelectorAll('*')].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && el.checkVisibility?.() !== false).map(el => [el, el.innerText ?? ''])
+  const smallest = pairs => { const holding = pairs.filter(([, t]) => times(t, want) > 0); return holding.filter(([el]) => !holding.some(([other]) => other !== el && el.contains(other))).map(([, t]) => t.trim().toLowerCase().replace(/\\s+/g, ' ')) }
+  const count = list => list.reduce((m, t) => m.set(t, (m.get(t) ?? 0) + 1), new Map())
+  const was = count(smallest(window.__appsBefore ?? []))
+  for (const [t, n] of count(smallest(shown()))) if (n > (was.get(t) ?? 0)) return true
+  return false
+}`
+
 const SETTLED = `new Promise(resolve => {
   const start = performance.now()
   let last = start
@@ -402,8 +411,12 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
     const onElement = (s: ScreenStep, body: string) => `(() => { const el = (${FIND})(${JSON.stringify(s.selector ?? null)}, ${JSON.stringify(s.label ?? null)}, ${JSON.stringify(s.text ?? '')}); return el ? (${body})(el) : null })()`
     const centre = (s: ScreenStep) => until<{ x: number; y: number }>(onElement(s, `el => { el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }`), stepMs)
     const click = async (at: { x: number; y: number }) => { for (const type of ['mousePressed', 'mouseReleased']) await page('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 }) }
-    // What the page showed just before the last thing the user did: text that was there then is not that step's result.
-    let before: string | undefined
+    // Whether the page was kept (SNAPSHOT) before the last thing the user did, and whether an "expect"
+    // since then has shown something that act changed. After an act, the expects up to the next act
+    // must between them show its result; each on its own need only be on the page (a row that stayed
+    // after a filter), so the last of them waits for the result when none before it showed one.
+    let acted = false
+    let shownSince = false
     // The controls the plan names, looked for once the app is open: a screen that dropped one fails
     // here, where the reason is the control, and not later at a step that could not reach it.
     let extra = 0
@@ -426,22 +439,30 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
       await dismiss()
       let detail: string | undefined
       let note: string | undefined
-      if (s.action === 'open') before = undefined
-      else if (s.action !== 'expect') before = String(await evaluate('document.body.innerText.toLowerCase()').catch(() => '') ?? '')
+      if (s.action === 'open') acted = false
+      else if (s.action !== 'expect') { acted = Boolean(await evaluate(SNAPSHOT).catch(() => false)); shownSince = false }
       if (s.action === 'open') await open(new URL(s.path ?? '/', origin).href)
       else if (s.action === 'expect') {
         const want = JSON.stringify(s.text!.trim().toLowerCase())
         const where = s.selector ? `[...document.querySelectorAll(${JSON.stringify(s.selector)})].map(e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) ? String(e.value ?? '') : (e.innerText ?? e.textContent ?? '')).join('\\n')` : 'document.body.innerText'
         const waitMs = s.within ? Math.min(s.within, MAX_WITHIN) * 1000 : stepMs
-        // Text the page showed before the step in front of this one (a list's option that names a size, say) counts only
-        // where it is shown once more: the step's result is the new occurrence, not the one that was there.
-        const had = !s.selector && before ? timesShown(before, s.text!) : 0
-        const times = `(${timesShown})(${where}, ${want})`
-        if (!await until(`${times} > ${had}`, waitMs)) {
+        const present = `(${timesShown})(${where}, ${want}) > 0`
+        const changed = `(${CHANGED})(${want})`
+        // A selector names where the result goes, so what it holds is taken as the result.
+        const owed = acted && !s.selector && !shownSince
+        const last = options.steps[i + 1]?.action !== 'expect'
+        const notShown = async () => {
           const shown = String(await evaluate(`(${where}).trim().split(/\\s*\\n\\s*/).filter(Boolean).join(' | ').slice(-400)`).catch(() => '') ?? '')
-          if (had && await evaluate(`${times} > 0`).catch(() => false)) detail = `"${s.text!.trim()}" was already on the page before the step that came before this one, and is not shown anywhere new, so it shows nothing about what that step did. Expect text that only the result shows`
-          else detail = s.selector && !await evaluate(`!!document.querySelector(${JSON.stringify(s.selector)})`).catch(() => false) ? `nothing on the page matches ${s.selector}` : `not shown within ${waitMs / 1000} s${await evaluate(`${times} === 0 && (${where}).toLowerCase().includes(${want})`).catch(() => false) ? ' as words of its own: the page has it only as part of a longer word or number' : ''}. Shown instead: ${shown || '(nothing)'}`
+          return s.selector && !await evaluate(`!!document.querySelector(${JSON.stringify(s.selector)})`).catch(() => false) ? `nothing on the page matches ${s.selector}` : `not shown within ${waitMs / 1000} s${await evaluate(`!(${present}) && (${where}).toLowerCase().includes(${want})`).catch(() => false) ? ' as words of its own: the page has it only as part of a longer word or number' : ''}. Shown instead: ${shown || '(nothing)'}`
         }
+        if (!owed || !last) {
+          if (!await until(present, waitMs)) detail = await notShown()
+          // Not the last: it may show the result, given a moment to; if not, a later expect must.
+          else if (owed && await until(changed, Math.min(waitMs, 2_000))) shownSince = true
+          else if (s.selector) shownSince = true
+        } else if (await until(`(${present}) && ${changed}`, waitMs)) shownSince = true
+        else if (await evaluate(present).catch(() => false)) detail = `"${s.text!.trim()}" was already on the page before the step that came before this one, in the same words and as often, and no "expect" since that step shows anything it changed, so nothing shows what that step did. Expect text that only the result shows`
+        else detail = await notShown()
       } else if (s.action === 'upload') {
         const size = (() => { try { return statSync(s.file!).size } catch { return -1 } })()
         if (size < 0) detail = `there is no file at ${s.file}`

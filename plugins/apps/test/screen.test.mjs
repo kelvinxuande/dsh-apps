@@ -245,13 +245,8 @@ test('opening the app is something a user does: once the trial has opened it, st
   assert.match(stepsProblem(reads), /do nothing a user would do/, 'a page nobody opened shows no result')
   assert.equal(stepsProblem(reads, { opened: true }), undefined)
   assert.match(stepsProblem([{ action: 'click', text: 'Refresh' }], { opened: true }), /end without an "expect"/)
-  // A filter set and taken off again shows the first count once more: the steps left it and came back.
-  const back = [{ action: 'expect', text: '9 files' }, { action: 'type', label: 'Name', text: 'plan' }, { action: 'expect', text: '3 files' }, { action: 'type', label: 'Name', text: '' }, { action: 'expect', text: '9 files' }]
-  assert.equal(stepsProblem(back, { opened: true }), undefined)
-  assert.match(stepsProblem([...back.slice(0, 3), back[4]], { opened: true }), /twice/, 'with no act since the other text, it never left')
-  // The same text expected twice is on the page the second time: refused before a browser is started.
-  assert.match(stepsProblem([{ action: 'expect', text: '20 summaries' }, { action: 'click', text: 'Refresh' }, { action: 'expect', text: '20 summaries' }], { opened: true }), /expect "20 summaries" twice/)
-  assert.equal(stepsProblem([{ action: 'expect', text: '20 summaries' }, { action: 'open', path: '/' }, { action: 'click', text: 'Refresh' }, { action: 'expect', text: '20 summaries' }], { opened: true }), undefined, 'a page opened again starts again')
+  // The same text expected again after an act is for the screen to judge: it may be shown anew (a second row that says "Refunded").
+  assert.equal(stepsProblem([{ action: 'expect', text: '12 charges' }, { action: 'click', text: 'Refund' }, { action: 'expect', text: '12 charges' }, { action: 'expect', text: 'Refunded' }], { opened: true }), undefined)
   // A task with no screen steps is a task trial: the refusal says so.
   assert.match(stepsProblem(undefined, { task: true }), /needs `screen`.*To run a task with no screen.*`kind: "task"`/s)
   assert.doesNotMatch(stepsProblem(undefined), /kind: "task"/)
@@ -276,6 +271,30 @@ test('a click on an option\'s words chooses it from a list, and a file field tak
   } finally { await site.close() }
 })
 
+test('the expects after an act must between them show something it changed, and each alone need only be shown', { skip: !findChrome() }, async () => {
+  // A table of charges: 2 of 4 already say "Refunded", the others "Not refunded" with a button. A
+  // refund changes one row's words, so the page holds the word as often as it did, in a new place.
+  const html = `<!doctype html><html><body><p id="count">4 charges</p><table>${[1, 2, 3, 4].map(n => `<tr><td>Order ${n}</td><td><span>${n % 2 ? 'Refunded' : 'Not refunded'}</span>${n % 2 ? '' : `<button onclick="this.previousSibling.textContent = 'Refunded'; this.remove()">Refund</button>`}</td></tr>`).join('')}</table>
+    <label>Name <input id="name" oninput="for (const tr of document.querySelectorAll('tr')) tr.hidden = !tr.textContent.includes(this.value); count.textContent = [...document.querySelectorAll('tr')].filter(tr => !tr.hidden).length + ' charges'"></label>
+    <button onclick="">Nothing</button></body></html>`
+  const site = await serve(html)
+  try {
+    const run = steps => driveScreen({ chrome: findChrome(), url: site.url, stepMs: 1_500, steps })
+    const refund = await run([{ action: 'click', text: 'Refund' }, { action: 'expect', text: '4 charges' }, { action: 'expect', text: 'Refunded' }])
+    assert.equal(refund.ok, true, JSON.stringify(refund.steps))
+    // A row that stayed after a filter may be expected beside the count the filter changed, in either order.
+    const filtered = await run([{ action: 'type', label: 'Name', text: 'Order 3' }, { action: 'expect', text: 'Order 3' }, { action: 'expect', text: '1 charges' }])
+    assert.equal(filtered.ok, true, JSON.stringify(filtered.steps))
+    const first = await run([{ action: 'type', label: 'Name', text: 'Order 3' }, { action: 'expect', text: '1 charges' }, { action: 'expect', text: 'Order 3' }])
+    assert.equal(first.ok, true, JSON.stringify(first.steps))
+    // Nothing changed: what the expects name was there before, and none of them shows the act.
+    const idle = await run([{ action: 'click', text: 'Nothing' }, { action: 'expect', text: 'Order 1' }, { action: 'expect', text: 'Refunded' }])
+    assert.equal(idle.ok, false)
+    assert.equal(idle.steps[1].ok, true, 'a text that is shown passes on its own')
+    assert.match(idle.steps.at(-1).detail, /was already on the page before the step that came before this one, in the same words and as often, and no "expect" since that step shows anything it changed/)
+  } finally { await site.close() }
+})
+
 test('text the page showed before a step counts as its result only where the step shows it once more', { skip: !findChrome() }, async () => {
   const html = `<!doctype html><html><body>
     <label>Size <select id="size"><option>2K (2048x2048)</option><option>16:9 (2816x1584)</option></select></label>
@@ -287,7 +306,7 @@ test('text the page showed before a step counts as its result only where the ste
     assert.equal(r.ok, true, JSON.stringify(r.steps))
     const idle = await driveScreen({ chrome: findChrome(), url: site.url, stepMs: 1_000, steps: [{ action: 'click', text: 'Nothing' }, { action: 'expect', text: '2048x2048' }] })
     assert.equal(idle.ok, false)
-    assert.match(idle.steps.at(-1).detail, /was already on the page before the step that came before this one, and is not shown anywhere new/)
+    assert.match(idle.steps.at(-1).detail, /was already on the page before the step that came before this one, in the same words and as often/)
   } finally { await site.close() }
 })
 

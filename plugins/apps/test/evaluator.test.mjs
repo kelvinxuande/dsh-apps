@@ -337,8 +337,6 @@ test('a journey of an app already open: it may be "expect" steps alone, and may 
   // The click a model makes up to have "done something" either matches nothing or makes the result "already there".
   assert.match(parseWritten(j([{ action: 'click', text: 'HN Hiring Radar' }]), shows, 'hn-hiring-radar').problem, /journey for e1 cannot run: a step clicks "HN Hiring Radar" to open the app\. The app is already open/)
   assert.match(journeyProblem([{ action: 'click', text: 'Open Show HN Digest.' }, { action: 'expect', text: '20 summaries' }], 'show-hn-digest'), /already open/)
-  // The same text twice is refused before any screen is opened: the second is on the page already.
-  assert.match(journeyProblem([{ action: 'expect', text: '20 summaries' }, { action: 'click', text: 'Refresh' }, { action: 'expect', text: '20 summaries' }], 'show-hn-digest'), /expect "20 summaries" twice/)
   // A file is chosen, not typed.
   assert.match(journeyProblem([{ action: 'type', label: 'Reference images', text: 'test/sample1.png, test/sample2.png' }, { action: 'click', text: 'Generate' }, { action: 'expect', text: 'Download' }], 'image-studio'), /types a file's name into a field/)
 })
@@ -380,7 +378,7 @@ test('a journey that fails for a reason of its own is written again once, then s
   assert.equal(mended.journeys, 3)
   assert.deepEqual(mended.faults.map(f => f.outcome), ['rewritten'])
   assert.deepEqual(mended.written.journeys.at(-1).steps, again)
-  assert.match(seen[0], /It failed on a screen for a reason of its own, at the step "expect "2 notes"": it expects text the screen already showed/)
+  assert.match(seen[0], /It failed on a screen for a reason of its own, at the step "expect "2 notes"": its expects after a step name only text the screen already showed/)
   // Failing the same way again, it is set aside: the run goes by the rest, and says whose fault it was.
   const aside = await runJourneys(written, async j => j.held ? already : fine, { repair })
   assert.equal(evaluatorPassed(aside), true)

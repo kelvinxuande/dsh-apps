@@ -25,7 +25,7 @@
  * `evaluator: true` runs them against the builder's bundle, and the builder is told the step that
  * stopped a journey and what the screen showed there: never the journey itself.
  *
- * A journey can be wrong where the app is right: it expects text the screen showed before the step,
+ * A journey can be wrong where the app is right: its expects after a step show nothing the step changed,
  * or types into a field that takes a file. Such a failure is the journey's own (checkFault), and
  * no change to the app answers it. The model is asked once to write that journey again, told what
  * was wrong with it; one that fails the same way again is set aside for this plan, with the reason
@@ -103,13 +103,13 @@ The app is already open when a journey starts: the host opens it from its tile. 
 
    Every step happens inside the app's own panel. Some examples are not about that panel at all: one where the user asks the agent in the chat, and the agent answers through a tool, is shown by the chat and not by a field of the app. Write no journey for such an example; name its id in "questions" and say the example is not one the panel shows. The same holds for an example that starts from something set outside the panel: a wrong, missing or refused key or token, a setting of a connector, a service that is down or slow, or other data in the service than the rest of the examples start from. Every journey is run against one and the same account with the same data in it, so where one example starts from twelve items and another from exactly one, or from none, write journeys for the examples that can share one account, as many as can, and treat the others as set outside the panel. The panel cannot set that up, so no journey of it can pass however good the app is: write none, and name its id in "questions", saying what it needs set first. The builder shows such an example with a trial of its own, given those settings. Name each such example's id in "outside" as well as in "questions": an example whose setup the panel cannot reach is owed a trial and not a journey, however many of them the plan holds, and naming it says the journey is missing for that reason and not because the plan left the screen unsaid. Never type into a field the panel does not have, the chat's own box least of all. One example may be left to a question for any other reason and no more: write a journey for every other one, from what the plan does say.
 
-   What you expect must be something only the step before it put on the screen: a value the app worked out, or the result it added. Never the words of the button they pressed, never the text still standing in the field the user typed it into, and never text that was already on the screen before that step, which the screen refuses because it shows nothing about what the step did. So never expect the same text twice in one journey, and after a step that leaves a value as it was (a refresh that finds the same count), expect something else the plan says that step shows, or leave that step out.
+   After each thing a person does, at least one of the "expect" steps that follow it must name something only that step put on the screen: a value the app worked out, or the result it added. The others may name what is still there, such as a row that stayed after a filter. Never the words of the button they pressed, and never the text still standing in the field the user typed it into. The screen refuses a step whose expects show nothing it changed, so after a step that leaves a value as it was (a refresh that finds the same count), expect something else the plan says that step shows, or leave that step out.
 
    An "expect" waits 10 seconds for its text. Where the plan says the result takes longer (a model writes it, a service is called), add "within": the seconds to wait, up to 180.
 
 2. One more journey, marked "held": true, that does what two of the examples do in one run, one after the other. It adds nothing the examples do not already ask for. Its builder never sees it, so it tells an app that works from one that was fitted to the other journeys: a screen that loses the first example's result when the second is done fails it.
 
-   End it on text only the second part puts there. Where the plan names something that counts or adds up what is on the screen, and the second part changes that value, expect the new value: it is new text, and it is wrong unless the first part's result is still there. Never expect text that is on the screen already by then: not the first part's own result, and not a value that the second part leaves as it was, which is what an example that is refused does. Where the second part is refused, expect the words the plan says it answers with and nothing else. Join two examples whose second part changes what the screen shows; never two that end on the same text. It may join an example you left to a question for want of text to expect, as the first of the two, and never one named in "outside". When fewer than two examples have a journey of their own and you can join no two, leave it out. The screen refuses an "expect" of text that was already there, and the steps after it never run, so one such step fails the journey however good the app is.
+   End it on text only the second part puts there. Where the plan names something that counts or adds up what is on the screen, and the second part changes that value, expect the new value: it is new text, and it is wrong unless the first part's result is still there. The expects after the second part's last step may also name the first part's result, still shown, but at least one must name what only the second part put there: never only a value the second part leaves as it was, which is what an example that is refused does. Where the second part is refused, expect the words the plan says it answers with and nothing else. Join two examples whose second part changes what the screen shows; never two that end on the same text. It may join an example you left to a question for want of text to expect, as the first of the two, and never one named in "outside". When fewer than two examples have a journey of their own and you can join no two, leave it out. The screen refuses a step whose expects show nothing it changed, and the steps after it never run, so one such step fails the journey however good the app is.
 
 Answer with one JSON object and nothing else:
 {"journeys": [{"example": "<the example's id>", "steps": [...]}, {"example": "<the first of the two>", "held": true, "joins": ["<id>", "<id>"], "steps": [...]}], "questions": ["<anything the plan leaves unsaid>"], "outside": ["<the id of an example whose setup the panel cannot reach>"]}`
@@ -403,12 +403,12 @@ async function writeOnce(opts: { dir: string; bundle: PlanBundle; plan: Plan; as
 
 /**
  * Whether a journey failed for a reason of its own, which no change to the app answers: the
- * screen's own words for it (screen.ts). An "expect" of text that was there before the step, or
+ * screen's own words for it (screen.ts). Expects after a step that show nothing it changed, or
  * typing into a field that takes a file.
  */
 export const checkFault = (f: { detail?: string; why?: string }): string | undefined => {
   const said = `${f.detail ?? ''} ${f.why ?? ''}`
-  return /was already on the page before the step/.test(said) ? 'it expects text the screen already showed before the step, so the step is not what put it there'
+  return /was already on the page before the step/.test(said) ? 'its expects after a step name only text the screen already showed before it, so nothing shows what the step did'
     : /is a file field: nothing can be typed into it/.test(said) ? 'it types into a field that takes a file'
     : undefined
 }
