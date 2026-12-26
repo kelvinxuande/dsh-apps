@@ -46,6 +46,9 @@ export function files() {
   return out
 }
 
+/** The items a person would see that carry a size: not trashed, not folders, not Google Docs files. */
+export const sized = () => files().filter(f => !f.trashed && f.mimeType !== FOLDER_MIME && f.size)
+
 /** How many of the folder's items are files a person would see: not trashed, not folders. */
 export const visible = (match = '') => files().filter(f => !f.trashed && f.mimeType !== FOLDER_MIME && f.name.toLowerCase().includes(match.toLowerCase())).length
 

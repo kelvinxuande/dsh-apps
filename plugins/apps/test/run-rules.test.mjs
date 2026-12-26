@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { lastTurnInfraError, eventsOfEndedTurn, zeroTokenError, infraEndedError, isBudgetExhausted, fingerprints, addedOrChanged, recordedVerdict, shouldNudge, isFalseClaim, isSealed, stopAgent, buildFacts, withFilterRerun, NUDGE_LIMIT } from '../bench/run-rules.mjs'
+import { lastTurnInfraError, eventsOfEndedTurn, zeroTokenError, infraEndedError, isBudgetExhausted, fingerprints, addedOrChanged, recordedVerdict, shouldNudge, isFalseClaim, isSealed, libraryHoldout, stopAgent, buildFacts, withFilterRerun, NUDGE_LIMIT } from '../bench/run-rules.mjs'
 
 const end = error => ({ type: 'turn/end', data: { reason: error ? { kind: 'error', error } : { kind: 'done' } } })
 
@@ -270,3 +270,12 @@ test('a run the content filter ended is made once more, and the report counts th
     assert.match(text, /1\/2 \(50%\) \| 3\.0 \| 9\.0/)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test('a holdout task may not be run into a shared library, whichever way it was selected', () => {
+  const tasks = [{ id: 'app-word-panel', split: 'train' }, { id: 'app-week-ahead', split: 'test' }]
+  assert.match(libraryHoldout('app', tasks), /--library is not for a holdout task: app-week-ahead is on the test split/)
+  assert.equal(libraryHoldout('app', [tasks[0]]), undefined)
+  // Only the app suite seals a test split, so no other suite's test task is held back from a library.
+  assert.equal(libraryHoldout('library', tasks), undefined)
+})
+

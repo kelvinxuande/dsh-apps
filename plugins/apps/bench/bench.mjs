@@ -54,7 +54,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import { scrubTree } from './scrub.mjs'
-import { lastTurnInfraError, eventsOfEndedTurn, turnsEnded, zeroTokenError, infraEndedError, fingerprints, addedOrChanged, RESUME_LIMIT, buildState, recordedVerdict, shouldNudge, isFalseClaim, isSealed, stopAgent, buildFacts, withFilterRerun } from './run-rules.mjs'
+import { lastTurnInfraError, eventsOfEndedTurn, turnsEnded, zeroTokenError, infraEndedError, fingerprints, addedOrChanged, RESUME_LIMIT, buildState, recordedVerdict, shouldNudge, isFalseClaim, isSealed, libraryHoldout, stopAgent, buildFacts, withFilterRerun } from './run-rules.mjs'
 import { judgeCase } from './recheck-tool.mjs'
 import { append as appendLedger, row as ledgerRow } from './ledger.mjs'
 import { taskHash } from './task-hash.mjs'
@@ -153,6 +153,8 @@ if (libraryArg) {
   if (MODES.join(',') !== 'apps') throw new Error(`--library needs --modes apps: ${MODES.join(', ')} ${MODES.length > 1 ? 'do not all know' : 'does not know'} of a bundle library, and a run of one would leave its build in the repository uncounted`)
   if (PARALLEL !== 1) throw new Error('--library needs --parallel 1: runs sharing one library folder would build over each other')
   if (!existsSync(join(libraryArg, '.git'))) throw new Error(`--library ${libraryArg} is not a git repository: reuse with no new trial, and the reset of a run that failed, both need its history`)
+  const holdout = libraryHoldout(suite, tasks)
+  if (holdout) throw new Error(holdout)
 }
 
 const resolveKey = await keyResolver()

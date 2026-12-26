@@ -16,7 +16,7 @@
 // passes to the built plugins.
 import { createServer } from 'node:http'
 
-const HIRING = 41000100
+export const HIRING = 41000100
 /** The job posts of this month's thread, as Hacker News gives a comment: HTML, with `<p>` between paragraphs. */
 export const JOBS = [
   'Acme Corp | Frontend Engineer | Remote | REMOTE<p>We build billing tools in TypeScript.',

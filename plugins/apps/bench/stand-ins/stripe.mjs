@@ -52,6 +52,10 @@ export function charges() {
 
 /** How many charges are not already refunded, and so can still be refunded. */
 export const refundable = () => charges().filter(c => !c.refunded).length
+/** How many are already refunded. */
+export const refunded = () => charges().filter(c => c.refunded).length
+/** What every charge comes to, in the currency's smallest unit: the list envelope carries no such sum. */
+export const totalCents = () => charges().reduce((sum, c) => sum + c.amount, 0)
 
 /** The customer as expand[]=customer returns it, in place of the id string. */
 const customerOf = n => ({ id: `cus_${n}`, object: 'customer', name: `Customer ${n}`, email: `customer${n}@example.com` })

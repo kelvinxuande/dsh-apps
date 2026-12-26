@@ -97,6 +97,11 @@ const attached = found => {
 export const unread = () => messages().filter(m => m.labelIds.includes('UNREAD')).length
 /** How many carry an attachment. */
 export const withAttachment = () => messages().filter(attached).length
+/** How many messages came from each sender, which takes a call for each message to find out. */
+export const bySender = () => messages().reduce((tally, m) => {
+  const from = header(m, 'From')
+  return { ...tally, [from]: (tally[from] ?? 0) + 1 }
+}, {})
 
 // The developer docs never enumerate the `q` operators: they say the search supports "most of the
 // same" as the search box and send the reader to a help page. This mailbox understands the three the

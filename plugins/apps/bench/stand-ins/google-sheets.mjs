@@ -52,7 +52,7 @@ const TEAMS = ['Platform', 'Design', 'Support']
 const GRID_ROWS = 91
 const GRID_COLS = 12
 /** The date in L1, as a Sheets date cell: a day, with no time of day. */
-const UPDATED = '2027-03-01'
+export const UPDATED = '2027-03-01'
 /** Requests of either kind a user may send in a minute (the quota page's per-user limits). */
 const PER_MINUTE = 60
 
@@ -102,6 +102,9 @@ function cell(col, row) {
 export function rows() {
   return Array.from({ length: GRID_ROWS }, (_, r) => Array.from({ length: 7 }, (_, c) => render(cell(c, r + 1), 'FORMATTED_VALUE', 'SERIAL_NUMBER')))
 }
+
+/** The Hours column of every person added up, which takes the unformatted numbers to reach. */
+export const totalHours = () => Array.from({ length: 90 }, (_, i) => staffing(i + 1)[2].value).reduce((a, b) => a + b, 0)
 
 /** How many of A1:G91's rows come back whole, with all seven cells, under the default rendering. */
 export const fullRows = () => trim(rows()).filter(row => row.length === 7).length

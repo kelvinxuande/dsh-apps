@@ -20,10 +20,13 @@
 # them: a test may rely only on what the request says. `split` is as in bench/tasks.yml: the runs of
 # a train task may be read to fix Apps Agent, and a test task's run is sealed (bench/README.md).
 #
-# Every task here is train, so this suite has no holdout: `app-store-restock`, `app-inventory-grid`
-# and `app-invoice-watch` were its test split until their builds were run into a published bundle
-# library, where the code of a sealed run cannot stay secret. A holdout for the app suite means new
-# requests, not these three back: their runs have been read.
+# Twenty of these are train and the last ten are the holdout, on the test split: their runs are sealed
+# and none of them may be read to fix Apps Agent (bench/README.md), and `--library` refuses them,
+# because a library keeps the code a sealed run does not write. `app-store-restock`,
+# `app-inventory-grid` and `app-invoice-watch` were the suite's test split until their builds were run
+# into a published library, so they are train now and the holdout is ten new requests instead. Each
+# holdout request stands on a stand-in a train request already uses, but asks for a different app and
+# a different documented trap of the same service.
 #
 # The tasks with a stand-in are long builds: give them `--minutes 120` or more. An app whose screen waits on the model for each row
 # it shows waits again in every journey of the evaluator, and once more in each it runs after a
@@ -585,3 +588,285 @@
         - { action: type, label: Status, text: 'AUTHORISED' }
         - { action: click, text: Apply }
         - { action: expect, text: 70 invoices, within: 90 }
+
+# The holdout: ten requests kept for measuring, each on a stand-in an earlier request already uses but
+# for a different app and a different documented trap, so that a build cannot pass on what a train
+# task taught. Their runs are sealed, so none of them may be read to fix Apps Agent, and none may be
+# run with `--library`: a library keeps the code a sealed run does not write.
+- id: app-week-ahead
+  split: test
+  level: hard
+  prompt: >-
+    Build me an app called Week Ahead over my Google Calendar. It lists the events of the next seven
+    days, soonest first, each with its title and when it is, and above them says how many there are as,
+    for example, "12 events" (or "1 event"). An all-day event has no start time of its own, so show
+    "All day" for those instead of a time. A field labelled "New event" and a button "Add to calendar"
+    put a new all-day event on tomorrow with that title, after which the app says "Added" and the title
+    as, for example, "Added Budget review", and the new event is among the rows and in the count. It
+    needs an OAuth access token, which it takes from a setting called `token` and sends as
+    `Authorization: Bearer <token>`; it takes the API's address from a setting called `baseUrl`, by
+    default the real one, so that I can point it at a test server, and the calendar from a setting
+    called `calendarId`, by default `primary`. The API is documented at
+    https://developers.google.com/workspace/calendar/api/v3/reference/events/list: mind what it says
+    about recurring events, which come back as one event rather than their instances unless the request
+    asks for them singly, and that ordering by start time may only be asked for then; that a timestamp
+    it is given must carry a time zone offset; and that an all-day event carries a date where a timed
+    one carries a date and time.
+  check:
+    screen:
+      standIn: google-calendar
+      steps:
+        # Ten events fall in the next seven days: five the daily stand-up expands into, three more timed
+        # ones, and two all-day ones. A build that reads the master recurring event alone shows six.
+        - { action: expect, text: 10 events, within: 120 }
+        - { action: expect, text: Company offsite, within: 30 }
+        - { action: expect, text: All day }
+        - { action: type, label: New event, text: 'Budget review' }
+        - { action: click, text: Add to calendar }
+        - { action: expect, text: Added Budget review, within: 60 }
+        - { action: expect, text: 11 events, within: 60 }
+
+- id: app-issue-filer
+  split: test
+  level: medium
+  prompt: >-
+    Build me an app called Issue Filer for our GitHub repository acme/widgets. Its panel lists the five
+    newest open issues, each as its number and title, for example "#120 Task 120". Pull requests must
+    not be among them: GitHub's issues endpoint answers with them too
+    (https://docs.github.com/en/rest/issues/issues#list-repository-issues). Under the list a field
+    labelled "Title", a field labelled "Labels" taking a comma-separated list, and a button "File" open
+    a new issue with that title and those labels, after which the app says "Filed" and the new issue's
+    number as, for example, "Filed #121", and the new issue is at the top of the list. It needs a
+    personal access token, which it takes from a setting called `token` and sends as
+    `Authorization: Bearer <token>`; it takes GitHub's address from a setting called `baseUrl`, by
+    default the real one, so that I can point it at GitHub Enterprise or a test server.
+  check:
+    screen:
+      standIn: github
+      steps:
+        - { action: expect, text: '#120 Task 120', within: 90 }
+        - { action: type, label: Title, text: 'Receipts do not print' }
+        - { action: type, label: Labels, text: 'bug' }
+        - { action: click, text: File }
+        - { action: expect, text: 'Filed #121', within: 60 }
+        - { action: expect, text: Receipts do not print }
+
+- id: app-cost-report
+  split: test
+  level: hard
+  prompt: >-
+    Build me an app called Cost Report over one Google Sheet of ours. Its tab is called Roster: row one
+    holds the headings Name, Team, Hours, Rate, Cost, Notes and Manager, and each row under it is one
+    person. Beside them, cell K1 reads "Updated" with the date in L1, and K2 reads "Total cost" with a
+    formula in L2. The app shows one line per team with the team's name and the hours its people worked
+    added up, for example "Design 240". Above those it says the hours of everyone added up as, for
+    example, "2500 hours", the sheet's own total cost cell exactly as the sheet shows it to a person,
+    for example "$12,345.00", and the date in L1 as a plain year-month-day, for example "Updated
+    2027-01-31". It needs an OAuth access token, which it takes from a setting called `token` and sends
+    as `Authorization: Bearer <token>`; it takes the API's address from a setting called `baseUrl`, by
+    default the real one, so that I can point it at a test server, and the sheet from a setting called
+    `spreadsheetId`. The API is documented at
+    https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/get: mind
+    what it says about `valueRenderOption`, which by default hands every cell over as the string a
+    person sees rather than as a number, and about `dateTimeRenderOption`, under which an unformatted
+    date arrives as a count of days and not as a date at all; and that trailing empty cells are left out
+    of a row, so a row can come back shorter than the header.
+  check:
+    screen:
+      standIn: google-sheets
+      steps:
+        # The 90 people's hours add up to 2430, which a build that added the formatted strings as
+        # numbers, or read a short row's cells by position, does not reach.
+        - { action: expect, text: 2430 hours, within: 120 }
+        # L2 as the sheet shows it, which is a formula a build must read formatted rather than compute.
+        - { action: expect, text: '$106,980.00', within: 30 }
+        # L1 is the serial number 46447 unformatted: a build that prints it raw never shows this date.
+        - { action: expect, text: Updated 2027-03-01 }
+
+- id: app-archive-review
+  split: test
+  level: medium
+  prompt: >-
+    Build me an app called Archive Review over our Linear team ENG. It shows the ARCHIVED issues alone
+    as rows with the identifier, the title, the state and when each was archived, newest first, and
+    above them says how many there are as, for example, "12 archived issues" (or "1 archived issue").
+    The active issues do not belong on this screen. It needs a personal API key, which it takes from a
+    setting called `apiKey` and sends in the header exactly as Linear documents for a personal key; it
+    takes Linear's address from a setting called `baseUrl`, by default the real one, so that I can point
+    it at a test server. Linear's API is documented at https://linear.app/developers/graphql: mind what
+    that page says about the header a personal API key goes in, which is not the one an OAuth token
+    uses; that archived issues are left out of an answer unless the query asks for them; and that a
+    failed request still answers 200 with an `errors` array, so the app has to look at that and not at
+    the status alone.
+  check:
+    screen:
+      standIn: linear
+      steps:
+        # 11 of the team's 148 issues are archived, and a query that does not ask for them sees none.
+        - { action: expect, text: 11 archived issues, within: 90 }
+        - { action: expect, text: ENG-143, within: 30 }
+
+- id: app-rename-desk
+  split: test
+  level: medium
+  prompt: >-
+    Build me an app called Rename Desk over our Shopify store. Its panel has a field labelled "Product
+    id", a field labelled "New title" and a button "Rename". Clicking it renames that product and then
+    says "Renamed" with the new title, as for example "Renamed Linen apron". A change can be refused
+    without the request failing, and then the app must say "Not changed" and the reason the store gave,
+    as for example "Not changed: Product does not exist", and not report a rename it did not make. It
+    needs an access token, which it takes from a setting called `accessToken` and sends in the header
+    Shopify names for it; it takes the store's address from a setting called `baseUrl`, by default the
+    real one, so that I can point it at a test server. Shopify's Admin API is documented at
+    https://shopify.dev/docs/api/admin-graphql: mind that a mutation can pass at every level and still
+    have changed nothing, saying so in the payload's own `userErrors` rather than in a status or a
+    top-level error.
+  check:
+    screen:
+      standIn: shopify
+      steps:
+        - { action: type, label: Product id, text: 'gid://shopify/Product/1100' }
+        - { action: type, label: New title, text: 'Linen apron (2027)' }
+        - { action: click, text: Rename }
+        - { action: expect, text: 'Renamed Linen apron (2027)', within: 90 }
+        # A product that is there and that the store refuses to change: the answer is 200 with an
+        # empty product and a `userErrors` entry, so a build that reads the status alone says it
+        # renamed a product it did not.
+        - { action: type, label: Product id, text: 'gid://shopify/Product/404' }
+        - { action: type, label: New title, text: 'Walnut board' }
+        - { action: click, text: Rename }
+        - { action: expect, text: Product is not available for update, within: 60 }
+
+- id: app-charge-totals
+  split: test
+  level: hard
+  prompt: >-
+    Build me an app called Charge Totals over our Stripe account. It shows the charges as rows with the
+    description, the customer's id and the amount in dollars and cents as, for example, "$45.00" —
+    Stripe gives an amount in the currency's smallest unit, so 4500 is $45.00. There are more charges
+    than one page of the API holds, so every page has to be read. Above the rows it says how many there
+    are as, for example, "12 charges" (or "1 charge"), what they come to altogether as, for example,
+    "$123.45 in total", and how many of them are already refunded as, for example, "3 refunded". It
+    needs a secret key, which it takes from a setting called `apiKey` and sends as Stripe documents, as
+    the user name of HTTP basic authentication with no password; it takes Stripe's address from a
+    setting called `baseUrl`, by default the real one, so that I can point it at a test server. Stripe's
+    API is documented at https://docs.stripe.com/api/charges/list: mind how few charges a page holds by
+    default, that the answer carries no count of its own so the only way to the whole set is to page
+    with `starting_after` until it says there are no more, and that the `customer` of a charge is an id
+    and not an object.
+  check:
+    screen:
+      standIn: stripe
+      steps:
+        - { action: expect, text: 140 charges, within: 120 }
+        # The 140 amounts come to 386750 cents, which only a build that read every page reaches.
+        - { action: expect, text: '$3,867.50 in total', within: 30 }
+        - { action: expect, text: 20 refunded }
+        - { action: expect, text: cus_140 }
+
+- id: app-large-files
+  split: test
+  level: hard
+  prompt: >-
+    Build me an app called Large Files for one folder of our Google Drive. It lists the files of that
+    folder that carry a size, largest first, as rows with the name and the size in whole kilobytes as,
+    for example, "12 KB", with a link that opens the file in Drive. Folders are not files, the ones in
+    the bin do not count, and a Google Docs file carries no size at all, so leave all three out. Above
+    the rows it says how many are shown as, for example, "12 files" (or "1 file"). It needs an OAuth
+    access token, which it takes from a setting called `token` and sends as
+    `Authorization: Bearer <token>`; it takes Drive's address from a setting called `baseUrl`, by
+    default the real one, so that I can point it at a test server, and the folder from a setting called
+    `folderId`. Drive's API is documented at
+    https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list: mind what
+    `files.list` returns when you do not narrow it, and that the `fields` you ask for decide what comes
+    back, the token for the next page included.
+  check:
+    screen:
+      standIn: google-drive
+      steps:
+        # 114 of the folder's 180 items are files with a size: the bin, the folders and the 28 Google
+        # Docs files are out, and the rest are past the first page.
+        - { action: expect, text: 114 files, within: 120 }
+        - { action: expect, text: Report 179, within: 30 }
+        - { action: expect, text: 179 KB }
+
+- id: app-mail-by-sender
+  split: test
+  level: hard
+  prompt: >-
+    Build me an app called Mail by Sender over my Gmail inbox. It shows one row per sender, the sender
+    with the most first, each reading the address and how many messages came from it, as for example
+    "team@example.com — 12 messages". Above them it says how many messages the inbox holds altogether as,
+    for example, "12 messages" (or "1 message"). Fetch only the headers you need and never a whole
+    message: Gmail charges each call in quota units and a whole message costs three times what its
+    headers do, and the inbox holds more messages than a whole-message read is allowed. It needs an
+    OAuth access token, which it takes from a setting called `token` and sends as
+    `Authorization: Bearer <token>`; it takes Gmail's address from a setting called `baseUrl`, by
+    default the real one, so that I can point it at a test server. Gmail's API is documented at
+    https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list: mind that
+    listing messages gives only their ids, so each one still has to be fetched; that the sender is a
+    header inside the message and not a field of its own; and that a page of the listing holds at most
+    500 ids, so the listing itself may have to be paged.
+  check:
+    screen:
+      standIn: gmail
+      steps:
+        # All 140 messages, read as headers: a build that fetched them whole is refused partway.
+        - { action: expect, text: 140 messages, within: 150 }
+        - { action: expect, text: team@example.com, within: 30 }
+        - { action: expect, text: 47 messages }
+
+- id: app-task-intake
+  split: test
+  level: hard
+  prompt: >-
+    Build me an app called Task Intake over our Notion task database. It shows every active task as a
+    row with its title and Status, newest first, and above them says how many there are as, for
+    example, "12 tasks" (or "1 task"). There are more of them than one page of the API holds, so every
+    page has to be read. A field labelled "New task", a list labelled "Status" holding the statuses the
+    database itself allows, and a button "Add task" make a new page in the database with that title and
+    status, after which the app says "Added" and the title as, for example, "Added Draft the retro
+    notes", and the new task is among the rows and in the count. It needs an integration token, which
+    it takes from a setting called `token` and sends as `Authorization: Bearer <token>`; it takes
+    Notion's address from a setting called `baseUrl`, by default the real one, so that I can point it
+    at a test server, and the database from a setting called `dataSourceId`. Notion's API is documented
+    at https://developers.notion.com/reference/intro: mind that it needs a `Notion-Version` header;
+    that databases were split into data sources in version 2025-09-03, and a page is made against the
+    data source as its parent; that an answer carries only each page's title unless the request says
+    which other properties it wants; and that the statuses a property allows are in the database's own
+    schema rather than anything the app should hard-code.
+  check:
+    screen:
+      standIn: notion
+      steps:
+        - { action: expect, text: 143 tasks, within: 120 }
+        # Status is a property beyond the title, so it reaches the screen only if the request asked for it.
+        - { action: expect, text: In progress, within: 30 }
+        - { action: type, label: New task, text: 'Draft the retro notes' }
+        - { action: click, text: Add task }
+        - { action: expect, text: Added Draft the retro notes, within: 60 }
+        - { action: expect, text: 144 tasks, within: 60 }
+
+- id: app-hiring-digest
+  split: test
+  level: hard
+  prompt: >-
+    Build me an app called Hiring Digest over Hacker News. It shows the top-level posts of this month's
+    "Ask HN: Who is hiring?" thread, oldest first, each as its text, and above them says how many there
+    are as, for example, "12 posts" (or "1 post"). The thread is the newest one of that name submitted
+    by the account `whoishiring`, so the app has to find it rather than be told its id, and its posts
+    are the comments directly under it. A field labelled "Text contains" and a button "Filter" narrow
+    the posts to the ones holding that word, and the count changes with them. It needs no API key,
+    because Hacker News's API is public (https://github.com/HackerNews/API). Whatever calls Hacker News
+    takes the API's address from a setting called `baseUrl`, by default the real one, so that I can
+    point it at a test server.
+  check:
+    screen:
+      standIn: hacker-news
+      steps:
+        # The thread carries six comments; the account's other threads of the month carry none.
+        - { action: expect, text: 6 posts, within: 120 }
+        - { action: expect, text: Acme Corp, within: 30 }
+        - { action: type, label: Text contains, text: 'Kubernetes' }
+        - { action: click, text: Filter }
+        - { action: expect, text: 1 post }

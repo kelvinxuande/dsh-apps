@@ -483,6 +483,51 @@ test('each stand-in serves the counts its task\'s check asserts', async () => {
   }
 })
 
+// The holdout's ten checks (the test split of bench/tasks-app.yml) name numbers of their own, and a
+// sealed run says nothing about why it failed, so a dataset that drifted from them would read as a
+// regression with nothing to read back. They are pinned here for the same reason as the twenty above.
+test('each stand-in serves the counts the holdout\'s checks assert', async () => {
+  const load = name => import(`../bench/stand-ins/${name}.mjs`)
+  const cal = await load('google-calendar')
+  assert.equal(cal.inWeek(), 10, 'app-week-ahead: ten events in the next seven days')
+
+  const gh = await load('github')
+  const open = gh.items().filter(i => !i.pull_request)
+  assert.deepEqual([open[0].number, open[0].title], [120, 'Task 120'], 'app-issue-filer: the newest open issue')
+  assert.equal(gh.items().length + 1, 121, 'app-issue-filer: the number a new issue takes')
+
+  const sheets = await load('google-sheets')
+  assert.deepEqual([sheets.totalHours(), sheets.UPDATED], [2430, '2027-03-01'], 'app-cost-report')
+
+  const linear = await load('linear')
+  assert.deepEqual([linear.archived().length, linear.archived()[0].identifier], [11, 'ENG-143'], 'app-archive-review')
+
+  const shopify = await load('shopify')
+  const locked = shopify.products().find(p => p.id === shopify.LOCKED)
+  assert.ok(locked, 'app-rename-desk: the product a mutation is refused on is one the shop holds')
+
+  const stripe = await load('stripe')
+  assert.deepEqual([stripe.charges().length, stripe.totalCents(), stripe.refunded()], [140, 386_750, 20], 'app-charge-totals')
+
+  const drive = await load('google-drive')
+  const biggest = drive.sized().sort((a, b) => Number(b.size) - Number(a.size))[0]
+  assert.deepEqual([drive.sized().length, biggest.name, Number(biggest.size) / 1024], [114, 'Report 179', 179], 'app-large-files')
+
+  const gmail = await load('gmail')
+  const senders = Object.entries(gmail.bySender()).sort((a, b) => b[1] - a[1])
+  assert.deepEqual([gmail.messages().length, senders[0]], [140, ['team@example.com', 47]], 'app-mail-by-sender')
+
+  const notion = await load('notion')
+  assert.equal(notion.active(), 143, 'app-task-intake: the tasks before the screen adds one')
+
+  const hn = await load('hacker-news')
+  const found = hn.items()
+  const thread = found.filter(i => /Who is hiring\?/.test(i.title ?? '')).sort((a, b) => b.time - a.time)[0]
+  const posts = thread.kids.map(id => found.find(i => i.id === id))
+  assert.equal(thread.id, hn.HIRING, 'app-hiring-digest: the newest hiring thread')
+  assert.deepEqual([posts.length, posts.filter(p => p.text.includes('Kubernetes')).length], [6, 1], 'app-hiring-digest')
+})
+
 // A check may ask only what its request says, and must hear a build that asks the service the way its
 // reference documents: a read narrowed at the service gets the narrowed rows, and a screen that reports
 // a write is believed only when the write arrived.

@@ -214,6 +214,19 @@ export function isSealed(suite, split) {
 }
 
 /**
+ * Why a shared library may not be given to these tasks, or undefined where it may. A library the runs
+ * fill is a published one (bench/README.md), and a sealed run writes no code of its own, so running a
+ * holdout task into a library leaves its build where anyone may read it and burns the holdout. The
+ * check is on the tasks the run selected rather than on the split asked for, because `--tasks` names
+ * them one by one and no `--split` takes every split.
+ */
+export function libraryHoldout(suite, tasks) {
+  const held = tasks.filter(t => isSealed(suite, t.split)).map(t => t.id)
+  if (!held.length) return undefined
+  return `--library is not for a holdout task: ${held.join(', ')} ${held.length > 1 ? 'are' : 'is'} on the test split, whose run writes no code, and a library keeps the code it builds. Run them with --split train left out and no --library, or select other tasks.`
+}
+
+/**
  * Stops the agent of a run the time limit ended, so that nothing it does after the limit reaches
  * the counts, the hidden check or a shared library: dsh carries a turn on whether or not anyone
  * waits for it. Cancelling keeps queued work, and a job that ends can wake the session, so it
