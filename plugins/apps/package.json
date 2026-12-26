@@ -67,11 +67,11 @@
     "@deepseek-ai/cordis": "~4.1.0"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^1.16.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@deepseek-ai/cordis": "4.1.0",
     "@deepseek-ai/dsh-plugin-market-index": "0.2.2-rc.5",
-    "@types/node": "^22.20.7",
-    "typescript": "^7.0.2"
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2"
   },
   "exports": {
     ".": {
