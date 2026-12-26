@@ -138,11 +138,21 @@ export async function buildState(pluginDir) {
   return { built: true, newer, libHash: hash.digest('hex').slice(0, 16) }
 }
 
+const beside = t => JSON.stringify(t.with ?? [])
+/** Whether a later trial asked at least what an earlier one did, of the same bundle as it was. */
+const sameTrial = (t, later) => later.dir === t.dir && later.fingerprint === t.fingerprint && later.kind === t.kind
+  && Boolean(later.evaluator) === Boolean(t.evaluator) && Boolean(later.verifier) === Boolean(t.verifier) && beside(later) === beside(t)
+  && (t.examples ?? []).every(e => later.examples?.includes(e))
+
 /**
  * What a run's own record says about how the build went, which moves before pass and fail do: how many
  * bundles passed the first trial of theirs that ran, how many trials failed, and the minutes to the last
  * install. A trial that never started (it has no fingerprint) and a broken copy's are left out: the first
  * says nothing about the bundle, and the second is meant to fail.
+ *
+ * `falseFailures` are the failed trials that were wrong about the bundle: the same folder, byte for byte, later
+ * passed a trial of the same kind, beside the same bundles, that showed at least the same examples. Nothing in
+ * the bundle was fixed between the two, so what failed was the check, the stand-in or the model.
  */
 export function buildFacts(record) {
   if (!record) return {}
@@ -153,6 +163,7 @@ export function buildFacts(record) {
   return {
     bundlesTried: first.size, firstTrialPassed: [...first.values()].filter(Boolean).length,
     failedTrials: ran.filter(t => !t.ok).length,
+    falseFailures: ran.filter((t, i) => !t.ok && ran.slice(i + 1).some(later => later.ok && sameTrial(t, later))).length,
     ...(last ? { installMinutes: +((Date.parse(last.at) - Date.parse(record.startedAt)) / 60_000).toFixed(1) } : {}),
   }
 }

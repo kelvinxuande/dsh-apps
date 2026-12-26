@@ -35,12 +35,16 @@ npm run bench -- --model <provider>/<model id> # another route from the profile
 npm run bench -- --effort low                  # the reasoning effort every run asks for (bench/effort.mjs checks the profile offers it)
 npm run bench -- --prompts <file>              # score a candidate prompts.yml
 npm run bench -- --plugin <other checkout>/plugins/apps   # the Apps Agent of another checkout, judged by this one's checks
+npm run bench -- --against <commit>            # the Apps Agent of an earlier commit, in a checkout made for the run
 npm run bench -- --suite app --modes apps --parallel 1 --library <dir>   # every run on one library the user keeps
+npm run bench -- --suite app --modes apps --parallel 1 --library new     # the same on an empty library made for the run
 ```
 
-**Two versions, one check.** `--plugin` names the built `plugins/apps` of another checkout (a `git worktree` at an earlier commit, with `npm ci` and `npm run build` run there). The runs install that Apps Agent; the tasks, the driver and the hidden checks stay this checkout's. The manifest's `git` is then the other checkout's, and `checks` this one's. Run it once with and once without `--plugin` on the same tasks, and read the two `report.md`.
+**Two versions, one check.** `--plugin` names the built `plugins/apps` of another checkout (a `git worktree` at an earlier commit, with `npm ci` and `npm run build` run there). The runs install that Apps Agent; the tasks, the driver and the hidden checks stay this checkout's. `--against <commit>` does the same for an earlier commit of this repository and makes the checkout itself: a git worktree in the lab folder, installed and built, and removed when the bench ends, fails or is stopped. The manifest's `git` is then the other checkout's, and `checks` this one's. Run it once with and once without on the same tasks, and read the two `report.md`.
 
 **One library the runs keep.** `--library <dir>` gives every run of the app suite one bundle library in place of the throwaway one a chain makes: a git repository of the user's own, which a run builds into and installs from, and which the driver commits after each run whose hidden check passed and resets after each that did not (`resetLibrary` in `library-tier.mjs`), as the user accepting or dropping a build does. A reset takes the folder of a bundle the last commit knows nothing of away whole, the dependencies it installed with it, since a folder that is not empty is one `apps_scaffold` refuses and the next run would be unable to build at the place the checklist names for it; a bundle the commit does know keeps its `node_modules/`, which the library ignores and a clone installs again. So the library ends up holding what the checks accepted, and a later task finds what an earlier one left. It needs `--modes apps`, because no other mode knows of a library, and `--parallel 1`, because two runs building into one folder would write over each other; `--suite library` refuses it, since a chain measures reuse from an empty library. Each run's result carries a `library` of what it did with it, and the manifest names the commit the first run started from. A library the runs filled is a published one, so no task run this way can be a holdout: the sealed run of a test task writes no code, and the library keeps the code.
+
+**The lab folder.** What the bench makes for longer than a run is in one folder beside this repository, `dsh-lab` (`$DSH_APPS_LAB` names another): `--library new` makes an empty library in its `libraries/`, named by the date, and `--against` its checkout in `worktrees/` (`bench/lab.mjs`). It is outside the repository because a run may not read the checkout.
 
 **A run with a library is not a comparable one.** Creator has no library, so a run that reuses one of Apps Agent's earlier builds is not measured against the same work: a score of Apps Agent against another mode is run without `--library`, and filling a library is a pass of its own, not a measurement. Nothing leaks in by accident, since a run's environment is an allowlist with a home and a dsh home of its own (`isolatedEnv` in `bench/driver.mjs`): the setting's fallback, `<dsh home>/dsh-apps/library`, is inside the throwaway home, the user's own is not reachable through `$HOME`, and `--library` is the only way a run is given one (`test/run-rules.test.mjs`).
 
@@ -56,6 +60,7 @@ npm run bench -- --suite app --modes apps --parallel 1 --library <dir>   # every
 - `DSH_BIN`: the dsh command. Without it: the Desktop app's own, then `dsh` on `PATH`.
 - `DSH_APP`: the Desktop app's folder, read for the dsh version in the manifest (default `/Applications/DeepSeek Harness.app`).
 - `DSH_HOME`: dsh's data folder (default `~/.dsh`), for the credential store and the profiles.
+- `DSH_APPS_LAB`: the lab folder (default: `dsh-lab` beside this repository).
 - `DSH_PROFILE`: the profile whose model routes the runs copy (default `desktop`).
 - `DSH_PROFILE_DIR`: that profile's folder, when it is not `<DSH_HOME>/profiles/<DSH_PROFILE>`. `--profile-dir` overrides it for the runs. Prompt tuning's reflection model does not read it.
 - `ANTHROPIC_API_KEY`: the judges' key, and the mapper's and the check model's when they are Anthropic's.
@@ -95,6 +100,8 @@ These work on any run folder the bench wrote (`recheck-tool.mjs` reads the runs 
 Modules `bench.mjs` imports, not command-line tools:
 - `descriptions.mjs`: the services' published descriptions, and what a stand-in refused that they take;
 - `run-rules.mjs`: the rules a run is scored by (connection and rate-limit resumes, and a run they end once every resume is used, judged once the log shows the resumed turn's end; an account's budget or quota cap, which is not resumed and stops the benchmark; nudges; what counts as installed; a false claim; 0-token runs; a stale build);
+- `refusals.mjs`: the calls Apps Agent refused in a run, by kind;
+- `lab.mjs`: the lab folder's libraries and the checkout `--against` makes;
 - `scrub.mjs`: redaction of key values in what a run writes;
 - `ledger.mjs`: the row each run appends to `bench/ledger.tsv`;
 - `task-hash.mjs`: a task's content hash, which that row carries.
@@ -126,6 +133,16 @@ An Apps Agent run also carries **how the build went**, read from its own record 
 `run-rules.mjs`): the bundles it tried and how many passed their first trial, the trials that failed
 (a broken copy's failure is not one), and the minutes to the last install. These move before the pass
 rate does, so they are what a change to Apps Agent is read by first.
+
+Two numbers say what the harness itself got wrong:
+- **`falseFailures`**: failed trials that were wrong about the bundle. The same folder, byte for byte, later passed a
+  trial of the same kind, beside the same bundles, that showed at least the same examples, so the check, the stand-in
+  or the model was at fault. A trial the builder wrote wrongly and then corrected counts too.
+- **`predictableRefusals`**, out of `refusals`: calls refused for a reason the host had before the call
+  (`PREDICTABLE` in `refusals.mjs` lists the kinds; a result's `refusalKinds` counts each).
+
+**A change to the harness names the number it is meant to move** and is read by that number, against the commit before
+it (`--against`) on the same tasks. The pass rate of twenty tasks moves by chance more than most changes move it.
 
 ## Ties to the repository
 

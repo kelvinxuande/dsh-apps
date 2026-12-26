@@ -21,6 +21,8 @@ export const COLUMNS = [
   'library',
   // How the build went, from the run's own record (run-rules.mjs, buildFacts).
   'bundlesTried', 'firstTrialPassed', 'failedTrials', 'installMinutes',
+  // What the harness got wrong or could have spared the agent (run-rules.mjs, buildFacts; refusals.mjs).
+  'falseFailures', 'refusals', 'predictableRefusals',
 ]
 
 /** A cell: one line, no tabs, and nothing for what a run did not measure. */
@@ -42,6 +44,7 @@ export function row(result, { stamp, suite, taskHash, commit, dirty, model, effo
     step: result.chain?.step,
     library: result.library?.commit,
     bundlesTried: result.bundlesTried, firstTrialPassed: result.firstTrialPassed, failedTrials: result.failedTrials, installMinutes: result.installMinutes,
+    falseFailures: result.falseFailures, refusals: result.refusals, predictableRefusals: result.predictableRefusals,
   }
 }
 

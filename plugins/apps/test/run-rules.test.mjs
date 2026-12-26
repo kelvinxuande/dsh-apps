@@ -234,8 +234,17 @@ test('a run\'s record says how many bundles passed their first trial, how many f
     trials: [t('/w/crm', false, ''), t('/w/crm', true), t('/w/crm-twin', false), t('/w/app', false), t('/w/app', true)],
     installs: [{ at: '2026-01-01T00:10:00Z', action: 'install_bundle' }, { at: '2026-01-01T00:12:30Z', action: 'install_bundle' }, { at: '2026-01-01T00:20:00Z', action: 'install_bundle', isError: true }],
   })
-  assert.deepEqual(facts, { bundlesTried: 2, firstTrialPassed: 1, failedTrials: 1, installMinutes: 12.5 })
+  assert.deepEqual(facts, { bundlesTried: 2, firstTrialPassed: 1, failedTrials: 1, falseFailures: 1, installMinutes: 12.5 })
   assert.deepEqual(buildFacts(undefined), {})
+})
+
+test('a failed trial was wrong about the bundle when the same bundle later passed a trial that asked as much', () => {
+  const t = (ok, more = {}) => ({ at: '', dir: '/w/app', ok, fingerprint: 'a', kind: 'app', examples: ['E1'], ...more })
+  const wrong = (...trials) => buildFacts({ startedAt: '2026-01-01T00:00:00Z', trials }).falseFailures
+  assert.equal(wrong(t(false), t(false), t(true)), 2)
+  assert.equal(wrong(t(false), t(true, { examples: ['E1', 'E2'] })), 1, 'one that asked more')
+  assert.equal(wrong(t(true), t(false)), 0, 'a pass before it says nothing')
+  for (const [what, later] of Object.entries({ 'the bundle changed': { fingerprint: 'b' }, 'another kind': { kind: 'task' }, 'fewer examples': { examples: [] }, 'another connector': { with: [{ dir: '/w/crm', fingerprint: 'c' }] }, 'the evaluator\'s run': { evaluator: { journeys: 1 } }, 'another bundle': { dir: '/w/crm' } })) assert.equal(wrong(t(false), t(true, later)), 0, what)
 })
 
 test('a run the content filter ended is made once more, and the report counts the second and names both', async () => {
@@ -258,7 +267,7 @@ test('a run the content filter ended is made once more, and the report counts th
   try {
     const dir = join(root, 'run')
     await mkdir(dir)
-    const run = { task: 'app-a', mode: 'apps', rep: 1, bundlesTried: 2, firstTrialPassed: 1, failedTrials: 3, installMinutes: 9 }
+    const run = { task: 'app-a', mode: 'apps', rep: 1, bundlesTried: 2, firstTrialPassed: 1, failedTrials: 3, falseFailures: 2, refusals: 5, predictableRefusals: 4, refusalKinds: { 'agreed-early': 3, 'research-spent': 1 }, installMinutes: 9 }
     await writeFile(join(dir, 'manifest.json'), JSON.stringify({ modes: ['apps'], tasks: ['app-a'], repeat: 1 }))
     await writeFile(join(dir, 'app-a-apps-1.json'), JSON.stringify({ ...run, pass: true, firstAttempt: { error: 'filtered', minutes: 4 } }))
     await writeFile(join(dir, 'app-a-apps-1.first.json'), JSON.stringify({ ...run, pass: false, error: 'filtered' }))
@@ -267,7 +276,8 @@ test('a run the content filter ended is made once more, and the report counts th
     assert.equal(report.perMode.apps.errors, 0)
     const text = await readFile(join(dir, 'report.md'), 'utf8')
     assert.match(text, /app-a .*first an error after 4\.0 minutes, then pass/)
-    assert.match(text, /1\/2 \(50%\) \| 3\.0 \| 9\.0/)
+    assert.match(text, /1\/2 \(50%\) \| 3\.0 \| 2\/3 \(67%\) \| 5\.0 \| 4\.0 \| 9\.0/)
+    assert.match(text, /Predictable refusals of .*: agreed-early 3, research-spent 1\./)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 

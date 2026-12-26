@@ -74,6 +74,9 @@ export function leakAuditOf(events) {
 
 const sum = xs => xs.reduce((a, b) => a + (b ?? 0), 0)
 const mean = xs => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null)
+/** Failed trials that were wrong about the bundle, over the runs that were judged for it (an older result was not). */
+const falseShare = rs => { const judged = rs.filter(r => r.falseFailures != null); return { falseFailures: sum(judged.map(r => r.falseFailures)), failuresJudged: sum(judged.map(r => r.failedTrials)) } }
+const kindsOf = rs => { const out = {}; for (const r of rs) for (const [k, n] of Object.entries(r.refusalKinds ?? {})) out[k] = (out[k] ?? 0) + n; return out }
 /**
  * Tool-Genesis suite: mean unit-test scores over a task's runs, a run that installed nothing
  * scoring 0. passRate is the stricter value check; utHard and structF1 are Tool-Genesis's own.
@@ -121,7 +124,8 @@ export async function analyse(dir) {
       nudged: rs.filter(r => r.nudges).length, rateLimited: rs.filter(r => r.rateLimitResumes).length, connectionLost: rs.filter(r => r.connectionResumes).length, askedQuestions: rs.filter(r => r.answeredQuestions).length,
       median: { toolCalls: median(rs.map(r => r.toolCalls).filter(x => x != null)), tokens: median(rs.map(r => r.tokens?.total).filter(x => x != null)), minutes: median(rs.map(r => r.totalMinutes).filter(x => x != null)), waitMinutes: median(rs.map(r => r.waitMinutes ?? r.totalMinutes).filter(x => x != null)) },
       // How the builds went, from each run's own record: these move before the pass rate does.
-      build: { bundlesTried: sum(rs.map(r => r.bundlesTried)), firstTrialPassed: sum(rs.map(r => r.firstTrialPassed)), failedTrials: mean(rs.map(r => r.failedTrials).filter(x => x != null)), installMinutes: median(rs.map(r => r.installMinutes).filter(x => x != null)) },
+      build: { bundlesTried: sum(rs.map(r => r.bundlesTried)), firstTrialPassed: sum(rs.map(r => r.firstTrialPassed)), failedTrials: mean(rs.map(r => r.failedTrials).filter(x => x != null)), installMinutes: median(rs.map(r => r.installMinutes).filter(x => x != null)),
+        ...falseShare(rs), refusals: mean(rs.map(r => r.refusals).filter(x => x != null)), predictableRefusals: mean(rs.map(r => r.predictableRefusals).filter(x => x != null)), refusalKinds: kindsOf(rs) },
       medianWhenPassing: { toolCalls: median(passed.map(r => r.toolCalls)), tokens: median(passed.map(r => r.tokens?.total)), minutes: median(passed.map(r => r.totalMinutes)) },
     }
   }
@@ -206,8 +210,9 @@ function markdown(r) {
   for (const [m, s] of Object.entries(r.perMode)) L.push(`| ${label(m)} | ${s.passes}/${s.runs} | ${pct(s.ci95[0])}–${pct(s.ci95[1])} | ${s.score == null ? '-' : fmt(s.score, 2)} | ${s.falseClaims} | ${s.errors} | ${s.nudged} | ${s.rateLimited ?? 0} | ${s.connectionLost ?? 0} | ${s.askedQuestions} | ${fmt(s.median.toolCalls, 0)} | ${fmt(s.median.tokens, 0)} | ${fmt(s.median.minutes)} | ${fmt(s.median.waitMinutes)} |`)
   const built = Object.entries(r.perMode).filter(([, s]) => s.build?.bundlesTried)
   if (built.length) {
-    L.push('', '| Mode | Bundles that passed their first trial | Failed trials per run | Median minutes to the last install |', '|---|---|---|---|')
-    for (const [m, s] of built) L.push(`| ${label(m)} | ${s.build.firstTrialPassed}/${s.build.bundlesTried} (${pct(s.build.firstTrialPassed / s.build.bundlesTried)}) | ${fmt(s.build.failedTrials)} | ${fmt(s.build.installMinutes)} |`)
+    L.push('', '| Mode | Bundles that passed their first trial | Failed trials per run | Of them, wrong about the bundle | Refused calls per run | Of them, predictable | Median minutes to the last install |', '|---|---|---|---|---|---|---|')
+    for (const [m, s] of built) L.push(`| ${label(m)} | ${s.build.firstTrialPassed}/${s.build.bundlesTried} (${pct(s.build.firstTrialPassed / s.build.bundlesTried)}) | ${fmt(s.build.failedTrials)} | ${s.build.failuresJudged ? `${s.build.falseFailures}/${s.build.failuresJudged} (${pct(s.build.falseFailures / s.build.failuresJudged)})` : '-'} | ${fmt(s.build.refusals)} | ${fmt(s.build.predictableRefusals)} | ${fmt(s.build.installMinutes)} |`)
+    for (const [m, s] of built) if (Object.keys(s.build.refusalKinds ?? {}).length) L.push('', `Predictable refusals of ${label(m)}, by kind: ${Object.entries(s.build.refusalKinds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ')}.`)
   }
   L.push('', '## By task', '', `| Task | Level | ${Object.keys(r.perMode).map(label).join(' | ')} |`, `|---|---|${Object.keys(r.perMode).map(() => '---|').join('')}`)
   for (const t of r.perTask) L.push(`| ${t.task} | ${t.level} | ${Object.keys(r.perMode).map(m => `${t[m].pass}/${t[m].runs} pass${t[m].falseClaims ? `, ${t[m].falseClaims} false claim${t[m].falseClaims > 1 ? 's' : ''}` : ''}${t[m].score == null ? '' : `, score ${fmt(t[m].score, 2)}`}, ${fmt((t[m].medianTokens ?? 0) / 1000, 0)}k tok, ${fmt(t[m].medianMinutes)} min`).join(' | ')} |`)

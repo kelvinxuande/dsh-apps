@@ -29,6 +29,8 @@
 //                                              and reset after each that did not, so it holds only what
 //                                              a hidden check accepted. One run at a time, Apps Agent
 //                                              alone (no other mode knows of a library)
+//   npm run bench -- ... --library new         the same on an empty library made for it, dated, in the lab
+//                                              folder beside this repository (bench/lab.mjs)
 //   npm run bench -- --suite all --split val   core, Tool-Genesis and spec (not integration, app or library), one split (train, val or test)
 //   npm run bench -- --minutes 25              each run's time limit (default 25)
 //   npm run bench -- --profile-dir <dir>       the profile whose model routes the runs copy (default: the current one)
@@ -38,6 +40,8 @@
 //   npm run bench -- --plugin <dir>            the Apps Agent the runs install: another checkout's plugins/apps, built
 //                                              (default: this one). The hidden checks stay this checkout's, so two
 //                                              versions are judged by one check
+//   npm run bench -- --against <commit>        the same for an earlier commit of this repository: its checkout is
+//                                              made in the lab folder, installed, built, and removed at the end
 //
 // Each run gets its own throwaway dsh home (web profile + this plugin), runs the
 // request in the chosen mode until the agent stops, then checks what got installed
@@ -56,6 +60,8 @@ import { gzipSync } from 'node:zlib'
 import { scrubTree } from './scrub.mjs'
 import { lastTurnInfraError, eventsOfEndedTurn, turnsEnded, zeroTokenError, infraEndedError, fingerprints, addedOrChanged, RESUME_LIMIT, buildState, recordedVerdict, shouldNudge, isFalseClaim, isSealed, libraryHoldout, stopAgent, buildFacts, withFilterRerun } from './run-rules.mjs'
 import { judgeCase } from './recheck-tool.mjs'
+import { refusalFacts } from './refusals.mjs'
+import { checkoutOf, labDir, newLibraryDir } from './lab.mjs'
 import { append as appendLedger, row as ledgerRow } from './ledger.mjs'
 import { taskHash } from './task-hash.mjs'
 import { effortProblem } from './effort.mjs'
@@ -89,8 +95,17 @@ const plugin = resolve(here, '..')
 const args = process.argv.slice(2)
 const opt = (name, fallback) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : fallback }
 const flag = name => args.includes(`--${name}`)
-/** The Apps Agent under test: this checkout's, or with --plugin another's. The checks are always this checkout's. */
-const subject = opt('plugin') ? resolve(opt('plugin')) : plugin
+const repo = resolve(plugin, '..', '..')
+/** An earlier commit's checkout (--against), removed however the bench ends. */
+if (flag('against') && !opt('against')) throw new Error('--against needs a commit')
+if (opt('against') && opt('plugin')) throw new Error('--against and --plugin each name the Apps Agent under test: give one')
+if (opt('against')) console.log(`dsh bench: preparing a checkout of ${opt('against')} (npm ci and a build)`)
+// Heard from before the checkout is made, so that a Ctrl-C during its install still takes it away.
+if (opt('against')) for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(signal, () => process.exit(code))
+const earlier = opt('against') ? checkoutOf(opt('against'), { repo, lab: labDir(repo) }) : undefined
+if (earlier) process.on('exit', earlier.remove)
+/** The Apps Agent under test: this checkout's, or with --plugin or --against another's. The checks are always this checkout's. */
+const subject = earlier?.plugin ?? (opt('plugin') ? resolve(opt('plugin')) : plugin)
 // What a run's private copy of the plugin holds: what the package ships (its `files`), so that a run has every part an
 // install has (the Apps page in client/, the glyphs in icons/), and its dependencies.
 const SHIPPED = ['package.json', 'node_modules', ...JSON.parse(await readFile(join(subject, 'package.json'), 'utf8')).files.filter(f => existsSync(join(subject, f)))]
@@ -146,13 +161,15 @@ if (only) tasks = tasks.filter(t => only.split(',').includes(t.id))
  * repository. A library chain brings its own, so the two cannot be asked for together.
  */
 // As Apps Agent names it (library.ts resolves the real path), so the paths in a run record compare.
-const libraryPath = opt('library') ? resolve(opt('library')) : undefined
+/** `--library new`: an empty one, dated, in the lab folder. It is made once every argument is known to be right. */
+const libraryNew = opt('library') === 'new'
+const libraryPath = libraryNew ? newLibraryDir(labDir(repo)) : opt('library') ? resolve(opt('library')) : undefined
 const libraryArg = libraryPath && existsSync(libraryPath) ? realpathSync(libraryPath) : libraryPath
 if (libraryArg) {
   if (suite === 'library') throw new Error('--library is not for --suite library: a chain makes its own library, so that its reuse is measured from an empty one')
   if (MODES.join(',') !== 'apps') throw new Error(`--library needs --modes apps: ${MODES.join(', ')} ${MODES.length > 1 ? 'do not all know' : 'does not know'} of a bundle library, and a run of one would leave its build in the repository uncounted`)
   if (PARALLEL !== 1) throw new Error('--library needs --parallel 1: runs sharing one library folder would build over each other')
-  if (!existsSync(join(libraryArg, '.git'))) throw new Error(`--library ${libraryArg} is not a git repository: reuse with no new trial, and the reset of a run that failed, both need its history`)
+  if (!libraryNew && !existsSync(join(libraryArg, '.git'))) throw new Error(`--library ${libraryArg} is not a git repository: reuse with no new trial, and the reset of a run that failed, both need its history`)
   const holdout = libraryHoldout(suite, tasks)
   if (holdout) throw new Error(holdout)
 }
@@ -160,7 +177,6 @@ if (libraryArg) {
 const resolveKey = await keyResolver()
 
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-const repo = resolve(plugin, '..', '..')
 
 // The hidden checks' model (--check-model provider/model). Its trials get a profile with only
 // that route, so the agent under test never holds its key. Keys: benchmarks/plugins/apps/.env
@@ -570,6 +586,7 @@ async function runOne(task, mode, rep, chain) {
           }
           if (result.toolCalls === undefined) Object.assign(result, metrics(events), sealed ? {} : { lastMessage: redact(lastText(events).slice(0, 1500), p.secrets) })
           result.leak = leakAuditOf(events)
+          if (mode === 'apps') Object.assign(result, refusalFacts(events))
         }
       } catch (e) { result.archiveError = String(e).slice(0, 300) }
       const runRecords = join(p.home, 'dsh-apps', 'runs')
@@ -703,6 +720,7 @@ function describeRoute(route) {
   try { host = prov.baseURL ? new URL(prov.baseURL).host : null } catch { /* not a URL */ }
   return { provider: route.provider, model: route.model, name: entry?.name ?? null, providerName: prov.displayName ?? null, api: prov.api ?? null, host, reasoningEffort: route.reasoningEffort ?? null }
 }
+if (libraryNew) { await makeLibrary(libraryArg); console.log(`dsh bench: a new library, ${libraryArg}`) }
 const manifest = {
   stamp: basename(out), startedAt: new Date().toISOString(),
   build: { libHash: build.libHash },
