@@ -203,9 +203,13 @@ export function trialKind(args: { kind?: unknown; evaluator?: unknown }): 'task'
   return args.evaluator === true && args.kind === undefined ? 'app' : 'task'
 }
 
-/** What the service received during a trial, as one text: the requests the host recorded, with the digest of each body, and what the stand-in's log had added. */
+/** A request's headers as text. A Basic sign-in is given decoded too, since a plan names the user and the key and not their encoding. */
+const headersText = (headers: Record<string, string>): string =>
+  Object.entries(headers).map(([k, v]) => { const basic = /^Basic\s+(\S+)$/i.exec(v)?.[1]; return `${k}: ${v}${basic ? ` (${Buffer.from(basic, 'base64').toString('utf8')})` : ''}` }).join('\n')
+
+/** What the service received during a trial, as one text: the requests the host recorded, headers included, with the digest of each body, and what the stand-in's log had added. */
 const receivedText = (heard: readonly Exchange[], logged = ''): string =>
-  [logged, ...heard.map(e => `${e.method} ${e.url}\n${e.body}\nsha256 ${e.sha256}`)].join('\n')
+  [logged, ...heard.map(e => `${e.method} ${e.url}\n${headersText(e.headers)}\n${e.body}\nsha256 ${e.sha256}`)].join('\n')
 
 /** The values the plan says the service must receive for these examples (`sent`) that it did not, in words. Every run that shows an example is held to it: the builder's trial and the evaluator's journeys. */
 async function notReceived(examples: Plan['examples'], received: string, dir: string): Promise<{ id: string; missing: string[] }[]> {

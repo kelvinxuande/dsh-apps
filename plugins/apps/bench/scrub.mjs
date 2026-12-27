@@ -4,7 +4,7 @@
 // zstd session logs (copied from dsh) are decoded, scrubbed and stored as gzip JSONL,
 // which any tool reads. A binary file that contains a key value is
 // deleted. After scrubbing, the tree is scanned again; a key value that survives throws.
-import { readdir, readFile, writeFile, rm, stat } from 'node:fs/promises'
+import { lstat, readdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { redact } from '../lib/runtime.js'
@@ -12,10 +12,12 @@ import { decompressLog } from '../lib/trial.js'
 
 const looksText = buf => !buf.subarray(0, 8000).includes(0)
 
+/** The files of a tree. A link is left alone: what it names is outside the archive, and may be neither a file nor a folder (a browser's socket). */
 async function files(path) {
-  const s = await stat(path).catch(() => undefined)
+  const s = await lstat(path).catch(() => undefined)
   if (!s) return []
   if (s.isFile()) return [path]
+  if (!s.isDirectory()) return []
   const out = []
   for (const e of await readdir(path, { withFileTypes: true })) out.push(...await files(join(path, e.name)))
   return out

@@ -70,9 +70,11 @@ export const sentFile = (v: string): string | undefined => v.match(/^\s*file:\s*
 export function sentMissing(examples: Plan['examples'], log: string, digests: Record<string, string | undefined> = {}): { id: string; missing: string[] }[] {
   const forms = (v: string) => [v, JSON.stringify(v).slice(1, -1), encodeURIComponent(v), encodeURIComponent(v).replace(/%20/g, '+')]
   const lower = log.toLowerCase()
+  // The record keeps no credential, so one a plan names comes back as `[redacted]`: what stands around it is looked for.
+  const holds = (x: string) => x.includes('[redacted]') ? new RegExp(x.split('[redacted]').map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\S+')).test(log) : log.includes(x)
   const out: { id: string; missing: string[] }[] = []
   for (const e of examples) {
-    const missing = (e.sent ?? []).filter(v => { const f = sentFile(v); return f !== undefined ? !(digests[f] && lower.includes(digests[f]!.toLowerCase())) : !forms(v).some(x => log.includes(x)) })
+    const missing = (e.sent ?? []).filter(v => { const f = sentFile(v); return f !== undefined ? !(digests[f] && lower.includes(digests[f]!.toLowerCase())) : !forms(v).some(holds) })
     if (missing.length) out.push({ id: e.id, missing })
   }
   return out

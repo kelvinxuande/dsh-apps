@@ -20,7 +20,9 @@ const args = process.argv.slice(2), profile = join(process.env.DSH_HOME, 'profil
 if (args.includes('--version')) { console.log('0.2.2'); process.exit(0) }
 if (args.includes('--help')) { mkdirSync(profile, { recursive: true }); process.exit(0) }
 if (args[0] === 'plugin') process.exit(0)
-const at = /http:\\/\\/127\\.0\\.0\\.1:\\d+/.exec(readFileSync(join(profile, 'cordis.patch.yml'), 'utf8'))[0]
+const patch = readFileSync(join(profile, 'cordis.patch.yml'), 'utf8')
+const at = /http:\\/\\/127\\.0\\.0\\.1:\\d+/.exec(patch)[0]
+const headers = { authorization: 'Basic ' + Buffer.from('ada:' + (/pass: (\\S+)/.exec(patch)?.[1] ?? '')).toString('base64') }
 const page = \`<!doctype html><html><body><button aria-label="Apps" onclick="tile.hidden = false">Apps</button>
 <button id="tile" hidden data-apps-app="notes" onclick="panel.hidden = false; load()">Notes</button>
 <div id="panel" hidden><p id="count"></p><label>New note <input id="note"></label><button onclick="add()">Add note</button></div>
@@ -34,7 +36,7 @@ const server = createServer(async (req, res) => {
   if (req.url === '/notes') {
     let body = ''
     for await (const c of req) body += c
-    const r = await fetch(at + '/notes', req.method === 'POST' ? { method: 'POST', body } : {})
+    const r = await fetch(at + '/notes', req.method === 'POST' ? { method: 'POST', body, headers } : { headers })
     return res.end(await r.text())
   }
   res.setHeader('content-type', 'text/html'); res.end(page)
@@ -46,7 +48,7 @@ const EXAMPLES = [
   { id: 'E1', input: 'open Notes over an account with two notes', expect: 'the screen says 2 notes' },
   { id: 'E2', input: 'type "buy oat milk" and press Add note', expect: 'the screen says 3 notes', sent: ['buy oat milk'] },
   { id: 'E3', input: 'open Notes over an account with one note', expect: 'the screen says 1 note' },
-  { id: 'E4', input: 'over an account with no notes, type "call the bank" and press Add note', expect: 'the screen says 1 note', sent: ['call the bank'] },
+  { id: 'E4', input: 'over an account with no notes, type "call the bank" and press Add note', expect: 'the screen says 1 note', sent: ['call the bank', 'wrong-pass'] },
 ]
 const type = text => [{ action: 'type', label: 'New note', text }, { action: 'click', text: 'Add note' }]
 const expect = text => ({ action: 'expect', text })
@@ -127,7 +129,7 @@ test('the journeys that share a starting point run together, and each of the oth
     assert.match(wrong.evaluator.text, /First check that the settings you gave put that in place/)
     assert.equal(wrong.blame.by, 'check', JSON.stringify(wrong.blame))
     assert.equal((await s.trials()).at(-1).blame, 'check')
-    assert.equal((await s.trial(none.settings, { example: 'E4' })).ok, true)
+    assert.equal((await s.trial({ ...none.settings, pass: 'wrong-pass' }, { example: 'E4' })).ok, true, 'a key sent in a header, encoded, was received')
     // One of those that share a starting point counts for nothing by itself.
     const before = (await s.trials()).length
     await s.trial(two.settings, { example: 'E1' })
@@ -144,7 +146,7 @@ test('a journey the screen answered shows no example when the service did not re
     assert.match(all.evaluator.text, /was not seen to receive what the plan says it must \(E2: "buy oat milk"\)/)
     const fourth = await s.trial(none.settings, { example: 'E4' })
     assert.equal(fourth.ok, false)
-    assert.match(fourth.issues.map(i => i.message).join('\n'), /did not receive what the plan says it must: "call the bank"/)
+    assert.match(fourth.issues.map(i => i.message).join('\n'), /did not receive what the plan says it must: "call the bank", "wrong-pass"/)
     assert.equal((await s.trials()).at(-1).examples, undefined)
   } finally { two.close(); none.close() }
 })

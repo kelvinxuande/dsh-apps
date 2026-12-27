@@ -298,6 +298,9 @@ test('an example says what the service receives, and a log of requests is held t
   // a value is found as a JSON body or a query string holds it
   assert.deepEqual(sentMissing(examples, '{"n":"Jane Doe","e":"jane@example.com","note":"Met at \\"expo\\""} q=a%40b.co'), [])
   assert.deepEqual(sentMissing([{ id: 'E9', input: 'i', expect: 'e', sent: ['Jane Doe'] }], 'GET /find?name=Jane+Doe'), [])
+  const hidden = [{ id: 'E8', input: 'i', expect: 'e', sent: ['Basic [redacted]'] }]
+  assert.deepEqual(sentMissing(hidden, 'authorization: Basic cmVsZWFzZTp3cm9uZw=='), [], 'a credential the record keeps hidden')
+  assert.equal(sentMissing(hidden, 'authorization: Bearer abc').length, 1)
   assert.deepEqual(sentMissing(examples, '').map(m => m.id), ['E1', 'E3'])
   // a file is looked for by the digest of its bytes, which the stand-in logs
   const { sentFile } = await import('../lib/plan.js')
