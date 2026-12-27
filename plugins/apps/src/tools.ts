@@ -48,7 +48,7 @@ import { loadIndex, lookup } from './integrations.js'
 import { playbookEntryProblems } from './playbook.js'
 import { trialNumber, verifyEvidence, writeReceipt } from './evidence.js'
 import { lookPrompt, lookText, parseFindings, LOOK_SYSTEM, type Look } from './look.js'
-import { ensureWritten as ensureJourneys, writeAhead, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorText, journeyed, journeyShown, pastOf, rewriteJourney, runJourneys, saveWritten, settingsKey, type Journey, type JourneyRun } from './evaluator.js'
+import { checkFault, ensureWritten as ensureJourneys, writeAhead, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorText, journeyed, journeyShown, pastOf, setupsText, rewriteJourney, runJourneys, saveWritten, settingsKey, type Journey, type JourneyRun } from './evaluator.js'
 import { runWritten, specRun, verifierDir, verifierPassed, verifierText, verifierTrial, VERIFIER_KEY, VERIFIER_URL, type Ask, type Spec, type SpecRun } from './verifier.js'
 import { countKills, killCounts, killsEnough, killsText, mutantsOf, type Kills, type Mutant } from './mutants.js'
 import { sandboxProblem, startSandbox } from './sandbox.js'
@@ -198,6 +198,22 @@ const text = (s: string) => [{ type: 'text' as const, text: s }]
 export function trialKind(args: { kind?: unknown; evaluator?: unknown }): 'task' | 'boot' | 'mode' | 'app' {
   if (args.kind === 'boot' || args.kind === 'mode' || args.kind === 'app') return args.kind
   return args.evaluator === true && args.kind === undefined ? 'app' : 'task'
+}
+
+/** What the service received during a trial, as one text: the requests the host recorded, with the digest of each body, and what the stand-in's log had added. */
+const receivedText = (heard: readonly Exchange[], logged = ''): string =>
+  [logged, ...heard.map(e => `${e.method} ${e.url}\n${e.body}\nsha256 ${e.sha256}`)].join('\n')
+
+/** The values the plan says the service must receive for these examples (`sent`) that it did not, in words. Every run that shows an example is held to it: the builder's trial and the evaluator's journeys. */
+async function notReceived(examples: Plan['examples'], received: string, dir: string): Promise<{ id: string; missing: string[] }[]> {
+  // A value that names a file is looked for by the digest of its bytes.
+  const digests: Record<string, string | undefined> = {}
+  for (const f of new Set(examples.flatMap(e => e.sent ?? []).map(sentFile).filter((f): f is string => f !== undefined))) {
+    const bytes = await readFile(isAbsolute(f) ? f : resolve(dir, f)).catch(() => undefined)
+    digests[f] = bytes ? createHash('sha256').update(bytes).digest('hex') : undefined
+  }
+  const say = (v: string) => { const f = sentFile(v); return f === undefined ? `"${v}"` : digests[f] ? `the file ${f} (no body was the file's bytes, and the log holds no sha256 ${digests[f]}: the bytes must reach the service unchanged; a stand-in that is sent the file as one part of a body logs that part's SHA-256 in \`service_log\`)` : `the file ${f} (no such file in the bundle's folder)` }
+  return sentMissing(examples, received, digests).map(m => ({ id: m.id, missing: m.missing.map(say) }))
 }
 
 /**
@@ -796,7 +812,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       with: { type: 'array', items: { type: 'object', properties: { dir: { type: 'string', required: true }, settings: { type: 'json' } }, additionalProperties: false }, description: 'Other bundle folders to install beside this one for the trial: the connectors an app names. Each may have its own `settings` for this trial (a stand-in\'s address, a test token).' },
       screen: { type: 'array', items: { type: 'object', properties: { action: { type: 'string', enum: ['open', 'click', 'type', 'upload', 'expect'], required: true }, path: { type: 'string' }, selector: { type: 'string' }, label: { type: 'string' }, text: { type: 'string' }, file: { type: 'string' }, within: { type: 'number' } }, additionalProperties: false }, description: 'For kind "app": what a user does on the screen, in order, and what it must then show. An app on the Apps page is opened from its tile first, by the trial: give no step for that. Steps: {action:"click", text or selector}, {action:"type", label or selector, text} (the field is left holding `text`, in place of what it held; in a list to choose from, a `<select>`, it chooses the option with that text), {action:"upload", label or selector, file} (chooses a file in a file field, named by its label: dsh\'s own page has a file field too; `file` is a small sample kept in the bundle\'s folder, its path relative to that folder), {action:"expect", text, selector?, within?} (the text must be shown within 10 s, or within `within` seconds, up to 180, when a model or a service takes longer), {action:"open", path}. Name things as a user would: a field by its `label` (its label, placeholder or aria-label), a button or link by its visible `text`; `selector` is CSS, for anything else. End with an "expect" that only the working behaviour gives, e.g. [{"action":"type","selector":"#words","text":"a b c"},{"action":"click","text":"Count"},{"action":"expect","selector":"#result","text":"3 words"}].' },
       evaluator: { type: 'boolean', description: `Only where the Harness has the evaluator on (apps_plan's checklist then asks for it), and only for an app of the agreed plan. true: the trial does not run your own \`screen\` steps but journeys written from the plan by a model that never saw your bundle, kept where you cannot read them. Give \`with\` and \`settings\` as you would for your own app trial; leave \`screen\`, \`task\` and the expectations out (\`kind\` too: an evaluator trial is an app trial). You are told which journey the screen did not answer and where it stopped.` },
-      example: { type: 'string', description: 'With `evaluator: true`: run only the journey for this acceptance example (e.g. "E2"), and be shown its steps, each marked as it ran. Use it to see what a journey asked for after a run of all of them failed on it. Such a run counts for nothing towards the install, and the held-out journey is never shown.' },
+      example: { type: 'string', description: 'With `evaluator: true`: run only the journey for this acceptance example (e.g. "E2"), and be shown its steps, each marked as it ran. Use it to see what a journey asked for after a run of all of them failed on it. Such a run counts for nothing towards the install, except for an example the plan shows with a starting point of its own ("from: …"): that one is run only this way, with the `settings` that put it in place, and a pass shows the example. The held-out journey is never shown.' },
       screen_first: { type: 'boolean', description: 'For kind "app" with both `screen` and `task`: do the screen steps before the task. Set it when the task reads what the screen wrote (notes added on the screen, then listed in chat). Default: the task first, for a screen that shows what the task did.' },
       work_files: { type: 'array', items: { type: 'object', properties: { path: { type: 'string', required: true }, content: { type: 'string' }, file: { type: 'string' } }, additionalProperties: false }, description: 'Files to place in the trial workspace before its task runs (any kind given a task), for tools that read workspace files. Each has a `path` relative to the workspace and either `content` (its text) or `file` (a sample kept in the bundle\'s folder, its path relative to that folder, copied byte for byte: use it for a photo, a recording, a PDF). Name the same path in the task.' },
       mode: { type: 'string', description: 'For kind "mode" or "app": the new mode\'s preset id (default: the one new mode the bundle adds).' },
@@ -917,6 +933,13 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       }
       // What each connector was when the trial began: the gate installs the app only beside the same.
       const beside = await Promise.all(others.map(async w => ({ dir: w.dir, fingerprint: await bundleFingerprint(w.dir) })))
+      const logPath = args.service_log?.trim() ? await absolute(ctx, exec, args.service_log.trim()) : undefined
+      const logBefore = logPath ? (await stat(logPath).catch(() => undefined))?.size ?? 0 : 0
+      /** What the stand-in's own log had added to it during this trial. A log shorter than it was has been started again: all of it is new. */
+      const loggedSince = async () => {
+        const whole = logPath ? await readFile(logPath).catch(() => undefined) : undefined
+        return { whole, logged: whole ? whole.subarray(whole.length < logBefore ? 0 : logBefore).toString('utf8') : '' }
+      }
       if (args.evaluator === true) {
         // Checks of the screen that the builder did not write and cannot read (evaluator.ts).
         if (options.evaluator !== 'apps') throw new Error('the evaluator is not on in this Harness, so there is no evaluator trial to run. Trial the app yourself: `kind: "app"` with your own `screen` steps')
@@ -953,14 +976,49 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         }
         // One journey, shown step by step: what an example's journey asked for, after a run of them all failed on it (evaluator.ts).
         if (one) {
-          const journey = written.written.journeys.find(j => !j.held && j.example === one)
+          let journey = written.written.journeys.find(j => !j.held && j.example === one)
           if (!journey) return plainJson(refuse(`not trialled: the evaluator has no journey for ${one}. It writes one per acceptance example of the agreed plan: ${written.written.journeys.filter(j => !j.held).map(j => j.example).join(', ') || 'none'}`)) as never
-          const ran = await journeyTrial(dir, true)(journey)
+          let ran = await journeyTrial(dir, true)(journey)
+          // One with a starting point of its own is run only this way, so a fault of its own is repaired here, once.
+          const faultOf = (x: JourneyRun) => { const stopped = x.steps.find(s => !s.ok); const fault = x.ok ? undefined : checkFault({ ...(stopped?.detail ? { detail: stopped.detail } : {}), ...(x.why ? { why: x.why } : {}) }); return fault ? { ...(stopped ? { step: stopped.step } : {}), fault } : undefined }
+          const fault = journey.setup ? faultOf(ran) : undefined
+          const home = evaluatorDir(sid, bundle.name)
+          const again = fault ? await rewriteJourney({ dir: home, bundle, plan, ask: options.ask ?? askModel, journey, ...fault }).catch(() => undefined) : undefined
+          if (again) {
+            await saveWritten(home, { ...written.written, journeys: written.written.journeys.map(j => j === journey ? again : j) }).catch(() => undefined)
+            journey = again
+            ran = await journeyTrial(dir, true)(journey)
+          }
           const shown: TrialResult = {
             ok: ran.ok, loaded: !ran.unloadable, loadFailures: [], completed: true, finalReason: 'evaluator', toolsCalled: [], bundleTools: [], issues: [], durationMs: Date.now() - started,
             evaluator: { text: journeyShown(journey, ran), journeys: 1, passed: ran.ok ? 1 : 0, plan: written.written.plan }, sandbox: { on: sandbox },
           }
           againstService(shown)
+          if (journey.setup) {
+            const unsent = shown.ok ? await notReceived(plan.examples.filter(e => e.id === one), receivedText(heard, (await loggedSince()).logged), dir) : []
+            if (unsent.length) {
+              shown.ok = false
+              shown.issues = [...shown.issues, { tool: 'service_log', level: 'error' as const, message: `the screen showed what ${one} says, and the service did not receive what the plan says it must: ${unsent.flatMap(m => m.missing).join(', ')}. Find where it is dropped between the screen and the request, and send it` }]
+            }
+            const unchanged = (await bundleFingerprint(dir)) === fingerprint
+            if (!unchanged) { shown.ok = false; shown.setupError = 'the bundle\'s files changed while the trial ran, so the result is of neither version: run it again once the folder is still' }
+            if (faultOf(ran)) shown.hints = [...(shown.hints ?? []), `the check of ${one} failed for a reason of its own, and not the app's: change nothing in the app for it, and show ${one} with a trial of your own that names it in \`examples\``]
+            if (evidence) {
+              shown.evidence = evidence
+              await mkdir(evidence, { recursive: true }).then(() => writeFile(join(evidence, 'summary.json'), `${JSON.stringify({ kind: 'evaluator', example: one, ok: shown.ok, setup: journey!.setup, steps: ran.steps, sandbox: shown.sandbox }, null, 2)}\n`)).catch(() => undefined)
+            }
+            const settingNames = Object.keys(settings ?? {})
+            // No `evaluator` on the entry: the gate asks for a run of the journeys that share a starting point, which this is not.
+            const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: shown.ok, folder: evidence ?? '', kind, fingerprint, journey: one, ...(bundle.screen?.controls.length ? { controls: [...controls] } : {}), ...(beside.length ? { with: beside } : {}), ...(shown.ok ? { examples: [one] } : {}), ...(settingNames.length ? { settings: settingNames } : {}), ...(shown.ok ? {} : { why: trialText(shown).slice(0, 2000) }) }
+            await addTrial(exec, noted)
+            if (shown.ok) {
+              await writeReceipt(fingerprint, { session: sid, ...(trialNumber(noted) !== undefined ? { trial: trialNumber(noted)! } : {}), at: noted.at, ...(dshVersion() ? { dsh: dshVersion()! } : {}), kind, examples: [one], settings: settingNames, ...(beside.length ? { with: beside } : {}) })
+              const next = (await checklistOf(sid, plan)).find(i => !i.done && !i.optional)
+              const rest = setupsText(written.written.journeys, await shownExamples(trialLedger.get(sid) ?? [], bundleFingerprint))
+              if (rest) shown.hints = [...(shown.hints ?? []), rest]
+              else if (next) shown.hints = [...(shown.hints ?? []), `next on the checklist: ${next.text}`]
+            }
+          }
           return plainJson(shown) as never
         }
         // A journey that fails for a reason of its own is written again once, then set aside: never counted against the app (evaluator.ts).
@@ -971,7 +1029,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         // A journey that stops where it stopped the last time it ran, on a folder changed since, is set aside, and so is
         // one that passed on this folder with other settings: no change to the app answers either (evaluator.ts, pastOf).
         const given = settingsKey(settings, others)
-        const past = pastOf(earlier, { plan: written.written.plan, fingerprint, with: beside, given }, written.written.journeys.filter(j => !j.held).map(j => j.example))
+        const past = pastOf(earlier, { plan: written.written.plan, fingerprint, with: beside, given }, written.written.journeys.filter(j => !j.held && !j.setup).map(j => j.example))
         const run = await runJourneys(written.written, journeyTrial(dir, true), { ...(failedBefore.length ? { failedBefore } : {}), ...past, repair: (journey, stopped) => rewriteJourney({ dir: evaluatorHome, bundle, plan, ask: options.ask ?? askModel, journey, ...stopped }) })
         const ranAt = Date.now()
         if (run.faults.length) await saveWritten(evaluatorHome, run.written).catch(() => undefined)
@@ -987,13 +1045,17 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
           }))
         }
         const unchanged = (await bundleFingerprint(dir)) === fingerprint
-        const passedIds = journeyed(journeys, run)
+        const answered = journeyed(journeys, run)
+        // The screen's word is half of an example that names what the service must receive.
+        const unsent = await notReceived(plan.examples.filter(e => answered.includes(e.id)), receivedText(heard, (await loggedSince()).logged), dir)
+        const passedIds = answered.filter(id => !unsent.some(m => m.id === id))
         // An example with no journey that counts is not shown by this run, whatever it passed.
         const owed = plan.examples.map(e => e.id).filter(id => !journeys.journeys.some(j => !j.held && !j.aside && j.example === id))
+        const apart = setupsText(journeys.journeys, await shownExamples(trialLedger.get(sid) ?? [], bundleFingerprint))
         const aside = journeys.journeys.filter(j => j.aside).length
         const timing = { writeMs: wroteAt - started, journeysMs: ranAt - wroteAt, ...(kills ? { copiesMs: Date.now() - ranAt } : {}) }
         const counts = { journeys: run.journeys, passed: run.passed, plan: journeys.plan, timing, given, answered: run.answered, ...(aside ? { aside } : {}), ...(run.failures.length ? { failed: run.failures.map(f => f.held ? 'held' : f.example), stops: Object.fromEntries(run.failures.filter(f => !f.held && f.step).map(f => [f.example, f.step!])) } : {}), ...(run.notRun ? { notRun: run.notRun } : {}), ...(kills ? { kills: killCounts(kills) } : {}) }
-        const result: TrialResult = { ok: evaluatorPassed(run) && unchanged, loaded: !run.unloadable, loadFailures: [], completed: true, finalReason: 'evaluator', toolsCalled: [], bundleTools: [], issues: [], durationMs: Date.now() - started, evaluator: { text: `${evaluatorText(run)}${kills ? `\n${killsText(kills, { what: 'app', checks: 'journeys', proves: false })}` : ''}${owed.length ? `\nNo journey covers ${owed.join(', ')}, so this run does not count for it. Show it with a trial of your own that names it in \`examples\`: for an example the user asks for in the chat, kind "task" with the task, \`expect_tool\` and \`expect_text\`.` : ''}`, ...counts }, sandbox: { on: sandbox }, ...(evidence ? { evidence } : {}) }
+        const result: TrialResult = { ok: evaluatorPassed(run) && unchanged, loaded: !run.unloadable, loadFailures: [], completed: true, finalReason: 'evaluator', toolsCalled: [], bundleTools: [], issues: [], durationMs: Date.now() - started, evaluator: { text: `${evaluatorText(run)}${kills ? `\n${killsText(kills, { what: 'app', checks: 'journeys', proves: false })}` : ''}${owed.length ? `\nNo journey covers ${owed.join(', ')}, so this run does not count for it. Show it with a trial of your own that names it in \`examples\`: for an example the user asks for in the chat, kind "task" with the task, \`expect_tool\` and \`expect_text\`.` : ''}${unsent.length ? `\nThe screen answered for ${unsent.map(m => m.id).join(', ')}, and the service was not seen to receive what the plan says it must (${unsent.map(m => `${m.id}: ${m.missing.join(', ')}`).join('; ')}), so this run does not count for ${unsent.length === 1 ? 'it' : 'them'}. Look at what the connector sends, then show ${unsent.length === 1 ? 'it' : 'each'} with a trial of your own that names it in \`examples\`.` : ''}${apart ? `\n${apart}` : ''}`, ...counts }, sandbox: { on: sandbox }, ...(evidence ? { evidence } : {}) }
         againstService(result)
         if (!unchanged) result.setupError = 'the bundle\'s files changed while the trial ran, so the result is of neither version: run it again once the folder is still'
         if (evidence) await mkdir(evidence, { recursive: true }).then(() => writeFile(join(evidence, 'summary.json'), `${JSON.stringify({ kind: 'evaluator', ok: result.ok, ...counts, failures: run.failures, faults: run.faults, ...(kills ? { missed: kills.missed } : {}), sandbox: result.sandbox }, null, 2)}\n`)).catch(() => undefined)
@@ -1065,8 +1127,6 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       }
       // The stand-in's log of requests: only what is added while the trial runs is read.
       const citedSent = (plan?.examples ?? []).filter(e => cited.includes(e.id) && e.sent?.length)
-      const logPath = args.service_log?.trim() ? await absolute(ctx, exec, args.service_log.trim()) : undefined
-      const logBefore = logPath ? (await stat(logPath).catch(() => undefined))?.size ?? 0 : 0
       // The user's own credential, for a call to the real service: named by the model, looked up here.
       const secrets: string[] = []
       let trialSettings = settings
@@ -1138,29 +1198,20 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       delete result.toolResults
       if (!realNames.length) againstService(result)
       if ((logPath || heard.length || citedSent.length) && result.ok) {
-        const whole = logPath ? await readFile(logPath).catch(() => undefined) : undefined
-        // A log shorter than it was has been started again: all of it is new.
-        const logged = whole ? whole.subarray(whole.length < logBefore ? 0 : logBefore).toString('utf8') : ''
-        const added = [logged, ...heard.map(e => `${e.method} ${e.url}\n${e.body}\nsha256 ${e.sha256}`)].join('\n')
-        // A value that names a file is looked for by the digest of its bytes.
-        const digests: Record<string, string | undefined> = {}
-        for (const f of new Set(citedSent.flatMap(e => e.sent ?? []).map(sentFile).filter((f): f is string => f !== undefined))) {
-          const bytes = await readFile(isAbsolute(f) ? f : resolve(dir, f)).catch(() => undefined)
-          digests[f] = bytes ? createHash('sha256').update(bytes).digest('hex') : undefined
-        }
-        const missing = sentMissing(citedSent, added, digests)
-        const say = (v: string) => { const f = sentFile(v); return f === undefined ? `"${v}"` : digests[f] ? `the file ${f} (no body was the file's bytes, and the log holds no sha256 ${digests[f]}: the bytes must reach the service unchanged; a stand-in that is sent the file as one part of a body logs that part's SHA-256 in \`service_log\`)` : `the file ${f} (no such file in the bundle's folder)` }
+        const { whole, logged } = await loggedSince()
+        const added = receivedText(heard, logged)
+        const unsent = await notReceived(citedSent, added, dir)
         // Without a description, the examples of the pages read are what a request is held to.
         const wrongPlace = described.length ? [] : misplaced((sid ? await readRecord(sid) : undefined)?.tools.flatMap(t => t.inAddress ?? []) ?? [], [logged, ...heard.map(e => JSON.stringify({ method: e.method, url: e.url, body: e.body }))].join('\n'))
         if (wrongPlace.length) {
           result.ok = false
           result.issues = [...result.issues, { tool: 'service_log', level: 'error' as const, message: MISPLACED(wrongPlace) }]
         }
-        if (citedSent.length && missing.length) {
+        if (unsent.length) {
           result.ok = false
           result.issues = [...result.issues, { tool: 'service_log', level: 'error' as const, message: !heard.length && !logged
             ? `the plan's examples say what the service must receive, and no request was seen. Give the stand-in's address (http://127.0.0.1:<port>) in \`settings\`, where the host records what is sent to it${logPath ? `; ${logPath} ${whole ? 'had nothing added to it' : 'does not exist'}` : ', or the file it logs requests to in `service_log`'}`
-            : `the service did not receive what the plan's examples say it must: ${missing.map(m => `${m.id}: ${m.missing.map(say).join(', ')}`).join('; ')}. The screen or the answer looked right, and the value never reached the service: find where it is dropped between the form or tool and the connector's request, and send it` }]
+            : `the service did not receive what the plan's examples say it must: ${unsent.map(m => `${m.id}: ${m.missing.join(', ')}`).join('; ')}. The screen or the answer looked right, and the value never reached the service: find where it is dropped between the form or tool and the connector's request, and send it` }]
         }
       }
       // The fingerprint is of the bundle as trialled: the install gate (gate.ts) needs it unchanged.

@@ -25,6 +25,9 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 - **Benchmark**: a library of many files is read whole between runs of the app suite; git's answer was cut short at 1 MB, which ended the run.
 
 - **dsh-apps**: a right app is failed less often by its own checks. A trial that writes to its stand-in is repeated on the same data, not on what the first run left; a button that exists only with something to act on (a row's "Refund") is looked for through the whole trial and across trials, and the install still needs each one shown; what an app shows when it opens counts though a sidebar panel shows it too; an app trial given only a chat task runs as one.
+- **dsh-apps**: an example that starts from data or a key of its own (one item where the rest have twelve, a refused token) has its check written with the others, shown in the plan and run by `apps_trial` with `example`. The agent used to write that check itself, and most failed trials of right apps were checks of that kind.
+- **dsh-apps**: an evaluator run counts for an example that names what the service must receive only when the service received it. It used to count on the screen alone.
+- **dsh-apps**: a tool whose description says no API key is needed is no longer refused as one that asks for a key.
 - **dsh-apps**: the rules for trialling and handing over are given again after a long chat is condensed.
 - **dsh-apps**: the plan is put to you with a button by the host itself, and your answer is recorded as you gave it. The agent used to show the plan, ask, and report your answer in three steps it often took out of order.
 - **dsh-apps**: the agent is told how many pages it may still read before the limit stops it, and gets the rules for trialling and for handing over when each step begins, not all at the start.

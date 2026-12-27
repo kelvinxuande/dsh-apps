@@ -566,7 +566,7 @@ export function unshownAsks(asked: readonly string[], examples: Plan['examples']
  * the real service.
  */
 /** The evaluator's journeys for one app, as the user is shown them before agreeing (evaluator.ts). */
-export interface ChecksForUser { app: string; journeys: { example: string; steps: { action: string; label?: string; text?: string; file?: string }[]; held?: boolean }[]; questions?: string[] }
+export interface ChecksForUser { app: string; journeys: { example: string; steps: { action: string; label?: string; text?: string; file?: string }[]; held?: boolean; setup?: string }[]; questions?: string[] }
 
 /** One journey's steps in the user's words. */
 const stepWords = (s: ChecksForUser['journeys'][number]['steps'][number]): string =>
@@ -614,7 +614,7 @@ export function planForUser(plan: Plan, tools: RunRecord['tools'] = [], asked: r
     ...(plan.examples.length ? ['- Each example above is shown by a trial that passes before anything with a screen is installed.'] : ['- Each bundle passes a trial before it is installed.']),
     // What the app will be held to, written from this plan by a model that never sees the app: the user
     // agrees to these steps, so a wrong one is changed now and not found after the build.
-    ...checks.flatMap(c => c.journeys.some(j => !j.held) ? [`- On the screen of ${c.app}, these steps are done in a browser, and each must end as it says:`, ...c.journeys.filter(j => !j.held).map(j => `  - ${j.example}: ${j.steps.map(stepWords).join(' → ')}`), ...(c.journeys.some(j => j.held) ? ['  - and one more check, not shown, does two of the examples one after the other.'] : [])] : []),
+    ...checks.flatMap(c => c.journeys.some(j => !j.held) ? [`- On the screen of ${c.app}, these steps are done in a browser, and each must end as it says:`, ...c.journeys.filter(j => !j.held).map(j => `  - ${j.example}${j.setup ? ` (from: ${j.setup})` : ''}: ${j.steps.map(stepWords).join(' → ')}`), ...(c.journeys.some(j => j.held) ? ['  - and one more check, not shown, does two of the examples one after the other.'] : [])] : []),
     ...(() => { const q = checks.flatMap(c => c.questions ?? []); return q.length ? ['', '**What the plan does not say yet** (answer these, or say they need no answer)', ...q.map(x => `- ${x}`)] : [] })(),
     ...(built.length ? [`- Not checked against the real service: ${built.map(b => b.name).join(', ')} ${built.length === 1 ? 'is' : 'are'} tried against a stand-in written from the documentation.${described.length ? ` What ${described.map(b => b.name).join(' and ')} ${described.length === 1 ? 'sends is' : 'send is'} also held to the service's own published description.` : ''} The report will say so again.`, ...(keyed.length ? [`- To check ${keyed.length === built.length ? 'it' : keyed.map(b => b.name).join(' and ')} for real: once it is installed, open Plugins, choose it, and save your own key in the form on its page (never in this chat). Tell me when it is done, and one trial will call the real service once.`] : []), ...(keyless.length ? [`- ${keyless.map(b => b.name).join(', ')} ${keyless.length === 1 ? 'needs' : 'need'} no key: the research found the service takes calls with no credential, so there is nothing for you to save.`] : []), '- A deliberately broken copy of each new connector must fail the same trial.'] : []),
     '',

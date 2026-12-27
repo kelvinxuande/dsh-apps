@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { readFile } from 'node:fs/promises'
-import { checkFault, describesScreen, ensureWritten, writeAhead, quotedSpans, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorPrompt, evaluatorText, journeyProblem, journeyShown, journeyed, parseWritten, pastOf, planKey, planWords, readWritten, rewriteJourney, runJourneys, settingsKey, ungrounded } from '../lib/evaluator.js'
+import { checkFault, describesScreen, ensureWritten, writeAhead, quotedSpans, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorPrompt, evaluatorText, journeyProblem, journeyShown, journeyed, parseWritten, pastOf, planKey, planWords, readWritten, rewriteJourney, runJourneys, settingsKey, ungrounded, setupsText } from '../lib/evaluator.js'
 
 const plan = {
   at: '2026-12-10T09:00:00.000Z',
@@ -610,4 +610,36 @@ test("one journey is shown step by step, and that run counts for nothing", () =>
   // A failed run names the option that shows the journey.
   const run = { journeys: 2, passed: 1, failures: [{ example: 'E2', step: 'expect "1 task"' }], faults: [], answered: ['E1'], unloadable: false, trace: '', written: { plan: 'p', journeys: [] } }
   assert.match(evaluatorText(run), /run this trial again with `example: "E2"`/)
+})
+
+const apart = { ...plan, examples: [...plan.examples, { id: 'e3', input: 'the panel is opened with no notes kept', expect: 'the screen says 0 notes' }], next: 4 }
+const withSetup = (more = {}) => JSON.stringify({ ...JSON.parse(answer()), journeys: [...JSON.parse(answer()).journeys, { example: 'e3', setup: 'no note is kept', steps: [{ action: 'expect', text: '0 notes' }], ...more }] })
+
+test('an example that starts from something of its own has a journey, which a run of the others leaves out and does not count', async () => {
+  const { written } = parseWritten(withSetup(), apart)
+  assert.equal(written.journeys.find(j => j.example === 'e3').setup, 'no note is kept')
+  const ran = []
+  const run = await runJourneys(written, async j => { ran.push(j.example); return { ok: true, steps: j.steps.map(s => ({ step: s.text, ok: true })) } })
+  assert.deepEqual(ran, ['e1', 'e2', 'e1'])
+  assert.equal(evaluatorPassed(run), true)
+  assert.deepEqual(journeyed(run.written, run), ['e1', 'e2'], 'e3 is still owed')
+  assert.match(setupsText(run.written.journeys), /`example` naming it[\s\S]*- e3: no note is kept$/)
+  assert.equal(setupsText(run.written.journeys, new Set(['e3'])), '', 'shown: nothing is left to run')
+})
+
+test('a starting point of its own is for the example that needs one: never for all, nor for one the held-out journey joins', () => {
+  const all = JSON.parse(withSetup())
+  all.journeys = all.journeys.filter(j => !j.held).map(j => ({ ...j, setup: 'something' }))
+  assert.match(parseWritten(JSON.stringify(all), apart).problem, /every journey has a "setup"/)
+  const joined = JSON.parse(withSetup())
+  joined.journeys.find(j => j.held).joins = ['e1', 'e3']
+  assert.match(parseWritten(JSON.stringify(joined), apart).problem, /must join two different examples/)
+  // Its steps are held to the plan's words as any journey's are.
+  assert.match(parseWritten(withSetup({ steps: [{ action: 'expect', text: 'Nothing here' }] }), apart).problem, /which the plan does not say/)
+})
+
+test('a journey with its own starting point says so when it is shown, and counts when it passes', () => {
+  const journey = { example: 'e3', setup: 'no note is kept', steps: [{ action: 'expect', text: '0 notes' }] }
+  assert.match(journeyShown(journey, { ok: true, steps: [] }), /It starts from: no note is kept\. This run counts for e3/)
+  assert.match(journeyShown(journey, { ok: false, steps: [] }), /First check that the settings you gave put that in place/)
 })

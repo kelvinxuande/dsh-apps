@@ -56,7 +56,8 @@ import type { Ask } from './verifier.js'
 /**
  * One journey as the builder is shown it: the steps the evaluator wrote for one example, each
  * marked as it ran. Only an example's own journey is ever shown this way, never the held-out one,
- * and a run of one journey counts for nothing: the install needs a run of them all (tools.ts).
+ * and a run of one journey counts for nothing: the install needs a run of them all (tools.ts). One
+ * with a starting point of its own (`setup`) is only ever run so, and a pass counts for its example.
  */
 export function journeyShown(journey: Journey, ran: Pick<JourneyRun, 'ok' | 'steps' | 'why'>): string {
   const steps = ran.steps.length
@@ -66,7 +67,7 @@ export function journeyShown(journey: Journey, ran: Pick<JourneyRun, 'ok' | 'ste
     `The evaluator's journey for ${journey.example}, ${ran.ok ? 'which passed' : 'which failed'}, step by step:`,
     ...steps,
     ...(ran.ok || !ran.why ? [] : [`  it could not run: ${ran.why}`]),
-    `This run is of one journey, so it counts for nothing: the app is installed only once a run of every journey passes (\`evaluator: true\` with no \`example\`). The steps are the evaluator's own, written from the plan: change the screen to answer them, not the plan, and nothing here is a step to copy into a trial of your own.`,
+    journey.setup ? `It starts from: ${journey.setup}. ${ran.ok ? `This run counts for ${journey.example}, if the settings you gave put that in place.` : `First check that the settings you gave put that in place: if they do not, change those and not the app. Otherwise make the screen do what the plan says.`}` : `This run is of one journey, so it counts for nothing: the app is installed only once a run of every journey passes (\`evaluator: true\` with no \`example\`). The steps are the evaluator's own, written from the plan: change the screen to answer them, not the plan, and nothing here is a step to copy into a trial of your own.`,
   ].join('\n')
 }
 
@@ -77,6 +78,8 @@ export interface Journey {
   steps: ScreenStep[]
   /** Held out: its steps are never shown to the builder, only that it failed. */
   held?: boolean
+  /** What must be in place before the app is opened, for an example that does not start where the others do. It is run by itself, with the settings that give it that (`example`), and such a run counts for its example. */
+  setup?: string
   /** The held-out journey: the examples it does in one run. */
   joins?: string[]
   /** Set aside: it failed twice for a reason of its own (checkFault), so no run counts it. Why, in words. */
@@ -117,7 +120,7 @@ The app is already open when a journey starts: the host opens it from its tile. 
 
    An example about what the app shows as soon as it is opened needs no click or typing: its journey is the "expect" steps alone.
 
-   Every step happens inside the app's own panel. Some examples are not about that panel at all: one where the user asks the agent in the chat, and the agent answers through a tool, is shown by the chat and not by a field of the app. Write no journey for such an example; name its id in "questions" and say the example is not one the panel shows. The same holds for an example that starts from something set outside the panel: a wrong, missing or refused key or token, a setting of a connector, a service that is down or slow, or other data in the service than the rest of the examples start from. Every journey is run against one and the same account with the same data in it, so where one example starts from twelve items and another from exactly one, or from none, write journeys for the examples that can share one account, as many as can, and treat the others as set outside the panel. The panel cannot set that up, so no journey of it can pass however good the app is: write none, and name its id in "questions", saying what it needs set first. The builder shows such an example with a trial of its own, given those settings. Name each such example's id in "outside" as well as in "questions": an example whose setup the panel cannot reach is owed a trial and not a journey, however many of them the plan holds, and naming it says the journey is missing for that reason and not because the plan left the screen unsaid. Never type into a field the panel does not have, the chat's own box least of all. One example may be left to a question for any other reason and no more: write a journey for every other one, from what the plan does say.
+   Every step happens inside the app's own panel. Some examples are not about that panel at all: one where the user asks the agent in the chat, and the agent answers through a tool, is shown by the chat and not by a field of the app. Write no journey for such an example; name its id in "questions" and say the example is not one the panel shows. The journeys run against one and the same account with the same data in it, so write most of them for the starting point most examples share. An example that starts from another one (exactly one item where the rest have twelve, or none; a wrong, missing or refused key; a service that is down or slow) gets a journey too, with "setup": what must be in place before the app is opened, in one sentence, from what the plan says of that example ("the space holds exactly one page", "the service refuses the token"). The host runs it apart, on that starting point, so its steps begin with the app open there and are often "expect" steps alone. Give "setup" only to an example that cannot start where the rest do, and never to all of them. Where no journey could show an example even so (nothing of it is seen on the panel), write none, name its id in "questions" with the reason, and name it in "outside" too. Never type into a field the panel does not have, the chat's own box least of all. One example may be left to a question for any other reason and no more: write a journey for every other one, from what the plan does say.
 
    After each thing a person does, at least one of the "expect" steps that follow it must name something only that step put on the screen: a value the app worked out, or the result it added. The others may name what is still there, such as a row that stayed after a filter. Never the words of the button they pressed, and never the text still standing in the field the user typed it into. The screen refuses a step whose expects show nothing it changed, so after a step that leaves a value as it was (a refresh that finds the same count), expect something else the plan says that step shows, or leave that step out.
 
@@ -125,10 +128,10 @@ The app is already open when a journey starts: the host opens it from its tile. 
 
 2. One more journey, marked "held": true, that does what two of the examples do in one run, one after the other. It adds nothing the examples do not already ask for. Its builder never sees it, so it tells an app that works from one that was fitted to the other journeys: a screen that loses the first example's result when the second is done fails it.
 
-   End it on text only the second part puts there. Where the plan names something that counts or adds up what is on the screen, and the second part changes that value, expect the new value: it is new text, and it is wrong unless the first part's result is still there. The expects after the second part's last step may also name the first part's result, still shown, but at least one must name what only the second part put there: never only a value the second part leaves as it was, which is what an example that is refused does. Where the second part is refused, expect the words the plan says it answers with and nothing else. Join two examples whose second part changes what the screen shows; never two that end on the same text. It may join an example you left to a question for want of text to expect, as the first of the two, and never one named in "outside". When fewer than two examples have a journey of their own and you can join no two, leave it out. The screen refuses a step whose expects show nothing it changed, and the steps after it never run, so one such step fails the journey however good the app is.
+   End it on text only the second part puts there. Where the plan names something that counts or adds up what is on the screen, and the second part changes that value, expect the new value: it is new text, and it is wrong unless the first part's result is still there. The expects after the second part's last step may also name the first part's result, still shown, but at least one must name what only the second part put there: never only a value the second part leaves as it was, which is what an example that is refused does. Where the second part is refused, expect the words the plan says it answers with and nothing else. Join two examples whose second part changes what the screen shows; never two that end on the same text. It may join an example you left to a question for want of text to expect, as the first of the two, and never one named in "outside" or one with a "setup". When fewer than two examples have a journey of their own and you can join no two, leave it out. The screen refuses a step whose expects show nothing it changed, and the steps after it never run, so one such step fails the journey however good the app is.
 
 Answer with one JSON object and nothing else:
-{"journeys": [{"example": "<the example's id>", "steps": [...]}, {"example": "<the first of the two>", "held": true, "joins": ["<id>", "<id>"], "steps": [...]}], "questions": ["<anything the plan leaves unsaid>"], "outside": ["<the id of an example whose setup the panel cannot reach>"]}`
+{"journeys": [{"example": "<the example's id>", "steps": [...]}, {"example": "<the id of one that starts elsewhere>", "setup": "<what must be in place first>", "steps": [...]}, {"example": "<the first of the two>", "held": true, "joins": ["<id>", "<id>"], "steps": [...]}], "questions": ["<anything the plan leaves unsaid>"], "outside": ["<the id of an example nothing on the panel shows>"]}`
 
 /** What the evaluator's model is shown: one app of the agreed plan, its screen and its examples. */
 export function evaluatorPrompt(bundle: PlanBundle, plan: Pick<Plan, 'summary' | 'examples'>): { system: string; user: string } {
@@ -143,7 +146,7 @@ export function evaluatorPrompt(bundle: PlanBundle, plan: Pick<Plan, 'summary' |
       ...screen.controls.map(c => `- ${c.label}: ${c.kind === 'field' ? 'a field, worked with "type"' : c.kind === 'list' ? `a list, worked with "type" and one of its options as the text: ${(c.options ?? []).join(', ')}` : c.kind === 'checkbox' ? 'a box, ticked with "click" on its label' : c.kind === 'file' ? (c.multiple ? 'a file field that takes several files: each "upload" adds one, so two "upload" steps give two files' : 'a file field, worked with "upload"') : 'a button, pressed with "click" on its words'}`),
       ...(screen.shows.length ? [`The wording the screen itself puts on the page: ${screen.shows.join('; ')}. An "expect" names one of these, or a value the plan says the screen works out.`] : [])] : []),
     '', 'The examples the user agreed to:',
-    ...plan.examples.map(e => `- ${e.id}: given ${e.input}, expect ${e.expect}${e.from ? ` (the user asked: "${e.from}")` : ''}`),
+    ...plan.examples.map(e => `- ${e.id}: given ${e.input}, expect ${e.expect}${e.from ? ` (the user asked: "${e.from}")` : ''}${e.sent?.length ? ` (the service must receive, word for word: ${e.sent.map(v => `"${v}"`).join(', ')}; the host checks that, so do what sends it and type these values where the user is the one who gives them)` : ''}`),
   ].join('\n')
   return { system: SYSTEM, user }
 }
@@ -178,13 +181,13 @@ function contractProblem(step: ScreenStep, screen: ScreenContract | undefined): 
 
 /**
  * What journeys are written from, as a key: the plan's summary, its examples (with the words of the
- * request each quotes, which the evaluator is shown and whose quoted values it may expect) and the
- * screen contract (whether a file control takes several files included). A plan recorded again with
+ * request each quotes, which the evaluator is shown and whose quoted values it may expect, and what the
+ * service must receive) and the screen contract (whether a file control takes several files included). A plan recorded again with
  * the same words has the same key, so its journeys and a passing run of them stand; a change to any
  * of it gives another, and the journeys are written again. A field a plan leaves out adds nothing.
  */
 export const planKey = (plan: Pick<Plan, 'summary' | 'examples'>, screen?: ScreenContract): string =>
-  createHash('sha256').update(JSON.stringify([plan.summary ?? '', plan.examples.map(e => [e.id, e.input, e.expect, ...(e.from ? [e.from] : [])]), screen ? [screen.controls.map(c => [c.label, c.kind, c.options ?? [], ...(c.multiple ? [true] : [])]), screen.shows] : null])).digest('hex').slice(0, 16)
+  createHash('sha256').update(JSON.stringify([plan.summary ?? '', plan.examples.map(e => [e.id, e.input, e.expect, ...(e.from ? [e.from] : []), ...(e.sent?.length ? [{ sent: e.sent }] : [])]), screen ? [screen.controls.map(c => [c.label, c.kind, c.options ?? [], ...(c.multiple ? [true] : [])]), screen.shows] : null])).digest('hex').slice(0, 16)
 
 /** Whether an evaluator run was of the plan as it says now. A run noted before runs named their plan counts. */
 export const evaluatedPlan = (t: { evaluator?: { plan?: string } }, plan: Pick<Plan, 'summary' | 'examples'> | undefined, screen?: ScreenContract): boolean =>
@@ -289,7 +292,7 @@ export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'example
   const all: Journey[] = (Array.isArray(v.journeys) ? v.journeys as Record<string, unknown>[] : []).map(j => ({
     example: str(j?.example),
     steps: stepsOf(j?.steps),
-    ...(j?.held === true ? { held: true } : {}),
+    ...(j?.held === true ? { held: true } : str(j?.setup) ? { setup: str(j?.setup).slice(0, 300) } : {}),
     ...(Array.isArray(j?.joins) ? { joins: (j.joins as unknown[]).map(str).filter(x => ids.has(x)) } : {}),
   })).filter(j => ids.has(j.example) && j.steps.length)
   // A journey proves nothing unless it ends in what the screen must then show.
@@ -319,7 +322,9 @@ export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'example
   // panel though the plan gives no text to end a journey of its own on. It never joins one whose setup
   // the panel cannot reach. With one example alone to do on the panel there may be no two to join, so
   // it is asked for only when two have journeys of their own; its failure stops no install either way.
-  const covered = new Set(shown.map(j => j.example))
+  const covered = new Set(shown.filter(j => !j.setup).map(j => j.example))
+  // The install needs a run of the journeys that share a starting point: with every one set apart there would be none to run.
+  if (!covered.size) return { problem: 'every journey has a "setup". The examples most of them start from is the shared starting point: leave "setup" out of those' }
   const joinable = new Set([...covered, ...chosen])
   const joined = (j: Journey) => new Set((j.joins ?? []).filter(id => joinable.has(id))).size >= 2
   const held = ends.find(j => j.held && joined(j))
@@ -436,7 +441,7 @@ export const checkFault = (f: { detail?: string; why?: string }): string | undef
  */
 export async function rewriteJourney(opts: { dir: string; bundle: PlanBundle; plan: Plan; ask: Ask; journey: Journey; step?: string; fault: string }): Promise<Journey | undefined> {
   const { system, user } = evaluatorPrompt(opts.bundle, opts.plan)
-  const asked = `${user}\n\nYou wrote this journey${opts.journey.held ? ' (the held-out one)' : ` for ${opts.journey.example}`}:\n${JSON.stringify({ example: opts.journey.example, ...(opts.journey.held ? { held: true, joins: opts.journey.joins } : {}), steps: opts.journey.steps })}\n\nIt failed on a screen for a reason of its own${opts.step ? `, at the step "${opts.step}"` : ''}: ${opts.fault}. Nothing the app's builder can do answers that. Write this one journey again so that every "expect" names text only the step before it puts on the screen${opts.journey.held ? '; you may join two other examples' : ''}. Answer with one JSON object: {"journeys": [<the one journey>]}`
+  const asked = `${user}\n\nYou wrote this journey${opts.journey.held ? ' (the held-out one)' : ` for ${opts.journey.example}`}:\n${JSON.stringify({ example: opts.journey.example, ...(opts.journey.held ? { held: true, joins: opts.journey.joins } : {}), ...(opts.journey.setup ? { setup: opts.journey.setup } : {}), steps: opts.journey.steps })}\n\nIt failed on a screen for a reason of its own${opts.step ? `, at the step "${opts.step}"` : ''}: ${opts.fault}. Nothing the app's builder can do answers that. Write this one journey again so that every "expect" names text only the step before it puts on the screen${opts.journey.held ? '; you may join two other examples' : ''}. Answer with one JSON object: {"journeys": [<the one journey>]}`
   let answer: string
   try { answer = await opts.ask(system, asked) } catch (e) { await noteAsk(opts.dir, system, { plan: planKey(opts.plan, opts.bundle.screen), rewrite: opts.journey.example, user: asked, failed: (e as Error).message }); return undefined }
   const problem = ((): string | Journey => {
@@ -456,7 +461,7 @@ export async function rewriteJourney(opts: { dir: string; bundle: PlanBundle; pl
     if (wrong) return wrong
     for (const s of steps) { const off = contractProblem(s, opts.bundle.screen); if (off) return off }
     if (JSON.stringify(steps) === JSON.stringify(opts.journey.steps)) return 'it is the same journey'
-    return { example: opts.journey.held ? joins![0]! : opts.journey.example, steps, ...(opts.journey.held ? { held: true, joins } : {}) }
+    return { example: opts.journey.held ? joins![0]! : opts.journey.example, steps, ...(opts.journey.held ? { held: true, joins } : opts.journey.setup ? { setup: opts.journey.setup } : {}) }
   })()
   await noteAsk(opts.dir, system, { plan: planKey(opts.plan, opts.bundle.screen), rewrite: opts.journey.example, user: asked, answer, ...(typeof problem === 'string' ? { problem } : {}) })
   return typeof problem === 'string' ? undefined : problem
@@ -518,7 +523,8 @@ export async function runJourneys(written: Written, trial: (journey: Journey) =>
   const kept: Journey[] = [...written.journeys]
   for (const { j: first, at: place } of order) {
     const after = { push: (x: Journey) => { kept[place] = x } }
-    if (first.aside) { after.push(first); continue }
+    // One with a starting point of its own is run by itself (tools.ts), never among those that share one.
+    if (first.aside || first.setup) { after.push(first); continue }
     if (opts.stopAtFailure && failures.length) { after.push(first); counted++; continue }
     if (before.size && failures.some(f => !f.held)) { after.push(first); notRun++; continue }
     let journey = first
@@ -600,7 +606,7 @@ export function pastOf(earlier: readonly PastRun[], now: { plan: string; fingerp
  * either: it stays owed to a trial of the builder's own.
  */
 export const journeyed = (written: Pick<Written, 'journeys'>, run: Pick<EvaluatorRun, 'failures'>): string[] =>
-  [...new Set(written.journeys.filter(j => !j.held && !j.aside).map(j => j.example))].filter(id => !run.failures.some(f => !f.held && f.example === id))
+  [...new Set(written.journeys.filter(j => !j.held && !j.aside && !j.setup).map(j => j.example))].filter(id => !run.failures.some(f => !f.held && f.example === id))
 
 /**
  * A run passes when every journey that counts ran and passed. The held-out journey's failure is the
@@ -609,6 +615,12 @@ export const journeyed = (written: Pick<Written, 'journeys'>, run: Pick<Evaluato
  */
 export const evaluatorPassed = (run: Pick<EvaluatorRun, 'journeys' | 'failures' | 'notRun'> & { written?: Pick<Written, 'journeys'> }) =>
   (run.journeys > 0 || Boolean(run.written?.journeys.some(j => j.aside))) && !run.notRun && run.failures.every(f => f.held)
+
+/** The journeys a run of them all leaves out, since each starts from something of its own: what the builder is told to run, and with what in place. */
+export function setupsText(journeys: readonly Journey[], shown: ReadonlySet<string> = new Set()): string {
+  const own = journeys.filter(j => j.setup && !j.held && !j.aside && !shown.has(j.example))
+  return own.length ? `These examples start from something of their own, and each has its check written already. Run each by itself: apps_trial with \`evaluator: true\`, \`example\` naming it, and the \`settings\` (a stand-in's address, a key it refuses) that put this in place. A pass counts for the example, so write no \`screen\` steps for it:\n${own.map(j => `  - ${j.example}: ${j.setup}`).join('\n')}` : ''
+}
 
 /** What a failed journey's earlier steps could not tell apart: a fact of the screen, which the builder can act on. */
 const beforeIt = (f: Failure) => `${(f.notes ?? []).map(n => `\n  before it: ${n}`).join('')}${f.picture ? `\n  a picture of the screen where it stopped: ${f.picture} (look at it with read_image before you change the app)` : ''}`

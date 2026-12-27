@@ -1,0 +1,148 @@
+/**
+ * `apps_trial` with `evaluator: true`, in a real browser: the journeys that share a starting point are
+ * run together, one with a starting point of its own by itself, and each shows its example only when
+ * the service received what the plan says. A script stands for dsh: it serves a page with the app's
+ * tile, which reads and writes the stand-in its settings name.
+ */
+import { after, before, describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { findChrome } from '../lib/screen.js'
+
+const FAKE_DSH = `#!${process.execPath}
+import { createServer } from 'node:http'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+const args = process.argv.slice(2), profile = join(process.env.DSH_HOME, 'profiles', 'trial')
+if (args.includes('--version')) { console.log('0.2.2'); process.exit(0) }
+if (args.includes('--help')) { mkdirSync(profile, { recursive: true }); process.exit(0) }
+if (args[0] === 'plugin') process.exit(0)
+const at = /http:\\/\\/127\\.0\\.0\\.1:\\d+/.exec(readFileSync(join(profile, 'cordis.patch.yml'), 'utf8'))[0]
+const page = \`<!doctype html><html><body><button aria-label="Apps" onclick="tile.hidden = false">Apps</button>
+<button id="tile" hidden data-apps-app="notes" onclick="panel.hidden = false; load()">Notes</button>
+<div id="panel" hidden><p id="count"></p><label>New note <input id="note"></label><button onclick="add()">Add note</button></div>
+<script>
+const load = async () => { const n = (await (await fetch('/notes')).json()).length; count.textContent = n + (n === 1 ? ' note' : ' notes') }
+const add = async () => { await fetch('/notes', { method: 'POST', body: JSON.stringify({ text: note.value }) }); await load() }
+</script></body></html>\`
+const server = createServer(async (req, res) => {
+  if (req.url.startsWith('/connect')) { res.setHeader('set-cookie', 'a=b'); return res.end() }
+  if (req.url.startsWith('/api/')) return res.end(JSON.stringify({ result: { ok: true, value: { presets: [] } } }))
+  if (req.url === '/notes') {
+    let body = ''
+    for await (const c of req) body += c
+    const r = await fetch(at + '/notes', req.method === 'POST' ? { method: 'POST', body } : {})
+    return res.end(await r.text())
+  }
+  res.setHeader('content-type', 'text/html'); res.end(page)
+})
+server.listen(0, '127.0.0.1', () => console.log('dsh web: http://127.0.0.1:' + server.address().port + '/?token=t'))
+`
+
+const EXAMPLES = [
+  { id: 'E1', input: 'open Notes over an account with two notes', expect: 'the screen says 2 notes' },
+  { id: 'E2', input: 'type "buy oat milk" and press Add note', expect: 'the screen says 3 notes', sent: ['buy oat milk'] },
+  { id: 'E3', input: 'open Notes over an account with one note', expect: 'the screen says 1 note' },
+  { id: 'E4', input: 'over an account with no notes, type "call the bank" and press Add note', expect: 'the screen says 1 note', sent: ['call the bank'] },
+]
+const type = text => [{ action: 'type', label: 'New note', text }, { action: 'click', text: 'Add note' }]
+const expect = text => ({ action: 'expect', text })
+const journeys = (four = 'call the bank') => JSON.stringify({ questions: [], journeys: [
+  { example: 'E1', steps: [expect('2 notes')] },
+  { example: 'E2', steps: [...type('buy oat milk'), expect('3 notes')] },
+  { example: 'E3', setup: 'the account holds one note', steps: [expect('1 note')] },
+  { example: 'E4', setup: 'the account holds no notes', steps: [...type(four), expect('1 note')] },
+  { example: 'E1', held: true, joins: ['E1', 'E2'], steps: [expect('2 notes'), ...type('buy oat milk'), expect('3 notes')] },
+] })
+
+let home
+const was = {}
+before(async () => {
+  home = await mkdtemp(join(tmpdir(), 'evaluator-trial-'))
+  for (const k of ['DSH_HOME', 'DSH_BIN']) was[k] = process.env[k]
+  Object.assign(process.env, { DSH_HOME: home, DSH_BIN: join(home, 'dsh.mjs') })
+  await writeFile(process.env.DSH_BIN, FAKE_DSH, { mode: 0o755 })
+})
+after(async () => {
+  for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+  await rm(home, { recursive: true, force: true })
+})
+
+/** A stand-in that starts each reading of the app's page from `count` notes: the app reads once when it opens. */
+async function account(count) {
+  let added = 0
+  const server = createServer(async (req, res) => {
+    if (req.method === 'POST') { for await (const _ of req); added = 1; return res.end('{}') }
+    const n = count + added
+    added = 0
+    res.end(JSON.stringify(Array.from({ length: n }, (_, id) => ({ id }))))
+  })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  return { settings: { baseUrl: `http://127.0.0.1:${server.address().port}` }, close: () => { server.closeAllConnections(); server.close() } }
+}
+
+/** A session with an agreed plan and its app written; `answer` is what the evaluator's model writes. */
+async function session(id, answer) {
+  const { scaffold } = await import('../lib/scaffold.js')
+  const { readRecord, updateRecord } = await import('../lib/runs.js')
+  const { registerTools } = await import('../lib/tools.js')
+  const dir = join(home, id, 'notes')
+  await mkdir(join(home, id))
+  await scaffold({ kind: 'app', name: 'notes', dir, title: 'Notes', description: 'Keeps notes.', dshVersion: '0.2.2-rc.1', icon: 'clock' })
+  // The page is the fake dsh's own, so the app's host half has nothing to do.
+  await writeFile(join(dir, 'index.js'), "export const name = 'notes'\nexport function apply() {}\n")
+  await rm(join(dir, 'test'), { recursive: true })
+  const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))
+  for (const k of ['scripts', 'dependencies']) delete pkg[k]
+  await writeFile(join(dir, 'package.json'), JSON.stringify(pkg, null, 2))
+  const at = new Date(Date.now() - 60_000).toISOString()
+  await updateRecord(id, 'apps', r => { r.plan = { at, changedAt: at, approved: true, summary: 'A notes app with a field "New note" and a button "Add note".', bundles: [{ name: 'notes', role: 'app', build: true }], examples: EXAMPLES, next: 5 } })
+  const tools = new Map()
+  registerTools({ get: () => undefined, on: () => () => {}, effect: () => {}, tools: { register: t => { tools.set(t.name, t); return () => {} } } }, { unsandboxedTrials: true, evaluator: 'apps', ask: async () => answer })
+  return { trial: (settings, more = {}) => tools.get('apps_trial').execute({ dir, evaluator: true, settings, ...more }, { agent: { id } }), trials: async () => (await readRecord(id)).trials }
+}
+
+// Neither waits for the other: each has a session, a bundle and stand-ins of its own.
+describe('an evaluator trial', { concurrency: true }, () => {
+test('the journeys that share a starting point run together, and each of the others by itself, which shows its example', { skip: !findChrome() }, async () => {
+  const [two, one, none] = await Promise.all([account(2), account(1), account(0)])
+  try {
+    const s = await session('apart', journeys())
+    const all = await s.trial(two.settings)
+    assert.equal(all.ok, true, JSON.stringify(all).slice(0, 3000))
+    assert.deepEqual((await s.trials()).at(-1).examples, ['E1', 'E2'])
+    assert.match(all.evaluator.text, /- E3: the account holds one note\n  - E4: the account holds no notes/)
+    const third = await s.trial(one.settings, { example: 'E3' })
+    assert.equal(third.ok, true, JSON.stringify(third).slice(0, 3000))
+    const noted = (await s.trials()).at(-1)
+    assert.deepEqual([noted.examples, noted.journey, noted.evaluator], [['E3'], 'E3', undefined], 'it shows its example and stands for no run of them all')
+    assert.match(third.hints.join('\n'), /- E4: the account holds no notes/)
+    // The settings that do not put its starting point in place: it fails, and says to look at those first.
+    const wrong = await s.trial(two.settings, { example: 'E3' })
+    assert.equal(wrong.ok, false)
+    assert.match(wrong.evaluator.text, /First check that the settings you gave put that in place/)
+    assert.equal((await s.trial(none.settings, { example: 'E4' })).ok, true)
+    // One of those that share a starting point counts for nothing by itself.
+    const before = (await s.trials()).length
+    await s.trial(two.settings, { example: 'E1' })
+    assert.equal((await s.trials()).length, before)
+  } finally { for (const a of [two, one, none]) a.close() }
+})
+
+test('a journey the screen answered shows no example when the service did not receive what the plan says', { skip: !findChrome() }, async () => {
+  const [two, none] = await Promise.all([account(2), account(0)])
+  try {
+    const s = await session('unsent', journeys('something else').replaceAll('buy oat milk', 'another note'))
+    const all = await s.trial(two.settings)
+    assert.deepEqual((await s.trials()).at(-1).examples, ['E1'], JSON.stringify(all).slice(0, 3000))
+    assert.match(all.evaluator.text, /was not seen to receive what the plan says it must \(E2: "buy oat milk"\)/)
+    const fourth = await s.trial(none.settings, { example: 'E4' })
+    assert.equal(fourth.ok, false)
+    assert.match(fourth.issues.map(i => i.message).join('\n'), /did not receive what the plan says it must: "call the bank"/)
+    assert.equal((await s.trials()).at(-1).examples, undefined)
+  } finally { two.close(); none.close() }
+})
+})

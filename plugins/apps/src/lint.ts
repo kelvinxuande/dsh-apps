@@ -64,12 +64,15 @@ const INJECTION: [RegExp, string][] = [
   [/[​-‏‪-‮⁠-⁤﻿]/, 'contains invisible Unicode characters'],
 ]
 
+/** A description that says no key is needed asks for none: that mention is left out before the check for one that does. */
+const NONE_NEEDED = /\b(?:no|without(?: an?| any)?|(?:needs?|requires?|takes?|uses?) no|(?:not|never) (?:need|require|take|use|ask for)s?(?: an?| any)?) (?:[\w-]+ ){0,2}?(?:api[ _-]?keys?|passwords?|credentials?|secrets?|tokens?)\b/gi
+
 export function scanDescription(tool: ToolSchema): Issue[] {
   const texts = [tool.description ?? '', ...collectDescriptions(tool.parameters)]
   const issues: Issue[] = []
   for (const text of texts) {
     for (const [re, why] of INJECTION) {
-      if (re.test(text)) issues.push({ tool: tool.name, level: 'error', message: `description ${why}: "${text.slice(0, 120)}"` })
+      if (re.test(text.replace(NONE_NEEDED, ''))) issues.push({ tool: tool.name, level: 'error', message: `description ${why}: "${text.slice(0, 120)}"` })
     }
   }
   return issues
