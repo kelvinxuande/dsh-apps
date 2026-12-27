@@ -203,6 +203,7 @@ So a dsh update that changes Creator reaches Apps Agent on the next start, with 
 | `src/agree.ts` | Puts a plan to the user through dsh's question service and reads their answer |
 | `src/spec.ts` | Reads a service's own description (OpenAPI, Google discovery, GraphQL) and says what it refuses of the requests a trial sent (pure, tested) |
 | `src/spec-store.ts` | Fetches the description a brief names when the plan is recorded, and keeps it under Apps Agent's home for the trials |
+| `src/blame.ts` | Whose fault a failed trial is, from what the host saw: the app's, or the check's, the stand-in's, the model's or this machine's; and what each stand-in of a session answered at first |
 | `src/tap.ts` | Stands between a bundle on trial and its stand-in: records each request and answer, or answers from a recording |
 | `src/rerun.ts` | A passing trial run again on its recording: as the repeat of one that wrote to its stand-in, with one read refused by a 429, and on copies the host broke |
 | `src/evidence.ts` | What counts as proof: when a broken twin counts, when a passing trial left out a check earlier trials asked (one rule for the install gate and the checklist), an entry's evidence held to the run record it names, and the receipt each passing trial leaves (pure apart from reading and writing those files, tested) |

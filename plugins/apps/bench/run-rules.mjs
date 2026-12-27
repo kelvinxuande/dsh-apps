@@ -153,6 +153,8 @@ const sameTrial = (t, later) => later.dir === t.dir && later.fingerprint === t.f
  * `falseFailures` are the failed trials that were wrong about the bundle: the same folder, byte for byte, later
  * passed a trial of the same kind, beside the same bundles, that showed at least the same examples. Nothing in
  * the bundle was fixed between the two, so what failed was the check, the stand-in or the model.
+ *
+ * `blamed` counts the failed trials the host itself said were not the app's (src/blame.ts), by whose fault it was.
  */
 export function buildFacts(record) {
   if (!record) return {}
@@ -160,7 +162,10 @@ export function buildFacts(record) {
   const first = new Map()
   for (const t of ran) if (!first.has(t.dir)) first.set(t.dir, t.ok === true)
   const last = (record.installs ?? []).findLast(i => i.action === 'install_bundle' && !i.isError)
+  const blamed = {}
+  for (const t of ran) if (!t.ok && t.blame) blamed[t.blame] = (blamed[t.blame] ?? 0) + 1
   return {
+    ...(Object.keys(blamed).length ? { blamed } : {}),
     bundlesTried: first.size, firstTrialPassed: [...first.values()].filter(Boolean).length,
     failedTrials: ran.filter(t => !t.ok).length,
     falseFailures: ran.filter((t, i) => !t.ok && ran.slice(i + 1).some(later => later.ok && sameTrial(t, later))).length,

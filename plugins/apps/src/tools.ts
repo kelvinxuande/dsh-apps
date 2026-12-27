@@ -21,7 +21,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { checkBundle, run, type CheckResult } from './check.js'
-import { freePort, bundleSources, notRun, plainJson, runTrial, savedSettings, type TrialOptions, type TrialResult } from './trial.js'
+import { accepts, freePort, bundleSources, notRun, plainJson, runTrial, savedSettings, type TrialOptions, type TrialResult } from './trial.js'
 import { BAD_PORT, badPortSetting, declaredToolNames, isTool, unusableAddress } from './lint.js'
 import { creatorPluginsFromPatch, parseLoaderYaml, type Entry } from './preset.js'
 import { controlsOwed, requiredTrialKind, usesModel } from './gate.js'
@@ -40,9 +40,10 @@ import { keptDescription, keepDescription, specAddress } from './spec-store.js'
 import { againstDescription, DISAGREES } from './spec.js'
 import { localOrigins, type Exchange } from './tap.js'
 import { copyRuns, limitAt, limitRun, NOT_WAITED, type CopyRuns, type LimitRun } from './rerun.js'
-import { callsService, isServiceAddress, noScreenExample, AWAITING_AGREEMENT, awaitsAgreement, isRequest, owedHint, BUNDLE_NAME, FAIL_LIMIT, failedSinceUser, serviceBases, THIN_PAGE, bodyWords, briefFromArgs, briefGaps, checklist, entryWithBrief, FOR_USER_CLOSE, FOR_USER_OPEN, pagesFetched, planForUser, quotesUser, renderPlan, ROLES, localAddress, realSettings, screenFromArgs, screenGaps, sentFile, sentMissing, shownExamples, credentialOf, sourcesEmpty, sourcesUnread, trialChecks, userCouldAnswerSince, agreedPlanFrozen, type ChecksForUser } from './plan.js'
+import { callsService, isServiceAddress, noScreenExample, AWAITING_AGREEMENT, awaitsAgreement, isRequest, owedHint, BUNDLE_NAME, FAIL_LIMIT, ANY_FAIL_LIMIT, failedSinceUser, serviceBases, THIN_PAGE, bodyWords, briefFromArgs, briefGaps, checklist, entryWithBrief, FOR_USER_CLOSE, FOR_USER_OPEN, pagesFetched, planForUser, quotesUser, renderPlan, ROLES, localAddress, realSettings, screenFromArgs, screenGaps, sentFile, sentMissing, shownExamples, credentialOf, sourcesEmpty, sourcesUnread, trialChecks, userCouldAnswerSince, agreedPlanFrozen, type ChecksForUser } from './plan.js'
 import { bundleDir, entryPath, hostsIn, itemHosts, lastAsked, libraryFault, libraryRoot, listLibrary, renderLibrary, reuseState, SHORTENED, shortenedEvidence, unbumped, updates, type Shown, type Updates } from './library.js'
 import { loadPrompts } from './prompts.js'
+import { blameLine, blameOf, StandInMemory, type Blame } from './blame.js'
 import { AGREED_NOW, askAgreement, notAgreed, type Questions } from './agree.js'
 import { loadIndex, lookup } from './integrations.js'
 import { playbookEntryProblems } from './playbook.js'
@@ -99,7 +100,7 @@ function checkText(r: CheckResult): string {
 export function trialWhy(r: TrialResult): string {
   if (r.ok) return ''
   const lines = trialText(r).split('\n')
-  const telling = lines.filter((l, i) => i === 0 || /\bNO\b|^✗|^problem:|^  |^what to do:|required tools NOT|forbidden tools offered|did not finish|the page threw/.test(l))
+  const telling = lines.filter((l, i) => i === 0 || /\bNO\b|^✗|^problem:|^  |^what to do:|^whose fault:|required tools NOT|forbidden tools offered|did not finish|the page threw/.test(l))
   return telling.join('\n').slice(0, 1500)
 }
 
@@ -142,12 +143,14 @@ const MODEL_JUDGED_RUNS = 3
 const evidenceName = (dir: string): string => { const m = /[\\/]runs[\\/]([^\\/]+)[\\/]trials[\\/](\d+)/.exec(dir); return m ? `session ${m[1]}, trial ${m[2]}` : 'kept' }
 
 export function trialText(r: TrialResult): string {
-  if (r.setupError && !r.completed && !r.modes) return `Trial could not run: ${r.setupError}`
+  const fault = r.ok ? undefined : blameLine(r.blame)
+  if (r.setupError && !r.completed && !r.modes) return `Trial could not run: ${r.setupError}${fault ? `\n${fault}` : ''}`
   const lines = [
     `${r.ok ? 'Trial passed' : 'Trial FAILED'}${r.passes ? ` (passed ${r.passes.passed}/${r.passes.of})` : ''} in ${Math.round(r.durationMs / 1000)} s${r.model?.model ? ` on ${r.model.provider}/${r.model.model}` : ''}.`,
     `plugin loaded: ${r.loaded ? 'yes' : `NO\n  ${r.loadFailures.join('\n  ')}`}`,
     `run ${r.finalReason === 'booted' ? 'booted' : `ended: ${r.finalReason ?? 'no final event'}`}`,
   ]
+  if (fault) lines.push(fault)
   // Every failed trial says why.
   if (r.setupError) lines.push(`problem: ${r.setupError}`)
   if (r.verifier) lines.push(r.verifier.text)
@@ -297,6 +300,13 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
   const runningProfile = () => (host.get('profileContext') as { dir?: string } | undefined)?.dir
   /** That folder, else the one dsh's environment names. */
   const profileNow = () => runningProfile() ?? profileDir()
+  /** What each session's stand-ins answered at first (blame.ts). A broken twin's traffic is left out: it is meant to go wrong. */
+  const standIns = new Map<string, StandInMemory>()
+  const memoryOf = (session: string | undefined): StandInMemory => {
+    const id = session ?? ''
+    if (!standIns.has(id)) standIns.set(id, new StandInMemory())
+    return standIns.get(id)!
+  }
   const addTrial = (exec: ToolExecution, entry: TrialEntry) => {
     const id = sessionOf(exec)
     if (id) noteTrial(id, entry)
@@ -849,7 +859,8 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       }
       // A check retried until it passes proves little: past the limit the user is asked (plan.ts failedSinceUser).
       // A broken twin is meant to fail, so its trials are not held to it.
-      if (sid && !isTwin(dir) && failedSinceUser(dir, earlier, await readRecord(sid)) >= FAIL_LIMIT) throw new Error(`${FAIL_LIMIT} trials of this bundle have failed since the user last answered. Stop, tell the user what the last trials showed and what you changed between them, and ask whether to go on; if you stop, begin your reply with "Not installed:". Their next message lets the trials go on`)
+      const failed = sid && !isTwin(dir) ? failedSinceUser(dir, earlier, await readRecord(sid)) : { app: 0, any: 0 }
+      if (failed.app >= FAIL_LIMIT || failed.any >= ANY_FAIL_LIMIT) throw new Error(`${failed.app >= FAIL_LIMIT ? failed.app : failed.any} trials of this bundle have failed since the user last answered. Stop, tell the user what the last trials showed and what you changed between them, and ask whether to go on; if you stop, begin your reply with "Not installed:". Their next message lets the trials go on`)
       // The acceptance examples this trial is given to show: ids of the recorded plan, on a trial that checks something.
       const plan = await planOf(sid)
       // This folder's bundle in the plan, when the plan names one: its screen contract holds every app trial of it.
@@ -912,7 +923,14 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       }
       // What the bundle sends its stand-in is recorded by the host (tap.ts) and held to the description its brief names (spec.ts).
       const heard: Exchange[] = []
-      const tap = { keep: (e: Exchange) => { heard.push(e) } }
+      let lost = 0
+      const tap = { keep: (e: Exchange) => { heard.push(e) }, lost: () => { lost++ } }
+      const memory = isTwin(dir) ? new StandInMemory() : memoryOf(sid)
+      /** Addresses this trial was given that answered in an earlier one and answer nobody now. */
+      const downNow = async () => {
+        const known = localOrigins([settings, others.map(o => o.settings)]).filter(o => memory.knows(o))
+        return (await Promise.all(known.map(async o => (await accepts(Number(new URL(o).port))) ? undefined : o))).filter((o): o is string => o !== undefined)
+      }
       const held = await Promise.all([{ dir, settings }, ...others].map(async o => {
         const at = specAddress((plan?.bundles ?? []).find(b => b.name === basename(o.dir))?.brief)
         const description = at ? await keptDescription(at) : undefined
@@ -960,9 +978,12 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const unread = await blind()
         // The plan's controls the journeys brought onto the screen, between them.
         const controls = new Set<string>()
+        /** The last journey was answered nothing the stand-in had not answered before. */
+        let same = false
         // One journey as an app trial of a folder: the builder's own, or a broken copy of it. A sample file a step names is the folder's own.
         const journeyTrial = (folder: string, own: boolean) => async (journey: Journey): Promise<JourneyRun> => {
           let at: string | undefined
+          const from = heard.length
           const r = await runTrial({
             dir: folder, dsh, kind: 'app', task: '', screen: journey.steps.map(s => s.action === 'upload' && s.file && !isAbsolute(s.file) ? { ...s, file: resolve(folder, s.file) } : s), with: others, checkListeners: true, ...(own ? { tap } : {}), resolveKey, sandbox, signal: exec.signal,
             ...(settings ? { settings } : {}), ...(running ? { sourceProfileDir: running } : {}),
@@ -970,9 +991,13 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
             ...(bundle.screen?.controls.length ? { contract: bundle.screen.controls } : {}),
           })
           if (own) for (const l of r.controls?.shown ?? []) controls.add(l)
+          // Each journey is a run of its own: what it was answered is held to what the stand-in said at first.
+          const took = own ? memory.take(heard.slice(from)) : undefined
+          same = Boolean(took?.same) && lost === 0
+          const blame = r.ok || !own ? undefined : blameOf(r, { changed: took?.changed, down: await downNow() })
           const steps = (r.screen ?? []).map(x => ({ step: x.step, ok: x.ok, ...(x.detail ? { detail: x.detail } : {}), ...(x.note ? { note: x.note } : {}) }))
           const picture = at && !unread && existsSync(join(at, 'screen.png')) ? join(at, 'screen.png') : undefined
-          return { ok: r.ok, steps, ...(picture ? { picture } : {}), ...(r.loaded ? {} : { unloadable: true }), ...(r.ok ? {} : { why: r.setupError ?? (r.loaded ? trialWhy(r) : `the app did not load: ${r.loadFailures.join('; ')}`) }) }
+          return { ok: r.ok, steps, ...(blame && blame.by !== 'app' ? { blame } : {}), ...(picture ? { picture } : {}), ...(r.loaded ? {} : { unloadable: true }), ...(r.ok ? {} : { why: r.setupError ?? (r.loaded ? trialWhy(r) : `the app did not load: ${r.loadFailures.join('; ')}`) }) }
         }
         // One journey, shown step by step: what an example's journey asked for, after a run of them all failed on it (evaluator.ts).
         if (one) {
@@ -994,7 +1019,12 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
             evaluator: { text: journeyShown(journey, ran), journeys: 1, passed: ran.ok ? 1 : 0, plan: written.written.plan }, sandbox: { on: sandbox },
           }
           againstService(shown)
+          if (!shown.ok && ran.blame) shown.blame = ran.blame
           if (journey.setup) {
+            // Given the settings of a run that began where the others do, and answered as the stand-in always was: nothing shows that this example's own start was in place.
+            const sameStart = same && earlier.some(t => t.evaluator?.given !== undefined && t.evaluator.given === settingsKey(settings, others))
+            if (sameStart && !shown.ok && !shown.blame) shown.blame = { by: 'check', why: `${one} starts from something of its own (${journey.setup}), and this run was given the settings of the run of the others and answered just as that one was`, next: 'Put its starting point in place first (another stand-in address, a key it refuses), then run it again. Change the app only if it fails from there.' }
+            if (sameStart && shown.ok) shown.hints = [...(shown.hints ?? []), `${one} starts from something of its own (${journey.setup}), and the host saw nothing in this run that the run of the others had not seen. If the settings do not put that in place, this pass shows nothing of ${one}: give the ones that do and run it again`]
             const unsent = shown.ok ? await notReceived(plan.examples.filter(e => e.id === one), receivedText(heard, (await loggedSince()).logged), dir) : []
             if (unsent.length) {
               shown.ok = false
@@ -1009,7 +1039,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
             }
             const settingNames = Object.keys(settings ?? {})
             // No `evaluator` on the entry: the gate asks for a run of the journeys that share a starting point, which this is not.
-            const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: shown.ok, folder: evidence ?? '', kind, fingerprint, journey: one, ...(bundle.screen?.controls.length ? { controls: [...controls] } : {}), ...(beside.length ? { with: beside } : {}), ...(shown.ok ? { examples: [one] } : {}), ...(settingNames.length ? { settings: settingNames } : {}), ...(shown.ok ? {} : { why: trialText(shown).slice(0, 2000) }) }
+            const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: shown.ok, folder: evidence ?? '', kind, fingerprint, journey: one, ...(sameStart ? { sameStart } : {}), ...(shown.blame && shown.blame.by !== 'app' ? { blame: shown.blame.by } : {}), ...(bundle.screen?.controls.length ? { controls: [...controls] } : {}), ...(beside.length ? { with: beside } : {}), ...(shown.ok ? { examples: [one] } : {}), ...(settingNames.length ? { settings: settingNames } : {}), ...(shown.ok ? {} : { why: trialText(shown).slice(0, 2000) }) }
             await addTrial(exec, noted)
             if (shown.ok) {
               await writeReceipt(fingerprint, { session: sid, ...(trialNumber(noted) !== undefined ? { trial: trialNumber(noted)! } : {}), at: noted.at, ...(dshVersion() ? { dsh: dshVersion()! } : {}), kind, examples: [one], settings: settingNames, ...(beside.length ? { with: beside } : {}) })
@@ -1029,8 +1059,10 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         // A journey that stops where it stopped the last time it ran, on a folder changed since, is set aside, and so is
         // one that passed on this folder with other settings: no change to the app answers either (evaluator.ts, pastOf).
         const given = settingsKey(settings, others)
+        const own = journeyTrial(dir, true)
+        const blamed = new Map<string, Blame>()
         const past = pastOf(earlier, { plan: written.written.plan, fingerprint, with: beside, given }, written.written.journeys.filter(j => !j.held && !j.setup).map(j => j.example))
-        const run = await runJourneys(written.written, journeyTrial(dir, true), { ...(failedBefore.length ? { failedBefore } : {}), ...past, repair: (journey, stopped) => rewriteJourney({ dir: evaluatorHome, bundle, plan, ask: options.ask ?? askModel, journey, ...stopped }) })
+        const run = await runJourneys(written.written, async j => { const x = await own(j); if (!j.held) { if (x.blame) blamed.set(j.example, x.blame); else blamed.delete(j.example) } return x }, { ...(failedBefore.length ? { failedBefore } : {}), ...past, repair: (journey, stopped) => rewriteJourney({ dir: evaluatorHome, bundle, plan, ask: options.ask ?? askModel, journey, ...stopped }) })
         const ranAt = Date.now()
         if (run.faults.length) await saveWritten(evaluatorHome, run.written).catch(() => undefined)
         const journeys = run.written
@@ -1056,11 +1088,15 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const timing = { writeMs: wroteAt - started, journeysMs: ranAt - wroteAt, ...(kills ? { copiesMs: Date.now() - ranAt } : {}) }
         const counts = { journeys: run.journeys, passed: run.passed, plan: journeys.plan, timing, given, answered: run.answered, ...(aside ? { aside } : {}), ...(run.failures.length ? { failed: run.failures.map(f => f.held ? 'held' : f.example), stops: Object.fromEntries(run.failures.filter(f => !f.held && f.step).map(f => [f.example, f.step!])) } : {}), ...(run.notRun ? { notRun: run.notRun } : {}), ...(kills ? { kills: killCounts(kills) } : {}) }
         const result: TrialResult = { ok: evaluatorPassed(run) && unchanged, loaded: !run.unloadable, loadFailures: [], completed: true, finalReason: 'evaluator', toolsCalled: [], bundleTools: [], issues: [], durationMs: Date.now() - started, evaluator: { text: `${evaluatorText(run)}${kills ? `\n${killsText(kills, { what: 'app', checks: 'journeys', proves: false })}` : ''}${owed.length ? `\nNo journey covers ${owed.join(', ')}, so this run does not count for it. Show it with a trial of your own that names it in \`examples\`: for an example the user asks for in the chat, kind "task" with the task, \`expect_tool\` and \`expect_text\`.` : ''}${unsent.length ? `\nThe screen answered for ${unsent.map(m => m.id).join(', ')}, and the service was not seen to receive what the plan says it must (${unsent.map(m => `${m.id}: ${m.missing.join(', ')}`).join('; ')}), so this run does not count for ${unsent.length === 1 ? 'it' : 'them'}. Look at what the connector sends, then show ${unsent.length === 1 ? 'it' : 'each'} with a trial of your own that names it in \`examples\`.` : ''}${apart ? `\n${apart}` : ''}`, ...counts }, sandbox: { on: sandbox }, ...(evidence ? { evidence } : {}) }
+        // Not the app's only when no journey that counts failed for a fault of its own.
+        const counted = run.failures.filter(f => !f.held)
+        const faults = counted.map(f => blamed.get(f.example))
+        if (!result.ok && unchanged && counted.length && faults.every(b => b)) result.blame = faults[0]!
         againstService(result)
         if (!unchanged) result.setupError = 'the bundle\'s files changed while the trial ran, so the result is of neither version: run it again once the folder is still'
         if (evidence) await mkdir(evidence, { recursive: true }).then(() => writeFile(join(evidence, 'summary.json'), `${JSON.stringify({ kind: 'evaluator', ok: result.ok, ...counts, failures: run.failures, faults: run.faults, ...(kills ? { missed: kills.missed } : {}), sandbox: result.sandbox }, null, 2)}\n`)).catch(() => undefined)
         const settingNames = Object.keys(settings ?? {})
-        const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok, folder: evidence ?? '', kind, fingerprint, evaluator: counts, ...(bundle.screen?.controls.length ? { controls: [...controls] } : {}), ...(beside.length ? { with: beside } : {}), ...(result.ok ? { examples: passedIds } : {}), ...(settingNames.length ? { settings: settingNames } : {}), ...(result.ok ? {} : { why: trialText(result).slice(0, 2000) }) }
+        const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok, folder: evidence ?? '', kind, fingerprint, evaluator: counts, ...(result.blame && result.blame.by !== 'app' ? { blame: result.blame.by } : {}), ...(bundle.screen?.controls.length ? { controls: [...controls] } : {}), ...(beside.length ? { with: beside } : {}), ...(result.ok ? { examples: passedIds } : {}), ...(settingNames.length ? { settings: settingNames } : {}), ...(result.ok ? {} : { why: trialText(result).slice(0, 2000) }) }
         await addTrial(exec, noted)
         if (noted.ok) await writeReceipt(fingerprint, { session: sid, ...(trialNumber(noted) !== undefined ? { trial: trialNumber(noted)! } : {}), at: noted.at, ...(dshVersion() ? { dsh: dshVersion()! } : {}), kind: 'evaluator', evaluator: counts, examples: passedIds, settings: settingNames })
         return plainJson(result) as never
@@ -1237,6 +1273,12 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         }
       }
       const bar = trialBar(kind, args)
+      const took = realNames.length ? undefined : memory.take(heard.filter(e => (e.run ?? 1) === 1))
+      if (!result.ok && unchanged) {
+        result.blame = blameOf(result, { ...(took ? { changed: took.changed, down: await downNow() } : {}) })
+        const passed = result.blame.by === 'app' && cited.length ? earlier.find(t => t.ok && t.fingerprint === fingerprint && cited.every(id => t.examples?.includes(id))) : undefined
+        if (passed) result.hints = [...(result.hints ?? []), `${cited.join(', ')} passed on this same folder, byte for byte, in an earlier trial. Before you change the bundle, find what this trial did differently: its steps, its settings, or the data the stand-in holds`]
+      }
       const why = result.ok && unchanged ? '' : result.ok ? 'the bundle changed while the trial ran' : trialWhy(result)
       // The bundle's own tools that returned in this trial: the gate needs each declared tool in a passing one.
       // `toolsSucceeded` holds only calls whose result came back complete: a throw, output the tool's
@@ -1244,7 +1286,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       const toolsReturned = refusal ? [] : (result.toolsSucceeded ?? []).filter(t => result.bundleTools.includes(t) || t.startsWith('mcp__'))
       // A mode trial given a task ran it in the mode, so its tool results count as a task trial's do.
       const ranTask = kind === 'task' || ((kind === 'mode' || kind === 'app') && Boolean(args.task?.trim()))
-      const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok && unchanged, folder: result.evidence ?? '', kind, fingerprint, ...bar, ...(result.controls ? { controls: result.controls.shown } : {}), ...(beside.length ? { with: beside } : {}), ...(cited.length ? { examples: cited } : {}), ...(ranTask ? { toolsReturned } : {}), ...(settings && Object.keys(settings).length ? { settings: Object.keys(settings) } : {}), ...(realNames.length ? { real: realNames } : {}), ...(limit ? { limit: limit.result } : {}), ...(copies ? { copies: { tried: copies.tried, ...(copies.caught ? { caught: copies.caught } : {}) } } : {}), ...(why ? { why } : {}) }
+      const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok && unchanged, folder: result.evidence ?? '', kind, fingerprint, ...(result.blame && result.blame.by !== 'app' ? { blame: result.blame.by } : {}), ...bar, ...(result.controls ? { controls: result.controls.shown } : {}), ...(beside.length ? { with: beside } : {}), ...(cited.length ? { examples: cited } : {}), ...(ranTask ? { toolsReturned } : {}), ...(settings && Object.keys(settings).length ? { settings: Object.keys(settings) } : {}), ...(realNames.length ? { real: realNames } : {}), ...(limit ? { limit: limit.result } : {}), ...(copies ? { copies: { tried: copies.tried, ...(copies.caught ? { caught: copies.caught } : {}) } } : {}), ...(why ? { why } : {}) }
       await addTrial(exec, noted)
       // A passing trial leaves a receipt under the bundle's fingerprint, outside the session's own folder (evidence.ts).
       if (noted.ok && sid) await writeReceipt(fingerprint, { session: sid, ...(result.passes ? { passes: result.passes } : {}), ...(trialNumber(noted) !== undefined ? { trial: trialNumber(noted)! } : {}), at: noted.at, ...(dshVersion() ? { dsh: dshVersion()! } : {}), kind, ...(args.task?.trim() ? { task: args.task.trim() } : {}), ...(args.expect_tool ? { expectTool: args.expect_tool } : {}), ...(args.expect_text?.trim() ? { expectText: args.expect_text.trim() } : {}), ...(args.require_tools?.length ? { requireTools: args.require_tools } : {}), ...(args.forbid_tools?.length ? { forbidTools: args.forbid_tools } : {}), ...(cited.length ? { examples: cited } : {}), ...(noted.settings ? { settings: noted.settings } : {}), ...(realNames.length ? { real: realNames } : {}), ...(beside.length ? { with: beside } : {}), ...(ranTask ? { toolsReturned } : {}) })

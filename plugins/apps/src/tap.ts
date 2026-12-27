@@ -79,7 +79,7 @@ function answers(origin: string, replay: Replay) {
  * Open a tap on one stand-in. `keep` is told of each exchange; with `replay` the stand-in is never
  * called.
  */
-export async function openTap(origin: string, o: { keep?: (e: Exchange) => void; replay?: Replay } = {}): Promise<Tap> {
+export async function openTap(origin: string, o: { keep?: (e: Exchange) => void; /** A request that got no answer: the stand-in dropped it. */ lost?: () => void; replay?: Replay } = {}): Promise<Tap> {
   const upstream = new URL(origin)
   const host = upstream.hostname.replace(/^\[|\]$/g, '')
   const port = Number(upstream.port)
@@ -127,7 +127,7 @@ export async function openTap(origin: string, o: { keep?: (e: Exchange) => void;
         answer.on('end', () => { const body = Buffer.concat(got); keep(body); reply(answer.statusCode ?? 502, answer.headers, body) })
       })
       // A stand-in that went away looks to the bundle as it would without the tap: a connection that fails.
-      up.on('error', () => res.destroy())
+      up.on('error', () => { o.lost?.(); res.destroy() })
       res.on('close', () => { if (!res.writableEnded) up.destroy() })
       up.end(bytes)
     })

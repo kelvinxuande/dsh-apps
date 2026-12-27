@@ -116,7 +116,18 @@ The checklist (`src/plan.ts`) is made from the plan, not written by the agent, s
 
 A trial whose pass rests on what a model wrote is run three times, each in a new trial home, and passes only if all three pass: one with `expect_text`, and an app trial with `expect` steps when the app calls the Harness's model. The result says `passed 3/3`, and so does the receipt. The runs stop at the first failure. Where the first run sent the stand-in anything but reads, the others are answered from what the host recorded of it (`src/tap.ts`), so each starts from the same data and a right app that marks a message read is not failed for the message being read already. A repeat that fails after asking for something the recording does not hold counts for nothing, and the result counts the others. A trial that read a stream of events is repeated on the stand-in itself. A `real` trial is never repeated: each run is a call on the user's account.
 
-Once eight trials of one bundle have run and failed since the user last answered, a further trial of it is refused: Apps Agent is told to say what the last trials showed and ask whether to go on. The user's next message, or an answered question, starts the count again. A broken twin's trials and a trial a failing check stopped are not counted.
+**Whose fault a failure is** (`src/blame.ts`). A failed trial is the app's fault unless the host itself saw something that says otherwise. Then the result has a line `whose fault:` with what was seen and what to do, which begins with changing nothing in the bundle, and the run record keeps the label (`blame`):
+
+| Label | What the host saw |
+|---|---|
+| `check` | The steps could show nothing whatever the app does: text already on the page before the step, typing at a file field, a file that is not there, steps refused before they ran. Or an example with a starting point of its own was run with the settings of the run of the others and answered as that run was |
+| `stand-in` | A result was looked for and not found, and a read is answered otherwise than when it was first asked, after an earlier run wrote to the stand-in. Or nothing answers at an address that answered before |
+| `model` | The provider's rate limit ended the run. Or the same trial had passed, every tool call returned, and only the words of the answer differed |
+| `environment` | No browser, no sandbox, or the trial's profile could not be made |
+
+A bundle that did not load, a page that threw, a failed tool call and a missing control are the app's whatever else was seen. An evaluator run has a label only when every journey that counts failed for a fault of its own. When a failure is the app's and the same folder passed the same examples before, the result says so.
+
+Once eight trials of one bundle have run and failed for a fault of the app's since the user last answered, or sixteen whoever was at fault, a further trial of it is refused: Apps Agent is told to say what the last trials showed and ask whether to go on. The user's next message, or an answered question, starts the count again. A broken twin's trials and a trial a failing check stopped are not counted.
 
 Five options apply across kinds:
 

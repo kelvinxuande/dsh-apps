@@ -48,6 +48,7 @@
 import { createHash } from 'node:crypto'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { stepFault, type Blame } from './blame.js'
 import { appsHome } from './runtime.js'
 import type { ControlKind, Plan, PlanBundle, ScreenContract } from './runs.js'
 import { describeStep, stepsProblem, type ScreenStep } from './screen.js'
@@ -427,12 +428,7 @@ async function writeOnce(opts: { dir: string; bundle: PlanBundle; plan: Plan; as
  * screen's own words for it (screen.ts). Expects after a step that show nothing it changed, or
  * typing into a field that takes a file.
  */
-export const checkFault = (f: { detail?: string; why?: string }): string | undefined => {
-  const said = `${f.detail ?? ''} ${f.why ?? ''}`
-  return /was already on the page before the step/.test(said) ? 'its expects after a step name only text the screen already showed before it, so nothing shows what the step did'
-    : /is a file field: nothing can be typed into it/.test(said) ? 'it types into a field that takes a file'
-    : undefined
-}
+export const checkFault = (f: { detail?: string; why?: string }): string | undefined => stepFault(`${f.detail ?? ''} ${f.why ?? ''}`)
 
 /**
  * One journey written again, after it failed for a reason of its own. The model is shown the plan,
@@ -477,6 +473,8 @@ export interface JourneyRun {
   picture?: string
   /** Why it failed apart from a step: the app did not load, the screen could not be opened. */
   why?: string
+  /** Whose fault the failure is (blame.ts). */
+  blame?: Blame
 }
 
 export interface Failure { example: string; /** The step it stopped at, in words. */ step?: string; detail?: string; why?: string; /** What steps before it that passed could not tell apart (screen.ts). */ notes?: string[]; /** A picture of the screen where it stopped. */ picture?: string; held?: boolean; /** The held-out journey: the examples it joins. */ joins?: string[] }

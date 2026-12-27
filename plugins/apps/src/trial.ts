@@ -25,6 +25,7 @@ import { createServer, connect } from 'node:net'
 import { parse, stringify } from 'yaml'
 import { JS_TAG, run } from './check.js'
 import { connectionError, declaredToolNames, isTool, lintSchema, listenerPortSettings, loadFailureLines, scanDescription, NOTHING_LISTENING, type Issue, type ToolSchema } from './lint.js'
+import { CHECK, ENVIRONMENT, type Blame } from './blame.js'
 import { profileDir, redact } from './runtime.js'
 import { startWebProfile, type WebProfile } from './web.js'
 import { localOrigins, openTap, swapped, type Exchange, type Replay, type Tap } from './tap.js'
@@ -133,7 +134,7 @@ export interface TrialOptions {
    * name and something answers at: `keep` is told of every request and its answer. With `replay` the
    * answers come from an earlier run's, and the stand-in is not called.
    */
-  tap?: { keep?: (e: Exchange) => void; replay?: Replay }
+  tap?: { keep?: (e: Exchange) => void; lost?: () => void; replay?: Replay }
   /** With `sandbox`: ports of this machine the trial may reach beside those its settings name. */
   sandboxPorts?: number[]
   /** With `sandbox`: the service's own hosts, in a trial the user agreed may call it. Such a trial holds their credential, so it is given these in place of the package registries (sandbox.ts, trialHosts). */
@@ -183,6 +184,8 @@ export interface TrialResult {
   hints?: string[]
   /** With checkListeners: each listener setting, the port it had in this trial, and whether something accepted a connection there. */
   listeners?: { setting: string; port: number; assigned: boolean; started: boolean }[]
+  /** Whose fault the failure is (blame.ts): set where the trial was stopped before the bundle ran, else by apps_trial. */
+  blame?: Blame
   /** The provider's rate limit ended the last attempt. */
   rateLimited?: boolean
   /** Whether the trial's dsh ran in the sandbox, the hosts it could reach beside this machine, and the hosts a call was refused to. */
@@ -589,7 +592,7 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
   const work = join(base, 'work')
   const secrets: string[] = [...(options.secrets ?? [])]
   let probe: { stop(): void } | undefined
-  const blank = (setupError: string) => notRun(setupError, Date.now() - started)
+  const blank = (setupError: string, blame?: Blame) => ({ ...notRun(setupError, Date.now() - started), ...(blame ? { blame } : {}) })
   try {
     await mkdir(work, { recursive: true })
     for (const [rel, content] of Object.entries(options.workFiles ?? {})) {
@@ -603,7 +606,7 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
 
     if (options.sandbox) {
       const problem = sandboxProblem()
-      if (problem) return blank(`this trial was not run, because it cannot be sandboxed: ${problem}. A trial runs new code with a model driving it, so Apps Agent does not run one outside a sandbox. Tell the user; they can turn the sandbox off for this Harness (\`unsandboxedTrials: true\` on the apps-mode row of the profile) and accept that`)
+      if (problem) return blank(`this trial was not run, because it cannot be sandboxed: ${problem}. A trial runs new code with a model driving it, so Apps Agent does not run one outside a sandbox. Tell the user; they can turn the sandbox off for this Harness (\`unsandboxedTrials: true\` on the apps-mode row of the profile) and accept that`, ENVIRONMENT('the sandbox a trial runs in could not be started'))
     }
     const boot = options.kind === 'boot'
     // A session in a web profile: a mode trial, an app trial, or a task that needs the full profile.
@@ -615,11 +618,11 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
     if (options.kind === 'app') {
       // Opening the app from its tile is something a user does, so what the screen shows once it is open is a result (screen.ts).
       const problem = stepsProblem(options.screen, { opened: viaApps, task: Boolean(options.task?.trim()) })
-      if (problem) return blank(problem)
-      if (!(options.chrome ?? findChrome())) return blank(NO_CHROME)
+      if (problem) return blank(problem, CHECK('its steps could not show anything, so it was not run'))
+      if (!(options.chrome ?? findChrome())) return blank(NO_CHROME, ENVIRONMENT('it has no browser to try a screen in'))
     }
     const create = await run(options.dsh, ['--profile', 'trial', '--from-default-profile', boot || session ? 'web' : 'headless', '--help'], { cwd: work, timeoutMs: 120_000, env, signal: options.signal })
-    if (create.code !== 0) return blank(`could not create the trial profile: ${create.output.slice(-800)}`)
+    if (create.code !== 0) return blank(`could not create the trial profile: ${create.output.slice(-800)}`, ENVIRONMENT('the trial\'s profile could not be made, which is before the bundle is installed in it'))
     // The connectors an app names go in first, as they do in the user's profile.
     const others = (options.with ?? []).map(w => ({ ...w, dir: resolve(w.dir) }))
     const screenSteps: readonly ScreenStep[] = viaApps ? [...openAppSteps(packageName), ...(options.screen ?? [])] : options.screen ?? []

@@ -559,9 +559,10 @@ test('the checklist names the trial kind the folder needs: a connector with its 
 test('trials of one bundle that failed since the user last answered are counted; a twin, a stopped check and an earlier turn are not', () => {
   const t = (at, dir, ok, fingerprint = 'f') => ({ at, dir, ok, ...(fingerprint ? { fingerprint } : {}) })
   const trials = [t('1', '/w/a', false), t('2', '/w/a', false), t('3', '/w/a-twin', false), t('4', '/w/a', false, ''), t('5', '/w/a', true), t('6', '/w/b', false)]
-  assert.equal(failedSinceUser('/w/a', trials, undefined), 2)
-  assert.equal(failedSinceUser('/w/a/', trials, { turnEnds: ['1x'], tools: [] }), 1, 'the user\'s turn starts the count again')
-  assert.equal(failedSinceUser('/w/a', trials, { turnEnds: [], tools: [{ at: '2x', tool: 'ask_user_question' }] }), 0, 'so does an answered question')
+  assert.deepEqual(failedSinceUser('/w/a', trials, undefined), { app: 2, any: 2 })
+  assert.deepEqual(failedSinceUser('/w/a', [...trials, { ...t('7', '/w/a', false), blame: 'stand-in' }], undefined), { app: 2, any: 3 }, 'one that was not the app\'s counts only towards the larger limit')
+  assert.equal(failedSinceUser('/w/a/', trials, { turnEnds: ['1x'], tools: [] }).app, 1, 'the user\'s turn starts the count again')
+  assert.equal(failedSinceUser('/w/a', trials, { turnEnds: [], tools: [{ at: '2x', tool: 'ask_user_question' }] }).any, 0, 'so does an answered question')
   assert.equal(FAIL_LIMIT, 8)
 })
 

@@ -71,13 +71,13 @@ after(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-/** A stand-in that starts each reading of the app's page from `count` notes: the app reads once when it opens. */
-async function account(count) {
+/** A stand-in that starts each reading of the app's page from `count` notes, the app reading once when it opens; `keeps`: one that keeps what it is sent. */
+async function account(count, keeps = false) {
   let added = 0
   const server = createServer(async (req, res) => {
-    if (req.method === 'POST') { for await (const _ of req); added = 1; return res.end('{}') }
+    if (req.method === 'POST') { for await (const _ of req); added++; return res.end('{}') }
     const n = count + added
-    added = 0
+    if (!keeps) added = 0
     res.end(JSON.stringify(Array.from({ length: n }, (_, id) => ({ id }))))
   })
   await new Promise(r => server.listen(0, '127.0.0.1', r))
@@ -117,6 +117,7 @@ test('the journeys that share a starting point run together, and each of the oth
     assert.match(all.evaluator.text, /- E3: the account holds one note\n  - E4: the account holds no notes/)
     const third = await s.trial(one.settings, { example: 'E3' })
     assert.equal(third.ok, true, JSON.stringify(third).slice(0, 3000))
+    assert.doesNotMatch(third.hints.join('\n'), /the host saw nothing in this run/, 'another account answered: its start was in place')
     const noted = (await s.trials()).at(-1)
     assert.deepEqual([noted.examples, noted.journey, noted.evaluator], [['E3'], 'E3', undefined], 'it shows its example and stands for no run of them all')
     assert.match(third.hints.join('\n'), /- E4: the account holds no notes/)
@@ -124,6 +125,8 @@ test('the journeys that share a starting point run together, and each of the oth
     const wrong = await s.trial(two.settings, { example: 'E3' })
     assert.equal(wrong.ok, false)
     assert.match(wrong.evaluator.text, /First check that the settings you gave put that in place/)
+    assert.equal(wrong.blame.by, 'check', JSON.stringify(wrong.blame))
+    assert.equal((await s.trials()).at(-1).blame, 'check')
     assert.equal((await s.trial(none.settings, { example: 'E4' })).ok, true)
     // One of those that share a starting point counts for nothing by itself.
     const before = (await s.trials()).length
@@ -144,5 +147,18 @@ test('a journey the screen answered shows no example when the service did not re
     assert.match(fourth.issues.map(i => i.message).join('\n'), /did not receive what the plan says it must: "call the bank"/)
     assert.equal((await s.trials()).at(-1).examples, undefined)
   } finally { two.close(); none.close() }
+})
+
+test('a stand-in that kept what an earlier run wrote is said to be at fault, not the app', { skip: !findChrome() }, async () => {
+  const kept = await account(2, true)
+  try {
+    const s = await session('kept', journeys())
+    await s.trial(kept.settings)
+    const again = await s.trial(kept.settings)
+    assert.equal(again.ok, false)
+    assert.equal(again.blame.by, 'stand-in', JSON.stringify(again).slice(0, 3000))
+    assert.match(again.blame.why, /`GET \/notes` is answered otherwise than at first/)
+    assert.equal((await s.trials()).at(-1).blame, 'stand-in')
+  } finally { kept.close() }
 })
 })

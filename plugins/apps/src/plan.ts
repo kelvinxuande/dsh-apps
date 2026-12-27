@@ -106,14 +106,18 @@ export const agreedPlanFrozen = (plan: Pick<Plan, 'at' | 'approved'>, record: Pi
 
 /** How many trials of one bundle may fail between two turns of the user before the user is asked. */
 export const FAIL_LIMIT = 8
+/** How many may fail whoever is at fault: a check or a stand-in that is never put right is for the user too. */
+export const ANY_FAIL_LIMIT = 16
 /**
  * The trials of a folder that ran and failed since the user last could answer. Retrying against a
  * check until it passes is how a check gets gamed, so past the limit the user decides whether to go on.
  * A broken twin is its own folder and is meant to fail; a trial a failing check stopped never ran.
+ * One that failed for a fault not the app's (blame.ts) is counted only towards `any`.
  */
-export function failedSinceUser(dir: string, trials: readonly { at: string; dir: string; ok: boolean; fingerprint?: string }[], record: Pick<RunRecord, 'turnEnds' | 'tools' | 'answers'> | undefined): number {
+export function failedSinceUser(dir: string, trials: readonly { at: string; dir: string; ok: boolean; fingerprint?: string; blame?: string }[], record: Pick<RunRecord, 'turnEnds' | 'tools' | 'answers'> | undefined): { app: number; any: number } {
   const since = record ? userTurns(record).sort().at(-1) ?? '' : ''
-  return trials.filter(t => resolve(t.dir) === resolve(dir) && !t.ok && Boolean(t.fingerprint) && t.at > since).length
+  const failed = trials.filter(t => resolve(t.dir) === resolve(dir) && !t.ok && Boolean(t.fingerprint) && t.at > since)
+  return { app: failed.filter(t => !t.blame).length, any: failed.length }
 }
 
 /** How many things a trial checks: the answer's text, each "expect" step on the screen, and the service's log for each example that names what is sent. */
