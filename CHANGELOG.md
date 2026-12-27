@@ -28,6 +28,9 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 - **dsh-apps**: a failed trial says whose fault it was when it was not the app's: the check, the stand-in, the model or this machine. Such a failure tells the agent to leave the bundle alone, and does not count towards the eight that may fail before the user is asked (sixteen may fail in all).
 - **dsh-apps**: an example that starts from data or a key of its own (one item where the rest have twelve, a refused token) has its check written with the others, shown in the plan and run by `apps_trial` with `example`. The agent used to write that check itself, and most failed trials of right apps were checks of that kind.
 - **dsh-apps**: an evaluator run counts for an example that names what the service must receive only when the service received it, in a request's address, headers or body. It used to count on the screen alone.
+- **dsh-apps**: a click on a control that something else covers fails and names what covers it. It used to press whatever was on top and fail at a later step for another reason: a tall panel in the sidebar covered the Apps item, and the app was told its registration was wrong.
+- **dsh-apps**: a panel you ask for in the sidebar may stay there beside the app's screen on the Apps page. A trial used to tell the agent to take it out, against its own guide.
+- **dsh-apps**: a request the service took and then dropped without an answer counts as received.
 - **dsh-apps**: a tool whose description says no API key is needed is no longer refused as one that asks for a key.
 - **dsh-apps**: the rules for trialling and handing over are given again after a long chat is condensed.
 - **dsh-apps**: the plan is put to you with a button by the host itself, and your answer is recorded as you gave it. The agent used to show the plan, ask, and report your answer in three steps it often took out of order.

@@ -18,6 +18,9 @@ import type { SentRequest } from './spec.js'
 /** One request and its answer. `origin` is the stand-in's, as the settings gave it; `url` is the path and query. */
 export interface Exchange extends SentRequest { origin: string; headers: Record<string, string>; body: string; /** The SHA-256 of the body's bytes, as a plan's `sent` names a file. */ sha256: string; status: number; answerHeaders: OutgoingHttpHeaders; answer: Buffer; /** Which run of a repeated trial it was in, the first being 1. */ run?: number }
 
+/** What a stand-in was sent, answered or not. */
+export type Received = Pick<Exchange, 'method' | 'url' | 'origin' | 'headers' | 'body' | 'sha256'>
+
 export interface Replay {
   exchanges: readonly Exchange[]
   /** Answer this one of the recorded requests (its index) with a 429 and `Retry-After: 1` the first time it comes. */
@@ -79,7 +82,7 @@ function answers(origin: string, replay: Replay) {
  * Open a tap on one stand-in. `keep` is told of each exchange; with `replay` the stand-in is never
  * called.
  */
-export async function openTap(origin: string, o: { keep?: (e: Exchange) => void; /** A request that got no answer: the stand-in dropped it. */ lost?: () => void; replay?: Replay } = {}): Promise<Tap> {
+export async function openTap(origin: string, o: { keep?: (e: Exchange) => void; /** A request that got no answer: what was sent, when the stand-in took it and dropped it, else nothing. */ lost?: (e?: Received) => void; replay?: Replay } = {}): Promise<Tap> {
   const upstream = new URL(origin)
   const host = upstream.hostname.replace(/^\[|\]$/g, '')
   const port = Number(upstream.port)
@@ -127,7 +130,7 @@ export async function openTap(origin: string, o: { keep?: (e: Exchange) => void;
         answer.on('end', () => { const body = Buffer.concat(got); keep(body); reply(answer.statusCode ?? 502, answer.headers, body) })
       })
       // A stand-in that went away looks to the bundle as it would without the tap: a connection that fails.
-      up.on('error', () => { o.lost?.(); res.destroy() })
+      up.on('error', (e: NodeJS.ErrnoException) => { o.lost?.(e.code === 'ECONNREFUSED' ? undefined : { ...sent, origin, sha256: createHash('sha256').update(bytes).digest('hex') }); res.destroy() })
       res.on('close', () => { if (!res.writableEnded) up.destroy() })
       up.end(bytes)
     })

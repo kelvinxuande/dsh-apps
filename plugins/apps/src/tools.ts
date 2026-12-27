@@ -38,7 +38,7 @@ import { MISPLACED, misplaced } from './requests.js'
 import { gateRecord, nextEntry, noteTrial, planLedger, readRecord, runDir, trialBar, trialLedger, updateRecord, writeJson, BRIEF_PARTS, CONTROL_KINDS, type Plan, type PlanBundle, type RunRecord, type TrialEntry } from './runs.js'
 import { keptDescription, keepDescription, specAddress } from './spec-store.js'
 import { againstDescription, DISAGREES } from './spec.js'
-import { localOrigins, type Exchange } from './tap.js'
+import { localOrigins, type Exchange, type Received } from './tap.js'
 import { copyRuns, limitAt, limitRun, NOT_WAITED, type CopyRuns, type LimitRun } from './rerun.js'
 import { callsService, isServiceAddress, noScreenExample, AWAITING_AGREEMENT, awaitsAgreement, isRequest, owedHint, BUNDLE_NAME, FAIL_LIMIT, ANY_FAIL_LIMIT, failedSinceUser, serviceBases, THIN_PAGE, bodyWords, briefFromArgs, briefGaps, checklist, entryWithBrief, FOR_USER_CLOSE, FOR_USER_OPEN, pagesFetched, planForUser, quotesUser, renderPlan, ROLES, localAddress, realSettings, screenFromArgs, screenGaps, sentFile, sentMissing, shownExamples, credentialOf, sourcesEmpty, sourcesUnread, trialChecks, userCouldAnswerSince, agreedPlanFrozen, type ChecksForUser } from './plan.js'
 import { bundleDir, entryPath, hostsIn, itemHosts, lastAsked, libraryFault, libraryRoot, listLibrary, renderLibrary, reuseState, SHORTENED, shortenedEvidence, unbumped, updates, type Shown, type Updates } from './library.js'
@@ -207,8 +207,8 @@ export function trialKind(args: { kind?: unknown; evaluator?: unknown }): 'task'
 const headersText = (headers: Record<string, string>): string =>
   Object.entries(headers).map(([k, v]) => { const basic = /^Basic\s+(\S+)$/i.exec(v)?.[1]; return `${k}: ${v}${basic ? ` (${Buffer.from(basic, 'base64').toString('utf8')})` : ''}` }).join('\n')
 
-/** What the service received during a trial, as one text: the requests the host recorded, headers included, with the digest of each body, and what the stand-in's log had added. */
-const receivedText = (heard: readonly Exchange[], logged = ''): string =>
+/** What the service received during a trial, as one text: the requests the host recorded, headers included and those the stand-in took and dropped, with the digest of each body, and what the stand-in's log had added. */
+const receivedText = (heard: readonly Received[], logged = ''): string =>
   [logged, ...heard.map(e => `${e.method} ${e.url}\n${headersText(e.headers)}\n${e.body}\nsha256 ${e.sha256}`)].join('\n')
 
 /** The values the plan says the service must receive for these examples (`sent`) that it did not, in words. Every run that shows an example is held to it: the builder's trial and the evaluator's journeys. */
@@ -928,7 +928,8 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       // What the bundle sends its stand-in is recorded by the host (tap.ts) and held to the description its brief names (spec.ts).
       const heard: Exchange[] = []
       let lost = 0
-      const tap = { keep: (e: Exchange) => { heard.push(e) }, lost: () => { lost++ } }
+      const dropped: Received[] = []
+      const tap = { keep: (e: Exchange) => { heard.push(e) }, lost: (e?: Received) => { lost++; if (e) dropped.push(e) } }
       const memory = isTwin(dir) ? new StandInMemory() : memoryOf(sid)
       /** Addresses this trial was given that answered in an earlier one and answer nobody now. */
       const downNow = async () => {
@@ -1029,7 +1030,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
             const sameStart = same && earlier.some(t => t.evaluator?.given !== undefined && t.evaluator.given === settingsKey(settings, others))
             if (sameStart && !shown.ok && !shown.blame) shown.blame = { by: 'check', why: `${one} starts from something of its own (${journey.setup}), and this run was given the settings of the run of the others and answered just as that one was`, next: 'Put its starting point in place first (another stand-in address, a key it refuses), then run it again. Change the app only if it fails from there.' }
             if (sameStart && shown.ok) shown.hints = [...(shown.hints ?? []), `${one} starts from something of its own (${journey.setup}), and the host saw nothing in this run that the run of the others had not seen. If the settings do not put that in place, this pass shows nothing of ${one}: give the ones that do and run it again`]
-            const unsent = shown.ok ? await notReceived(plan.examples.filter(e => e.id === one), receivedText(heard, (await loggedSince()).logged), dir) : []
+            const unsent = shown.ok ? await notReceived(plan.examples.filter(e => e.id === one), receivedText([...heard, ...dropped], (await loggedSince()).logged), dir) : []
             if (unsent.length) {
               shown.ok = false
               shown.issues = [...shown.issues, { tool: 'service_log', level: 'error' as const, message: `the screen showed what ${one} says, and the service did not receive what the plan says it must: ${unsent.flatMap(m => m.missing).join(', ')}. Find where it is dropped between the screen and the request, and send it` }]
@@ -1083,7 +1084,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const unchanged = (await bundleFingerprint(dir)) === fingerprint
         const answered = journeyed(journeys, run)
         // The screen's word is half of an example that names what the service must receive.
-        const unsent = await notReceived(plan.examples.filter(e => answered.includes(e.id)), receivedText(heard, (await loggedSince()).logged), dir)
+        const unsent = await notReceived(plan.examples.filter(e => answered.includes(e.id)), receivedText([...heard, ...dropped], (await loggedSince()).logged), dir)
         const passedIds = answered.filter(id => !unsent.some(m => m.id === id))
         // An example with no journey that counts is not shown by this run, whatever it passed.
         const owed = plan.examples.map(e => e.id).filter(id => !journeys.journeys.some(j => !j.held && !j.aside && j.example === id))
@@ -1237,9 +1238,9 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       // What the tools returned is for the host's own checks; the agent has the tools' results already.
       delete result.toolResults
       if (!realNames.length) againstService(result)
-      if ((logPath || heard.length || citedSent.length) && result.ok) {
+      if ((logPath || heard.length || dropped.length || citedSent.length) && result.ok) {
         const { whole, logged } = await loggedSince()
-        const added = receivedText(heard, logged)
+        const added = receivedText([...heard, ...dropped], logged)
         const unsent = await notReceived(citedSent, added, dir)
         // Without a description, the examples of the pages read are what a request is held to.
         const wrongPlace = described.length ? [] : misplaced((sid ? await readRecord(sid) : undefined)?.tools.flatMap(t => t.inAddress ?? []) ?? [], [logged, ...heard.map(e => JSON.stringify({ method: e.method, url: e.url, body: e.body }))].join('\n'))
@@ -1249,7 +1250,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         }
         if (unsent.length) {
           result.ok = false
-          result.issues = [...result.issues, { tool: 'service_log', level: 'error' as const, message: !heard.length && !logged
+          result.issues = [...result.issues, { tool: 'service_log', level: 'error' as const, message: !heard.length && !dropped.length && !logged
             ? `the plan's examples say what the service must receive, and no request was seen. Give the stand-in's address (http://127.0.0.1:<port>) in \`settings\`, where the host records what is sent to it${logPath ? `; ${logPath} ${whole ? 'had nothing added to it' : 'does not exist'}` : ', or the file it logs requests to in `service_log`'}`
             : `the service did not receive what the plan's examples say it must: ${unsent.map(m => `${m.id}: ${m.missing.join(', ')}`).join('; ')}. The screen or the answer looked right, and the value never reached the service: find where it is dropped between the form or tool and the connector's request, and send it` }]
         }

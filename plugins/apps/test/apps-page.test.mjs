@@ -128,6 +128,7 @@ test("the plan's app is not tried until its screen is on the Apps page; a connec
   assert.match(why, /transcription-panel is this plan's app/)
   assert.match(why, /slot "dsh-apps\.apps"/)
   assert.match(why, /sidebar\.footer\.action/)
+  assert.match(why, /unless the request itself asked for a panel in the sidebar: then keep both/)
   assert.equal(appOffPage(plan, 'transcription-panel', moved), undefined)
   assert.equal(appOffPage(plan, 'byteplus-asr', old), undefined, 'a connector whose key form is tried on the Plugins page')
   assert.equal(appOffPage(undefined, 'transcription-panel', old), undefined, 'no plan: a single plugin with a screen is tried as it is')

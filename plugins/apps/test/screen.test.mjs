@@ -191,6 +191,18 @@ test('a button of the open app that reads like the Harness\'s notice is left for
   } finally { await site.close() }
 })
 
+test('a press that would land on something else fails and names it; a cover on its way out is waited for', { skip: !findChrome() }, async () => {
+  const over = (more = '') => page('#words{display:none} #cover{position:fixed;inset:0;background:#fff}').replace('</body>', `<div id="cover">Saving your work</div>${more}</body>`)
+  const steps = [{ action: 'click', text: 'Count' }, { action: 'expect', text: '1 words' }]
+  const [covered, leaving] = await Promise.all([serve(over()), serve(over('<script>setTimeout(() => cover.remove(), 900)</script>'))])
+  try {
+    const [stuck, fine] = await Promise.all([covered, leaving].map(site => driveScreen({ chrome: findChrome(), url: site.url, steps })))
+    assert.equal(stuck.ok, false)
+    assert.equal(stuck.steps[0].detail, '"Count" is covered: a press on it lands on <div> "Saving your work". A person cannot press it either')
+    assert.equal(fine.ok, true, JSON.stringify(fine.steps))
+  } finally { await covered.close(); await leaving.close() }
+})
+
 test('a step waits for what the step before it set off: a field the page empties when its request is answered keeps what is typed next', { skip: !findChrome() }, async () => {
   // A notes panel that sends the note, greys its button meanwhile, and empties the field when the answer is in.
   const html = `<!doctype html><html><body><input aria-label="New note" id="note"><button id="add">Add note</button><p id="count">0 notes</p><ul id="list"></ul><script>

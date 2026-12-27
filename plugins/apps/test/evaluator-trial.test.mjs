@@ -36,8 +36,8 @@ const server = createServer(async (req, res) => {
   if (req.url === '/notes') {
     let body = ''
     for await (const c of req) body += c
-    const r = await fetch(at + '/notes', req.method === 'POST' ? { method: 'POST', body, headers } : { headers })
-    return res.end(await r.text())
+    const r = await fetch(at + '/notes', req.method === 'POST' ? { method: 'POST', body, headers } : { headers }).catch(() => undefined)
+    return res.end(r ? await r.text() : '{}')
   }
   res.setHeader('content-type', 'text/html'); res.end(page)
 })
@@ -73,11 +73,11 @@ after(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-/** A stand-in that starts each reading of the app's page from `count` notes, the app reading once when it opens; `keeps`: one that keeps what it is sent. */
-async function account(count, keeps = false) {
+/** A stand-in that starts each reading of the app's page from `count` notes, the app reading once when it opens; `keeps`: one that keeps what it is sent; `drops`: one that takes a note and drops the line without an answer. */
+async function account(count, keeps = false, drops = false) {
   let added = 0
   const server = createServer(async (req, res) => {
-    if (req.method === 'POST') { for await (const _ of req); added++; return res.end('{}') }
+    if (req.method === 'POST') { for await (const _ of req); added++; if (drops) return req.socket.destroy(); return res.end('{}') }
     const n = count + added
     if (!keeps) added = 0
     res.end(JSON.stringify(Array.from({ length: n }, (_, id) => ({ id }))))
@@ -110,7 +110,7 @@ async function session(id, answer) {
 // Neither waits for the other: each has a session, a bundle and stand-ins of its own.
 describe('an evaluator trial', { concurrency: true }, () => {
 test('the journeys that share a starting point run together, and each of the others by itself, which shows its example', { skip: !findChrome() }, async () => {
-  const [two, one, none] = await Promise.all([account(2), account(1), account(0)])
+  const [two, one, none] = await Promise.all([account(2), account(1), account(0, false, true)])
   try {
     const s = await session('apart', journeys())
     const all = await s.trial(two.settings)
@@ -129,7 +129,7 @@ test('the journeys that share a starting point run together, and each of the oth
     assert.match(wrong.evaluator.text, /First check that the settings you gave put that in place/)
     assert.equal(wrong.blame.by, 'check', JSON.stringify(wrong.blame))
     assert.equal((await s.trials()).at(-1).blame, 'check')
-    assert.equal((await s.trial({ ...none.settings, pass: 'wrong-pass' }, { example: 'E4' })).ok, true, 'a key sent in a header, encoded, was received')
+    assert.equal((await s.trial({ ...none.settings, pass: 'wrong-pass' }, { example: 'E4' })).ok, true, 'a key sent in a header, encoded, was received, though the line was dropped')
     // One of those that share a starting point counts for nothing by itself.
     const before = (await s.trials()).length
     await s.trial(two.settings, { example: 'E1' })

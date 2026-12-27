@@ -28,7 +28,7 @@ import { connectionError, declaredToolNames, isTool, lintSchema, listenerPortSet
 import { CHECK, ENVIRONMENT, type Blame } from './blame.js'
 import { profileDir, redact } from './runtime.js'
 import { startWebProfile, type WebProfile } from './web.js'
-import { localOrigins, openTap, swapped, type Exchange, type Replay, type Tap } from './tap.js'
+import { localOrigins, openTap, swapped, type Exchange, type Received, type Replay, type Tap } from './tap.js'
 import { repeatsFromRecording, replayOf } from './rerun.js'
 import { CONTRACT_STEP, describeStep, driveScreen, findChrome, NO_CHROME, openAppSteps, stepsProblem, type ScreenResult, type ScreenStep } from './screen.js'
 import { onAppsPage, writeAppsPageBundle } from './apps-page.js'
@@ -134,7 +134,7 @@ export interface TrialOptions {
    * name and something answers at: `keep` is told of every request and its answer. With `replay` the
    * answers come from an earlier run's, and the stand-in is not called.
    */
-  tap?: { keep?: (e: Exchange) => void; lost?: () => void; replay?: Replay }
+  tap?: { keep?: (e: Exchange) => void; lost?: (e?: Received) => void; replay?: Replay }
   /** With `sandbox`: ports of this machine the trial may reach beside those its settings name. */
   sandboxPorts?: number[]
   /** With `sandbox`: the service's own hosts, in a trial the user agreed may call it. Such a trial holds their credential, so it is given these in place of the package registries (sandbox.ts, trialHosts). */
@@ -960,11 +960,15 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
       else if (screen.setupError) part.setupError = `the screen could not be tried: ${redact(screen.setupError, t.secrets)}`
       else if (stopped && !part.setupError) {
         const noTile = viaApps && screen.steps.indexOf(stopped) === 1
+        // The page was not reached for something on top of the way to it: the app's registration is not at fault.
+        const blocked = viaApps && screen.steps.indexOf(stopped) === 0 && /is covered\b/.test(stopped.detail ?? '')
         // With no model it can use, dsh stays on a new session and never shows the Apps page: that is not the app's.
         part.setupError = noTile && t.noModel
           ? `the Apps page did not open, because this trial's dsh has no model it can use: ${t.noModel}. This says nothing about the app: change nothing in it. Tell the user to choose a model and save its key, then run this trial again`
           : noTile
           ? `the Apps page shows no tile for this app, so its screen cannot be opened. The screen must register in the slot "dsh-apps.apps" with id '${packageName}' (the package's name) and the app's title as label, as apps_scaffold kind "app" writes it; a registration under another id, or one that throws, leaves no tile`
+          : blocked
+          ? `the Apps page could not be opened: ${stopped.detail}. If this bundle puts a panel in the sidebar, the panel takes the room of the sidebar's own items, which no user can then reach. Bound its height and let it scroll (\`maxHeight: '40vh', overflowY: 'auto'\`). Its registration is not what failed: leave that as it is`
           : `the screen failed at "${stopped.step}": ${stopped.detail}`
       }
     }

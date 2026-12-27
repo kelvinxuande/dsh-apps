@@ -190,6 +190,18 @@ const SAME_NAME = `(text) => {
   return (dialog && count(dialog)) || count(document)
 }`
 
+/**
+ * What a click at an element's centre lands on instead of it, in words, or '' when it lands. The
+ * element itself, what it holds, what holds it and a label's own box all count as landing.
+ */
+const COVERED = `el => {
+  const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+  if (hit && (hit === el || el.contains(hit) || hit.contains(el) || el.control === hit)) return ''
+  if (!hit) return 'nothing: it is outside the window'
+  const words = (hit.getAttribute('aria-label') || hit.innerText || hit.getAttribute('placeholder') || '').trim().replace(/\\s+/g, ' ').slice(0, 60)
+  return '<' + hit.tagName.toLowerCase() + '>' + (words ? ' "' + words + '"' : '')
+}`
+
 /** The note on a click whose words more than one control has. */
 const sameNameNote = (text: string, n: number) => `${n} controls on the screen read "${text}", and the first of them in the page's order was pressed. If they do different things, a person cannot tell which one to use either: give each its own words`
 
@@ -562,7 +574,13 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
               const n = Number(await evaluate(`(${SAME_NAME})(${JSON.stringify(s.text)})`).catch(() => 0))
               if (n > 1) note = sameNameNote(s.text.trim(), n)
             }
-            await click(at)
+            // A mouse press goes to whatever is on top at that point. A cover that is on its way out is waited for.
+            const clear = s.action === 'click' ? await until(`(${onElement(target, COVERED)}) === ''`, 2_000) : true
+            if (!clear) {
+              const over = String(await evaluate(onElement(target, COVERED)).catch(() => '') ?? '')
+              if (over) detail = `${s.selector ?? `"${s.text ?? s.label}"`} is covered: a press on it lands on ${over}. A person cannot press it either`
+            }
+            if (!detail) await click(s.action === 'click' ? await centre(target) ?? at : at)
           }
           if (s.action === 'type' && chosen === 'not a list') {
             // The click must have put the caret in the field, and the text must end up in it: a field
