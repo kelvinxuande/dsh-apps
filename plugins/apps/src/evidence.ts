@@ -143,7 +143,7 @@ export interface Receipt {
   with?: { dir: string; fingerprint: string }[]
   toolsReturned?: string[]
   /** For a trial that had to pass more than once: how many runs, and how many passed. */
-  passes?: { of: number; passed: number }
+  passes?: { of: number; passed: number; unclear?: number }
   /** For a verifier run: how many of its specs passed and properties held. */
   verifier?: { specs: number; passed: number; properties: number; held: number; kills?: KillCount }
   /** For an evaluator run: how many of the journeys written from the plan the app's screen answered. */

@@ -24,7 +24,7 @@ import { checkBundle, run, type CheckResult } from './check.js'
 import { freePort, bundleSources, notRun, plainJson, runTrial, savedSettings, type TrialOptions, type TrialResult } from './trial.js'
 import { BAD_PORT, badPortSetting, declaredToolNames, isTool, unusableAddress } from './lint.js'
 import { creatorPluginsFromPatch, parseLoaderYaml, type Entry } from './preset.js'
-import { requiredTrialKind, usesModel } from './gate.js'
+import { controlsOwed, requiredTrialKind, usesModel } from './gate.js'
 import { installs, isTwin } from './continue.js'
 import { bundleFingerprint, fingerprintProblem } from './fingerprint.js'
 import { ICON_PEN } from './icon.js'
@@ -199,6 +199,14 @@ export function trialKind(args: { kind?: unknown; evaluator?: unknown }): 'task'
   if (args.kind === 'boot' || args.kind === 'mode' || args.kind === 'app') return args.kind
   return args.evaluator === true && args.kind === undefined ? 'app' : 'task'
 }
+
+/**
+ * Whether an app trial was given only what a task trial takes: a task, and no step on the screen. It is
+ * run as that task, in the web profile an app trial has. It shows what the chat does and nothing of
+ * the screen, which the install still needs an app trial for.
+ */
+export const chatOnly = (args: { kind?: unknown; evaluator?: unknown; task?: string; screen?: readonly unknown[]; mode?: unknown; require_tools?: readonly unknown[]; forbid_tools?: readonly unknown[] }): boolean =>
+  args.kind === 'app' && args.evaluator !== true && Boolean(args.task?.trim()) && !args.screen?.length && !args.mode && !args.require_tools?.length && !args.forbid_tools?.length
 
 export function registerTools(ctx: Context, options: { library?: string; unsandboxedTrials?: boolean; /** `connectors`: a connector is checked by the verifier (verifier.ts). */ verifier?: string; /** `apps`: an app's screen is checked by the evaluator (evaluator.ts). */ evaluator?: string; /** In place of the Harness's model, for the verifier (a test gives one). */ ask?: Ask; /** The model that reads pictures of a screen, as `<provider>/<model>` (look.ts); by default the Harness's own, when it takes images. */ look?: string; /** In place of that model (a test gives one). */ lookAt?: Look; /** In place of the network, for a brief's description (a test gives one). */ fetch?: typeof fetch; /** false: no apps_integrations, so research reads only the service's own pages. */ integrations?: boolean } = {}): void {
   const host = ctx as unknown as Host
@@ -804,7 +812,8 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
     async execute(args, exec) {
       const dsh = findDsh()
       if (!dsh) throw new Error('cannot find the dsh command (set DSH_BIN)')
-      const kind = trialKind(args)
+      const asTask = chatOnly(args)
+      const kind = asTask ? 'task' : trialKind(args)
       if (args.example?.trim() && args.evaluator !== true) throw new Error('`example` runs one journey of the evaluator\'s, so it goes with `evaluator: true`. To show an acceptance example with a trial of your own, name it in `examples`')
       if (kind === 'task' && !args.task?.trim()) throw new Error('kind "task" needs a task; use kind "mode" for an agent mode, "app" for a screen a user acts on, "boot" for a decoration or configuration-only bundle')
       const refusal = args.expect_error?.trim()
@@ -926,6 +935,8 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         if ('problem' in written) return plainJson(refuse(`not trialled: the evaluator's journeys could not be written: ${written.problem}. That is the evaluator's answer, not your app or your plan: run this trial again, which asks it afresh, and change nothing for it. Only if it fails again naming the plan's own wording, ask the user whether to reword that example`)) as never
         let n = 0
         const unread = await blind()
+        // The plan's controls the journeys brought onto the screen, between them.
+        const controls = new Set<string>()
         // One journey as an app trial of a folder: the builder's own, or a broken copy of it. A sample file a step names is the folder's own.
         const journeyTrial = (folder: string, own: boolean) => async (journey: Journey): Promise<JourneyRun> => {
           let at: string | undefined
@@ -935,6 +946,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
             ...(own ? { screensDir: screensDir(sid, dir) } : {}), ...(own && evidence ? { evidenceDir: (at = join(evidence, `journey-${++n}`)) } : {}),
             ...(bundle.screen?.controls.length ? { contract: bundle.screen.controls } : {}),
           })
+          if (own) for (const l of r.controls?.shown ?? []) controls.add(l)
           const steps = (r.screen ?? []).map(x => ({ step: x.step, ok: x.ok, ...(x.detail ? { detail: x.detail } : {}), ...(x.note ? { note: x.note } : {}) }))
           const picture = at && !unread && existsSync(join(at, 'screen.png')) ? join(at, 'screen.png') : undefined
           return { ok: r.ok, steps, ...(picture ? { picture } : {}), ...(r.loaded ? {} : { unloadable: true }), ...(r.ok ? {} : { why: r.setupError ?? (r.loaded ? trialWhy(r) : `the app did not load: ${r.loadFailures.join('; ')}`) }) }
@@ -986,7 +998,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         if (!unchanged) result.setupError = 'the bundle\'s files changed while the trial ran, so the result is of neither version: run it again once the folder is still'
         if (evidence) await mkdir(evidence, { recursive: true }).then(() => writeFile(join(evidence, 'summary.json'), `${JSON.stringify({ kind: 'evaluator', ok: result.ok, ...counts, failures: run.failures, faults: run.faults, ...(kills ? { missed: kills.missed } : {}), sandbox: result.sandbox }, null, 2)}\n`)).catch(() => undefined)
         const settingNames = Object.keys(settings ?? {})
-        const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok, folder: evidence ?? '', kind, fingerprint, evaluator: counts, ...(beside.length ? { with: beside } : {}), ...(result.ok ? { examples: passedIds } : {}), ...(settingNames.length ? { settings: settingNames } : {}), ...(result.ok ? {} : { why: trialText(result).slice(0, 2000) }) }
+        const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok, folder: evidence ?? '', kind, fingerprint, evaluator: counts, ...(bundle.screen?.controls.length ? { controls: [...controls] } : {}), ...(beside.length ? { with: beside } : {}), ...(result.ok ? { examples: passedIds } : {}), ...(settingNames.length ? { settings: settingNames } : {}), ...(result.ok ? {} : { why: trialText(result).slice(0, 2000) }) }
         await addTrial(exec, noted)
         if (noted.ok) await writeReceipt(fingerprint, { session: sid, ...(trialNumber(noted) !== undefined ? { trial: trialNumber(noted)! } : {}), at: noted.at, ...(dshVersion() ? { dsh: dshVersion()! } : {}), kind: 'evaluator', evaluator: counts, examples: passedIds, settings: settingNames })
         return plainJson(result) as never
@@ -1101,7 +1113,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       const modelJudged = kind !== 'boot' && (Boolean(args.expect_text?.trim()) || (kind === 'app' && (args.screen ?? []).some(s => s?.action === 'expect') && usesModel(await bundleSources(dir))))
       const asked: TrialOptions = {
         dir, task: args.task ?? '', expectTool: args.expect_tool, expectText: args.expect_text, ...(refusal ? { expectError: refusal } : {}), kind, dsh, workFiles, ...(trialSettings ? { settings: trialSettings } : {}), ...(secrets.length ? { secrets } : {}), checkListeners: true,
-        ...(args.profile === 'web' ? { profile: 'web' as const } : {}),
+        ...(args.profile === 'web' || asTask ? { profile: 'web' as const } : {}),
         ...(others.length ? { with: others } : {}),
         ...(kind === 'app' ? { screensDir: screensDir(sid, dir) } : {}),
         ...(kind === 'app' && args.screen_first === true ? { screenFirst: true } : {}),
@@ -1121,6 +1133,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       }
       const result = await runTrial(asked)
       if (result.shots?.length && await blind()) result.blind = true
+      if (asTask) result.hints = [...(result.hints ?? []), 'this trial was given a task and no `screen`, so it ran as kind "task": it counts for the examples it names, and shows nothing of the screen. The app\'s screen needs a trial of kind "app" with `screen` steps.']
       // What the tools returned is for the host's own checks; the agent has the tools' results already.
       delete result.toolResults
       if (!realNames.length) againstService(result)
@@ -1180,7 +1193,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       const toolsReturned = refusal ? [] : (result.toolsSucceeded ?? []).filter(t => result.bundleTools.includes(t) || t.startsWith('mcp__'))
       // A mode trial given a task ran it in the mode, so its tool results count as a task trial's do.
       const ranTask = kind === 'task' || ((kind === 'mode' || kind === 'app') && Boolean(args.task?.trim()))
-      const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok && unchanged, folder: result.evidence ?? '', kind, fingerprint, ...bar, ...(beside.length ? { with: beside } : {}), ...(cited.length ? { examples: cited } : {}), ...(ranTask ? { toolsReturned } : {}), ...(settings && Object.keys(settings).length ? { settings: Object.keys(settings) } : {}), ...(realNames.length ? { real: realNames } : {}), ...(limit ? { limit: limit.result } : {}), ...(copies ? { copies: { tried: copies.tried, ...(copies.caught ? { caught: copies.caught } : {}) } } : {}), ...(why ? { why } : {}) }
+      const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok && unchanged, folder: result.evidence ?? '', kind, fingerprint, ...bar, ...(result.controls ? { controls: result.controls.shown } : {}), ...(beside.length ? { with: beside } : {}), ...(cited.length ? { examples: cited } : {}), ...(ranTask ? { toolsReturned } : {}), ...(settings && Object.keys(settings).length ? { settings: Object.keys(settings) } : {}), ...(realNames.length ? { real: realNames } : {}), ...(limit ? { limit: limit.result } : {}), ...(copies ? { copies: { tried: copies.tried, ...(copies.caught ? { caught: copies.caught } : {}) } } : {}), ...(why ? { why } : {}) }
       await addTrial(exec, noted)
       // A passing trial leaves a receipt under the bundle's fingerprint, outside the session's own folder (evidence.ts).
       if (noted.ok && sid) await writeReceipt(fingerprint, { session: sid, ...(result.passes ? { passes: result.passes } : {}), ...(trialNumber(noted) !== undefined ? { trial: trialNumber(noted)! } : {}), at: noted.at, ...(dshVersion() ? { dsh: dshVersion()! } : {}), kind, ...(args.task?.trim() ? { task: args.task.trim() } : {}), ...(args.expect_tool ? { expectTool: args.expect_tool } : {}), ...(args.expect_text?.trim() ? { expectText: args.expect_text.trim() } : {}), ...(args.require_tools?.length ? { requireTools: args.require_tools } : {}), ...(args.forbid_tools?.length ? { forbidTools: args.forbid_tools } : {}), ...(cited.length ? { examples: cited } : {}), ...(noted.settings ? { settings: noted.settings } : {}), ...(realNames.length ? { real: realNames } : {}), ...(beside.length ? { with: beside } : {}), ...(ranTask ? { toolsReturned } : {}) })
@@ -1192,6 +1205,9 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const app = options.evaluator === 'apps' && kind === 'app' && !args.evaluator ? (plan.bundles ?? []).find(b => b.role === 'app' && b.build && b.name === basename(dir)) : undefined
         const evaluated = app ? (trialLedger.get(sid) ?? (await readRecord(sid))?.trials ?? []).some(t => t.ok && t.evaluator && t.fingerprint === fingerprint && evaluatedPlan(t, plan, app.screen)) : false
         if (owed.length) result.hints = [...(result.hints ?? []), owedHint(owed.map(exampleLine), app && !evaluated ? basename(dir) : undefined)]
+        // A control of the plan that no trial of this folder has shown: said while there is still a trial to put it in.
+        const unseen = kind === 'app' ? controlsOwed(planned?.screen?.controls ?? [], (trialLedger.get(sid) ?? (await readRecord(sid))?.trials ?? []).filter(t => resolve(t.dir) === resolve(dir)), fingerprint) : []
+        if (unseen.length) result.hints = [...(result.hints ?? []), `the plan's screen has ${unseen.map(l => `"${l}"`).join(', ')}, which no trial of this bundle as it is now has shown yet. The install needs ${unseen.length === 1 ? 'it' : 'each'} on the screen in one of them: put it in the trial of an example that has something for it to act on.`]
         // The stage the checklist comes to next, when the plan names its bundles.
         if (plan.bundles?.length) { const next = (await checklistOf(sid, plan)).find(i => !i.done && !i.optional); if (next) result.hints = [...(result.hints ?? []), `next on the checklist: ${next.text}`] }
       } else if (result.ok && unchanged && kind === 'app' && !plan) {

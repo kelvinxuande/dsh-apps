@@ -28,6 +28,7 @@ import { connectionError, declaredToolNames, isTool, lintSchema, listenerPortSet
 import { profileDir, redact } from './runtime.js'
 import { startWebProfile, type WebProfile } from './web.js'
 import { localOrigins, openTap, swapped, type Exchange, type Replay, type Tap } from './tap.js'
+import { repeatsFromRecording, replayOf } from './rerun.js'
 import { CONTRACT_STEP, describeStep, driveScreen, findChrome, NO_CHROME, openAppSteps, stepsProblem, type ScreenResult, type ScreenStep } from './screen.js'
 import { onAppsPage, writeAppsPageBundle } from './apps-page.js'
 import type { KillCount } from './runs.js'
@@ -121,6 +122,8 @@ export interface TrialOptions {
    * How many times the trial must pass, each run in a new trial home. For a trial whose pass
    * rests on what a model wrote (the answer's text, a screen the app's model filled): one pass can
    * be chance, so a pass counts only when every run passes. The runs stop at the first failure.
+   * Where the first run wrote to its stand-in, the others are answered from what it recorded
+   * (rerun.ts), so each starts from the same data.
    */
   repeats?: number
   /** Kind 'app': a folder for pictures of the screen as the steps left it (screen.ts SHOTS), for the builder to look at. */
@@ -185,7 +188,9 @@ export interface TrialResult {
   /** Whether the trial's dsh ran in the sandbox, the hosts it could reach beside this machine, and the hosts a call was refused to. */
   sandbox?: { on: boolean; hosts?: string[]; refused?: string[] }
   /** With `repeats`: how many runs were asked for and how many passed. The other fields are the first run's, or the failed run's. */
-  passes?: { of: number; passed: number }
+  passes?: { of: number; passed: number; /** Runs that count for nothing: they asked the stand-in what the first run's recording does not hold. */ unclear?: number }
+  /** Kind 'app', with `contract`: which of the plan's controls the screen showed at some moment of the trial, by label, and which it did not. */
+  controls?: { shown: string[]; missing: string[] }
   /** Attempts repeated because the rate limit ended them. */
   rateLimitRetries?: number
   /** Kind 'mode': the new modes found, whether each loads, and the tools a session in the tested one was offered. */
@@ -517,21 +522,29 @@ export async function bundleSources(dir: string): Promise<string[]> {
 
 export async function runTrial(options: TrialOptions): Promise<TrialResult> {
   const used: { box?: TrialSandbox } = {}
-  let result = await trialIn(options, used)
+  // What the first run asked its stand-in and was answered, for the runs after it.
+  const heard: Exchange[] = []
+  const recording = (options.repeats ?? 1) > 1 && options.tap && !options.tap.replay
+  let result = await trialIn(recording ? { ...options, tap: { ...options.tap, keep: (e: Exchange) => { heard.push(e); options.tap!.keep?.(e) } } } : options, used)
   const refusedHosts = new Set(used.box?.refused() ?? [])
   const of = Math.max(1, Math.floor(options.repeats ?? 1))
   if (of > 1 && !result.setupError) {
     let passed = result.ok ? 1 : 0
+    let unclear = 0
+    const recorded = repeatsFromRecording(heard)
     // Only a pass is run again: a failure is a failure, and a broken twin fails on its first run.
     for (let n = 2; n <= of && result.ok && !options.signal?.aborted; n++) {
       const again: { box?: TrialSandbox } = {}
-      const next = await trialIn({ ...options, ...(options.tap?.keep ? { tap: { ...options.tap, keep: (e: Exchange) => options.tap!.keep!({ ...e, run: n }) } } : {}), ...(options.evidenceDir ? { evidenceDir: join(options.evidenceDir, `run-${n}`) } : {}) }, again)
+      const replay = recorded ? replayOf(heard) : undefined
+      const next = await trialIn({ ...options, ...(replay ? { tap: { replay } } : options.tap?.keep ? { tap: { ...options.tap, keep: (e: Exchange) => options.tap!.keep!({ ...e, run: n }) } } : {}), ...(options.evidenceDir ? { evidenceDir: join(options.evidenceDir, `run-${n}`) } : {}) }, again)
       for (const h of again.box?.refused() ?? []) refusedHosts.add(h)
       if (next.ok) { passed++; continue }
+      // It asked for something the first run did not, which the recording cannot answer: that says nothing of the bundle.
+      if (replay && replay.seen.loose + replay.seen.unknown > 0) { unclear++; continue }
       // What failed is what the caller reads; the trial's folder stays the first run's.
       result = { ...next, ok: false, ...(result.evidence ? { evidence: result.evidence } : {}), hints: [`the same trial passed ${passed} time${passed === 1 ? '' : 's'} and then failed (run ${n} of ${of}). A pass that does not repeat is chance: make the behaviour hold every time, or make the check one the behaviour decides (a value the tool returns, not a phrase the model may or may not write).`, ...(next.hints ?? [])] }
     }
-    result.passes = { of, passed }
+    result.passes = { of: of - unclear, passed, ...(unclear ? { unclear } : {}) }
   }
   result.sandbox = used.box ? { on: true, hosts: used.box.hosts, refused: [...refusedHosts] } : { on: false }
   const refused = result.sandbox.refused ?? []
@@ -956,7 +969,7 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
     return {
       ok, loaded: loadFailures.length === 0, loadFailures, completed: false, toolsCalled: [], bundleTools: [], issues, ...part, durationMs: Date.now() - t.started,
       ...(kind === 'task' ? {} : { modes: added }),
-      ...(screen ? { screen: [...screen.steps, ...screenSteps.slice(screen.steps.filter(s => s.step !== CONTRACT_STEP).length).map(x => ({ step: describeStep(x), ok: false, detail: 'not reached' }))], ...credit(screen, screenSteps.length - (options.screen?.length ?? 0)), ...(screen.pageErrors.length ? { pageErrors: screen.pageErrors } : {}), ...(screen.shots?.length ? { shots: screen.shots } : {}), ...(screen.shotsNote ? { shotsNote: screen.shotsNote } : {}) } : {}),
+      ...(screen ? { screen: [...screen.steps, ...screenSteps.slice(screen.steps.filter(s => s.step !== CONTRACT_STEP).length).map(x => ({ step: describeStep(x), ok: false, detail: 'not reached' }))], ...credit(screen, screenSteps.length - (options.screen?.length ?? 0)), ...(screen.controls ? { controls: screen.controls } : {}), ...(screen.pageErrors.length ? { pageErrors: screen.pageErrors } : {}), ...(screen.shots?.length ? { shots: screen.shots } : {}), ...(screen.shotsNote ? { shotsNote: screen.shotsNote } : {}) } : {}),
     }
   } catch (error) {
     return fail((error as Error).message)

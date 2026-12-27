@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runTrial } from '../lib/trial.js'
 import { trialText } from '../lib/tools.js'
+import { createServer } from 'node:http'
 
 /** A stand-in for the dsh CLI whose n-th task run answers `answers[n]` (the last one from then on). */
 async function fakeDsh(answers) {
@@ -65,4 +66,62 @@ test('with repeats, a pass counts only when every run passes; a failure is not r
     assert.deepEqual(none.passes, { of: 3, passed: 0 })
     assert.equal(await never.runs(), 1, 'a broken twin costs one run')
   } finally { for (const f of [always, flaky, never]) await rm(f.root, { recursive: true, force: true }) }
+})
+
+/** A dsh whose model reads the count from the stand-in the task names, then writes to it: what a mail app that marks a message read does. `say(n)` is the path its n-th run writes to. */
+async function writingDsh(paths) {
+  const root = await mkdtemp(join(tmpdir(), 'apps-repeats-'))
+  const dsh = join(root, 'dsh.mjs')
+  await writeFile(dsh, `#!${process.execPath}
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+const args = process.argv.slice(2)
+if (args.includes('--help')) { mkdirSync(join(process.env.DSH_HOME, 'profiles', 'trial'), { recursive: true }); process.exit(0) }
+if (args[0] === 'plugin') process.exit(0)
+const counter = ${JSON.stringify(join(root, 'runs'))}
+let n = 0; try { n = Number(readFileSync(counter, 'utf8')) } catch {}
+writeFileSync(counter, String(n + 1))
+const paths = ${JSON.stringify(paths)}
+const at = args.join(' ').match(/http:[/][/]127.0.0.1:[0-9]+/)[0]
+const unread = await (await fetch(at + '/unread')).text()
+await fetch(at + paths[Math.min(n, paths.length - 1)], { method: 'POST' })
+console.log(JSON.stringify({ type: 'session', sessionId: 's' + n }))
+console.log(JSON.stringify({ type: 'final', reason: { kind: 'completed' }, text: unread + ' unread' }))
+`, { mode: 0o755 })
+  const dir = join(root, 'mail')
+  await mkdir(dir)
+  await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'mail', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+  await writeFile(join(dir, 'cordis.patch.yml'), '- insert: [{ id: mail, name: mail }]\n')
+  let unread = 12, writes = 0
+  const server = createServer((req, res) => { if (req.method === 'POST') { unread--; writes++ } res.end(String(unread)) })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  const at = `http://127.0.0.1:${server.address().port}`
+  const trial = (more = {}) => runTrial({ dir, dsh, resolveKey: async () => undefined, sourceProfileDir: root, task: `read the mail at ${at}`, settings: { baseUrl: at }, expectText: '12 unread', repeats: 3, tap: { keep: () => {} }, ...more })
+  return { root, trial, writes: () => writes, close: async () => { server.closeAllConnections(); server.close(); await rm(root, { recursive: true, force: true }) } }
+}
+
+test('a trial that writes to its stand-in is repeated on what its first run was answered, so each run starts from the same data', async () => {
+  const same = await writingDsh(['/read/1'])
+  const other = await writingDsh(['/read/1', '/other/1', '/read/1'])
+  try {
+    const r = await same.trial()
+    assert.equal(r.ok, true, trialText(r))
+    assert.deepEqual(r.passes, { of: 3, passed: 3 })
+    assert.equal(same.writes(), 1, 'the stand-in was written to once')
+    // A run that fails the check on the same answers is still a pass that did not repeat.
+    const wrong = await same.trial({ expectText: '12 unread' })
+    assert.equal(wrong.ok, false, 'a first run on data another trial changed fails as it is')
+    assert.deepEqual(wrong.passes, { of: 3, passed: 0 })
+    // One that asks for what the first run did not, and passes, passes.
+    assert.deepEqual((await other.trial()).passes, { of: 3, passed: 3 })
+  } finally { await same.close(); await other.close() }
+})
+
+test('which repeats are answered from the recording', async () => {
+  const { repeatsFromRecording } = await import('../lib/rerun.js')
+  const e = (method, type = 'application/json') => ({ method, url: '/', answerHeaders: { 'content-type': type } })
+  assert.equal(repeatsFromRecording([]), false)
+  assert.equal(repeatsFromRecording([e('GET'), e('HEAD')]), false, 'reads leave the stand-in as it was')
+  assert.equal(repeatsFromRecording([e('GET'), e('POST')]), true)
+  assert.equal(repeatsFromRecording([e('POST', 'text/event-stream')]), false, 'a stream is not kept')
 })

@@ -14,7 +14,8 @@ import type { TrialResult } from './trial.js'
 /** The trial again, answered from a recording. */
 export type Again = (replay: Replay) => Promise<Pick<TrialResult, 'ok' | 'loaded' | 'completed' | 'rateLimited' | 'expectToolCalled' | 'expectTextFound' | 'screen' | 'toolErrors' | 'setupError' | 'finalText'>>
 
-const replayOf = (exchanges: readonly Exchange[], limit?: number): Replay => ({ exchanges, ...(limit === undefined ? {} : { limit }), seen: { limited: false, loose: 0, unknown: 0 } })
+/** A recording to answer a run from, with nothing seen of that run yet. */
+export const replayOf = (exchanges: readonly Exchange[], limit?: number): Replay => ({ exchanges, ...(limit === undefined ? {} : { limit }), seen: { limited: false, loose: 0, unknown: 0 } })
 
 /** A sign-in is not a read of the service: what it refuses is told apart by its own rules. */
 const SIGN_IN = /oauth|\btoken\b|\/connect\/|sign-?in|log-?in/i
@@ -51,6 +52,15 @@ export async function limitRun(exchanges: readonly Exchange[], again: Again): Pr
   const control = await again(replayOf(exchanges))
   return control.ok ? { result: 'fault', request, exact, why: (r.toolErrors?.at(-1)?.message ?? r.setupError ?? r.finalText ?? '').slice(0, 400) } : { result: 'unclear', request, exact }
 }
+
+/**
+ * Whether a repeat of a trial is answered from the first run's recording: the bundle sent the stand-in
+ * something that can change what it holds (a write, a sign-in that spends its token), so a second run
+ * against it would start from what the first one left, and a right bundle would fail. A stream of
+ * events is not kept in a recording, so a trial that read one is repeated on the stand-in itself.
+ */
+export const repeatsFromRecording = (exchanges: readonly Exchange[]): boolean =>
+  exchanges.some(e => !/^(GET|HEAD|OPTIONS)$/i.test(e.method)) && !exchanges.some(e => /event-stream/i.test(String(e.answerHeaders['content-type'] ?? '')))
 
 /** What a trial says of a connector that gave up at the refusal. */
 export const NOT_WAITED = (r: LimitRun): string => `the trial passed, and then failed when the host ran it again with one difference: \`${r.request}\` was refused once with status 429 and \`Retry-After: 1\`${r.why ? ` (it said: ${r.why})` : ''}. A service paces its callers that way when nothing is wrong. Wait the seconds \`Retry-After\` names and send the same request again, a few times at most, for every call the bundle makes: put it in the one function that calls the service. The stand-in needs no change for this`

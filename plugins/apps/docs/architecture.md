@@ -204,7 +204,7 @@ So a dsh update that changes Creator reaches Apps Agent on the next start, with 
 | `src/spec.ts` | Reads a service's own description (OpenAPI, Google discovery, GraphQL) and says what it refuses of the requests a trial sent (pure, tested) |
 | `src/spec-store.ts` | Fetches the description a brief names when the plan is recorded, and keeps it under Apps Agent's home for the trials |
 | `src/tap.ts` | Stands between a bundle on trial and its stand-in: records each request and answer, or answers from a recording |
-| `src/rerun.ts` | A passing trial run again on its recording: with one read refused by a 429, and on copies the host broke |
+| `src/rerun.ts` | A passing trial run again on its recording: as the repeat of one that wrote to its stand-in, with one read refused by a 429, and on copies the host broke |
 | `src/evidence.ts` | What counts as proof: when a broken twin counts, when a passing trial left out a check earlier trials asked (one rule for the install gate and the checklist), an entry's evidence held to the run record it names, and the receipt each passing trial leaves (pure apart from reading and writing those files, tested) |
 | `src/recorder.ts`, `src/runs.ts` | The run recorder, and the run records it writes (plus the in-memory trial list and plan the gate trusts) |
 | `src/runtime.ts` | Facts about the running dsh: version, CLI, data folder, npm/pnpm, redaction |

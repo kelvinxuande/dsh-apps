@@ -1,6 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { AFTER_AGREEMENT, apply, due, inject, LIMIT } from '../lib/compact.js'
+import { readRecord, updateRecord } from '../lib/runs.js'
 
 /** The install rule is off unless a size is set for it. */
 const AFTER_INSTALL = 40_000
@@ -106,4 +110,22 @@ test('an agreement apps_plan asked for itself condenses as one given to it does,
   await f.result('apps_plan', { summary: 'x' }, false, `${AGREED_NOW}\n\nPlan`)
   await f.step()
   assert.equal(f.condensed.length, 1)
+})
+
+test('the rules a session was given are owed again once its chat is condensed', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apps-compact-'))
+  const was = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const g = fake({ value: LIMIT })
+    apply(g.ctx)
+    await g.step()
+    assert.equal(await readRecord('s1'), undefined, 'a session with nothing given is owed nothing')
+    await updateRecord('s1', 'apps', r => { r.told = ['build'] })
+    await g.step()
+    assert.deepEqual((await readRecord('s1')).again, ['build'])
+  } finally {
+    if (was === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = was
+    await rm(home, { recursive: true, force: true })
+  }
 })

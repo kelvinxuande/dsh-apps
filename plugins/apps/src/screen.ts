@@ -92,6 +92,8 @@ export interface ScreenResult {
   total: number
   /** Uncaught errors the page threw while the steps ran. */
   pageErrors: string[]
+  /** With `contract`: the plan's controls the screen showed at some moment of the steps, by label, and those it did not. */
+  controls?: { shown: string[]; missing: string[] }
   /** dsh's own notice that the page's plugins did not load, with its reasons. */
   loadFailure?: string
   setupError?: string
@@ -214,7 +216,7 @@ const SETTLE_MS = 5_000
  * What the page shows, kept just before a user acts, so that an "expect" after it can tell what the
  * act changed: each shown element and the text it shows. Kept in the page, which a later step reads.
  */
-const SNAPSHOT = `(() => { window.__appsBefore = [...document.body.querySelectorAll('*')].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && el.checkVisibility?.() !== false).map(el => [el, el.innerText ?? '']); return true })()`
+const SNAPSHOT = `(() => { window.__appsBefore = [...document.body.querySelectorAll('*')].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && el.checkVisibility?.() !== false).map(el => [el, el.innerText ?? '', ![...el.children].some(c => (c.innerText ?? '').trim())]); return true })()`
 
 /**
  * Whether the act before an "expect" changed what shows its text: the smallest elements that hold the
@@ -227,10 +229,23 @@ const CHANGED = `(want) => {
   const shown = () => [...document.body.querySelectorAll('*')].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && el.checkVisibility?.() !== false).map(el => [el, el.innerText ?? ''])
   const smallest = pairs => { const holding = pairs.filter(([, t]) => times(t, want) > 0); return holding.filter(([el]) => !holding.some(([other]) => other !== el && el.contains(other))).map(([, t]) => t.trim().toLowerCase().replace(/\\s+/g, ' ')) }
   const count = list => list.reduce((m, t) => m.set(t, (m.get(t) ?? 0) + 1), new Map())
+  // The panel an app opens in is new with the act that opened it, and so is all it shows, whatever the page behind it shows too.
+  const old = new Set((window.__appsBefore ?? []).map(([el]) => el))
+  if ([...document.querySelectorAll('.appspage-body')].some(el => !old.has(el) && times(el.innerText ?? '', want) > 0)) return true
   const was = count(smallest(window.__appsBefore ?? []))
   for (const [t, n] of count(smallest(shown()))) if (n > (was.get(t) ?? 0)) return true
   return false
 }`
+
+/** The texts the page shows now and did not, or not as often, before the last act: what an "expect" after it could name. */
+const NEW_TEXTS = `(() => {
+  const leaf = el => ![...el.children].some(c => (c.innerText ?? '').trim())
+  const texts = pairs => pairs.map(([, t]) => t.trim().replace(/\\s+/g, ' ')).filter(t => t && t.length <= 120)
+  const count = list => list.reduce((m, t) => m.set(t, (m.get(t) ?? 0) + 1), new Map())
+  const was = count(texts((window.__appsBefore ?? []).filter(([, , alone]) => alone)))
+  const now = count(texts([...document.body.querySelectorAll('*')].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|OPTION)$/.test(el.tagName) && el.checkVisibility?.() !== false && leaf(el)).map(el => [el, el.innerText ?? ''])))
+  return [...now].filter(([t, n]) => n > (was.get(t) ?? 0)).map(([t]) => t).slice(0, 6)
+})()`
 
 const SETTLED = `new Promise(resolve => {
   const start = performance.now()
@@ -417,24 +432,44 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
     // after a filter), so the last of them waits for the result when none before it showed one.
     let acted = false
     let shownSince = false
-    // The controls the plan names, looked for once the app is open: a screen that dropped one fails
-    // here, where the reason is the control, and not later at a step that could not reach it.
-    let extra = 0
-    const checkContract = async (): Promise<boolean> => {
-      const c = options.contract
-      if (!c) return true
-      await dismiss()
-      const found = await until<ControlOnScreen[]>(`(${CONTRACT})(${JSON.stringify(c.controls)}).every(x => x.is) ? (${CONTRACT})(${JSON.stringify(c.controls)}) : null`, stepMs)
-        ?? await evaluate(`(${CONTRACT})(${JSON.stringify(c.controls)})`).catch(() => []) as ControlOnScreen[]
-      const problems = contractProblems(found ?? [], c.controls)
-      extra += 1
-      done.push({ step: CONTRACT_STEP, ok: !problems.length, ...(problems.length ? { detail: problems.join('; ') } : {}) })
-      return !problems.length
+    const newTexts = async () => {
+      const texts = await evaluate(NEW_TEXTS).catch(() => []) as string[] | undefined
+      return texts?.length ? `. What that step changed on the page: ${texts.map(t => `"${t}"`).join(', ')}` : '. That step changed no text on the page'
     }
-    const stopped = options.contract && options.contract.after <= 0 ? !await checkContract() : false
+    // The controls the plan names, looked for from the time the app is open to the last step. One that
+    // is there only with something to act on (a row's button, a retry) is not on every screen the app
+    // shows, so one not seen is reported and owed to another trial (gate.ts), and is no failure of this
+    // one. One that is there as another kind, or a list short of an option, fails it.
+    const contract = options.contract
+    const seen = new Map<string, ControlOnScreen>()
+    const right = (c: ControlOnScreen | undefined) => Boolean(c?.is) && !contractProblems([c!], contract!.controls).length
+    let contractAt = -1
+    let extra = 0
+    const lookForControls = async () => {
+      if (!contract || contractAt < 0 || contract.controls.every(c => right(seen.get(c.label)))) return
+      const found = await evaluate(`(${CONTRACT})(${JSON.stringify(contract.controls)})`).catch(() => undefined) as ControlOnScreen[] | undefined
+      for (const c of found ?? []) if (c.is && !right(seen.get(c.label))) seen.set(c.label, c)
+    }
+    const startContract = async () => {
+      contractAt = done.length
+      extra = 1
+      done.push({ step: CONTRACT_STEP, ok: true })
+      await dismiss()
+      await lookForControls()
+    }
+    const endContract = async (): Promise<ScreenResult['controls']> => {
+      if (!contract || contractAt < 0) return undefined
+      const missing = () => contract.controls.filter(c => !seen.has(c.label)).map(c => c.label)
+      // The last step may have been answered before the rest of the screen was drawn.
+      for (let n = 0; n < 5 && missing().length && done.every(d => d.ok); n++) { await new Promise(r => setTimeout(r, 200)); await lookForControls() }
+      const problems = contractProblems([...seen.values()], contract.controls)
+      const absent = missing()
+      done[contractAt] = { step: CONTRACT_STEP, ok: !problems.length, ...(problems.length ? { detail: problems.join('; ') } : {}), ...(absent.length ? { note: `not on the screen during these steps: ${absent.map(l => `"${l}"`).join(', ')}` } : {}) }
+      return { shown: contract.controls.map(c => c.label).filter(l => right(seen.get(l))), missing: absent }
+    }
+    if (contract && contract.after <= 0) await startContract()
     for (const [i, s] of options.steps.entries()) {
-      if (stopped) break
-      if (options.contract && options.contract.after === i && i > 0 && !await checkContract()) break
+      if (contract && contract.after === i && i > 0) await startContract()
       const step = describeStep(s)
       await dismiss()
       let detail: string | undefined
@@ -461,7 +496,7 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
           else if (owed && await until(changed, Math.min(waitMs, 2_000))) shownSince = true
           else if (s.selector) shownSince = true
         } else if (await until(`(${present}) && ${changed}`, waitMs)) shownSince = true
-        else if (await evaluate(present).catch(() => false)) detail = `"${s.text!.trim()}" was already on the page before the step that came before this one, in the same words and as often, and no "expect" since that step shows anything it changed, so nothing shows what that step did. Expect text that only the result shows`
+        else if (await evaluate(present).catch(() => false)) detail = `"${s.text!.trim()}" was already on the page before the step that came before this one, in the same words and as often, and no "expect" since that step shows anything it changed, so nothing shows what that step did. Expect text that only the result shows${await newTexts()}`
         else detail = await notShown()
       } else if (s.action === 'upload') {
         const size = (() => { try { return statSync(s.file!).size } catch { return -1 } })()
@@ -497,6 +532,8 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
           return false
         })()`
         const at = await centre(target)
+        // Looked for before the act too: pressing a row's button may take it off the screen.
+        await lookForControls()
         // A list's own label holds its options' words too, so a click that found only a label or the list itself is tried as a choice first.
         const onList = at && s.action === 'click' && !s.selector ? Boolean(await evaluate(onElement(target, `el => el.tagName === 'LABEL' || el.tagName === 'SELECT'`)).catch(() => false)) : false
         const picked = (!at || onList) && s.action === 'click' && !s.selector && Boolean(await evaluate(CHOOSE).catch(() => false))
@@ -549,8 +586,10 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
       // A user acts on what the last action left: not while its request is out, nor while the page is still changing.
       if (!detail && (s.action === 'click' || s.action === 'type' || s.action === 'upload')) await evaluate(SETTLED).catch(() => undefined)
       done.push({ step, ok: !detail, ...(detail ? { detail } : {}), ...(note ? { note } : {}) })
+      await lookForControls()
       if (detail) break
     }
+    const controls = await endContract()
     if (options.screenshot) {
       const shot = await page('Page.captureScreenshot', { format: 'png' }).catch(() => undefined) as { data?: string } | undefined
       if (shot?.data) await writeFile(options.screenshot, Buffer.from(shot.data, 'base64')).catch(() => undefined)
@@ -564,15 +603,15 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
       // How light the page's own surface is, 0 to 1: the first of html, body and dsh's root that has a fill.
       const LIGHT = `(() => { for (const el of [document.body, document.documentElement, document.querySelector('#root, #app, main')]) { if (!el) continue; const m = getComputedStyle(el).backgroundColor.match(/[\\d.]+/g); if (m && (m[3] === undefined || Number(m[3]) > 0)) return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255 } return 1 })()`
       await mkdir(options.shots, { recursive: true }).catch(() => undefined)
-      const seen: Record<string, number> = {}
+      const lightness: Record<string, number> = {}
       for (const want of SHOTS) {
         try {
           await page('Emulation.setDeviceMetricsOverride', { width: want.width, height, deviceScaleFactor: 1, mobile: false })
           await page('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: want.scheme }] })
           await new Promise(r => setTimeout(r, 500))
-          seen[want.scheme] ??= Number(await evaluate(LIGHT).catch(() => 1))
+          lightness[want.scheme] ??= Number(await evaluate(LIGHT).catch(() => 1))
           // A page that stayed as light in dark as in light did not switch: its picture would say dark and show light.
-          if (want.scheme === 'dark' && !(seen.dark! < (seen.light ?? 1) - 0.25)) { shotsNote = 'the page did not turn dark when the browser asked for dark, so there is no picture of it in dark: say that dark was not looked at'; continue }
+          if (want.scheme === 'dark' && !(lightness.dark! < (lightness.light ?? 1) - 0.25)) { shotsNote = 'the page did not turn dark when the browser asked for dark, so there is no picture of it in dark: say that dark was not looked at'; continue }
           const shot = await page('Page.captureScreenshot', { format: 'png' }) as { data?: string }
           if (!shot?.data) continue
           const path = join(options.shots, `${want.name}.png`)
@@ -581,7 +620,7 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
         } catch { /* a picture is a help, never a reason for a trial to fail */ }
       }
     }
-    return { ok: done.length === options.steps.length + extra && done.every(d => d.ok), ...credit(), steps: done, pageErrors: pageErrors.slice(0, 10), ...(shots.length ? { shots } : {}), ...(shotsNote ? { shotsNote } : {}) }
+    return { ok: done.length === options.steps.length + extra && done.every(d => d.ok), ...credit(), steps: done, pageErrors: pageErrors.slice(0, 10), ...(controls ? { controls } : {}), ...(shots.length ? { shots } : {}), ...(shotsNote ? { shotsNote } : {}) }
   } catch (error) {
     return { ok: false, ...credit(), steps: done, pageErrors, setupError: (error as Error).message }
   } finally {

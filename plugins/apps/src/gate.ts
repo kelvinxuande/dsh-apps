@@ -366,6 +366,17 @@ function closing(text: string, open: number): number {
 
 /** Words that come before the program a command runs. */
 const PREFIX = /^(env|sudo|exec|command|nohup|time|nice|xargs|\w+=.*)$/
+/**
+ * The controls of the plan's screen that no trial of the bundle as it is now has shown. A control may
+ * be on the screen only with something to act on, so any app trial of it counts, whichever example it
+ * showed and whether it passed. A passing one recorded before trials kept this showed them all.
+ */
+export function controlsOwed(controls: readonly { label: string }[], trials: readonly RunRecord['trials'][number][], fingerprint: string): string[] {
+  const here = trials.filter(t => t.kind === 'app' && t.fingerprint === fingerprint)
+  if (here.some(t => t.ok && !t.controls)) return []
+  return controls.map(c => c.label).filter(l => !here.some(t => t.controls?.includes(l)))
+}
+
 /** Programs that only read what they are given. `find` and `sed` do unless told otherwise (WRITING_FLAGS). */
 const READERS = new Set(['ls', 'cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'find', 'stat', 'wc', 'file', 'du', 'diff', 'cmp', 'readlink', 'realpath', 'test', '[', 'jq', 'yq', 'less', 'more', 'tree', 'cd', 'pushd', 'popd', 'echo', 'printf', 'pwd', 'basename', 'dirname', 'sort', 'uniq', 'cut', 'sed', 'true', 'which'])
 /** The flags that make one of them write, by program: the same letter only reads in another (`grep -i`). */
@@ -575,6 +586,8 @@ export async function installGate(input: {
         }
         const owed = plan.examples.map(e => e.id).filter(id => !shown.has(id))
         if (owed.length) return { kind: 'deny', reason: `Install refused: the plan the user approved has ${plan.examples.length} acceptance examples, and ${owed.length === 1 ? 'one has' : `${owed.length} have`} not been shown by a passing trial: ${text(owed)}. For each, run apps_trial with \`examples\` naming it, on a task or screen steps that do the example's input and an expect_text or a final "expect" step that only its result gives. If an example no longer applies, ask the user, then record the plan again with apps_plan (replace: true).` }
+        const unseen = controlsOwed((plan.bundles ?? []).find(b => b.build && b.name === basename(dir))?.screen?.controls ?? [], trials, current)
+        if (need === 'app' && unseen.length) return { kind: 'deny', reason: `Install refused: the screen the user agreed to has ${unseen.map(l => `"${l}"`).join(', ')}, and no trial of ${dir} as it is now has shown ${unseen.length === 1 ? 'it' : 'them'}. Run apps_trial kind "app" on an example in which ${unseen.length === 1 ? 'it is' : 'they are'} on the screen (a row's button needs a row, a retry needs a failure), and add ${unseen.length === 1 ? 'the control' : 'the controls'} if the screen lacks ${unseen.length === 1 ? 'it' : 'them'}.` }
       }
     }
     return { kind: 'allow' }

@@ -469,6 +469,15 @@ test('an evaluator trial is an app trial: apps_trial runs one as an app when no 
   assert.equal(trialKind({ kind: 'mode' }), 'mode')
 })
 
+test('an app trial given a chat task and no step on the screen is that task; one given anything of the screen or a mode stays an app trial', async () => {
+  const { chatOnly } = await import('../lib/tools.js')
+  const chat = { kind: 'app', task: 'List my charges' }
+  assert.equal(chatOnly(chat), true)
+  assert.equal(chatOnly({ ...chat, screen: [] }), true)
+  assert.equal(chatOnly({ ...chat, screen: [{ action: 'expect', text: '12 charges' }] }), false)
+  for (const more of [{ task: ' ' }, { kind: 'mode' }, { kind: undefined }, { evaluator: true }, { mode: 'desk' }, { require_tools: ['read'] }]) assert.equal(chatOnly({ ...chat, ...more }), false, JSON.stringify(more))
+})
+
 test('an "expect" that describes the screen in a sentence of the plan, rather than quoting its wording, is refused when written', () => {
   // Every word of an example's own sentence is the plan's, so grounding lets it through; no screen prints it.
   const described = JSON.stringify({ journeys: [

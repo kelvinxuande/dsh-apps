@@ -22,6 +22,13 @@ test('a step\'s rules come once, with the result that begins it, and again with 
   assert.deepEqual(due('bash'), [])
 })
 
+test('rules a summary took are given again with the next call of an Apps Agent tool, and once', () => {
+  const again = (name, value, args = {}) => stepsDue({ name, arguments: args }, value, ['build'], ['build'])
+  assert.deepEqual(again('apps_library', {}), ['build'])
+  assert.deepEqual(again('apps_trial', { ok: true }, { dir: '/w/a' }), ['build', 'handover'])
+  assert.deepEqual(again('bash', {}), [])
+})
+
 test('the end of the reading is said before it is met', () => {
   const read = n => ({ tools: Array.from({ length: n }, (_, i) => ({ at: '2', tool: 'web_fetch', args: { url: `https://docs.example.com/${i}` } })), turnEnds: ['1'] })
   const last = { name: 'web_fetch', arguments: { url: 'https://docs.example.com/last#part' } }
@@ -48,6 +55,9 @@ test('the mode row adds the rules to the result, once in a session', async () =>
     assert.equal(first.kind, 'accept')
     assert.equal(first.content[0].text, `Created.\n\n${loadPrompts().steps.build}`)
     assert.equal(await scaffolded(), 'as it was')
+    await updateRecord('steps', 'apps', r => { r.again = [...r.told] })
+    assert.match((await scaffolded()).content[0].text, /# Writing and trialling a bundle/)
+    assert.equal(await scaffolded(), 'as it was', 'given again once for each summary')
   } finally {
     for (const d of disposers) if (typeof d === 'function') d()
     if (was === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = was

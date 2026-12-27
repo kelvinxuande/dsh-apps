@@ -6,7 +6,8 @@
  * the system prompt or the tool list, which would make the provider read the whole chat again uncached.
  * - `build`: with the first bundle scaffolded, or with the first check or trial of one that was not (a copy);
  * - `handover`: with the first trial that passed, since the install comes next.
- * A call for the whole plan (`full: true`) is made when a summary has taken the chat's place, so it gives
+ * When the chat was condensed (compact.ts), the rules given before went with it: the next call of one of
+ * Apps Agent's own tools gives them again. A call for the whole plan (`full: true`) is made when a summary has taken the chat's place, so it gives
  * again the rules already given.
  */
 import type { RunRecord } from './runs.js'
@@ -16,8 +17,9 @@ import { READERS, researchLeft } from './plan.js'
 export const STEPS = ['build', 'handover'] as const
 export type Step = typeof STEPS[number]
 
-/** The steps whose rules go with this result, given those the session already has. */
-export function stepsDue(call: { name: string; arguments: unknown }, value: unknown, told: readonly string[]): Step[] {
+/** The steps whose rules go with this result, given those the session already has, and those of them a summary took (`again`). */
+export function stepsDue(call: { name: string; arguments: unknown }, value: unknown, told: readonly string[], again: readonly string[] = []): Step[] {
+  if (again.length && call.name.startsWith('apps_')) return STEPS.filter(s => again.includes(s) || stepsDue(call, value, told).includes(s))
   const args = (call.arguments ?? {}) as { full?: unknown; dir?: unknown }
   if (call.name === 'apps_plan' && args.full === true) return STEPS.filter(s => told.includes(s))
   const passed = call.name === 'apps_trial' && (value as { ok?: unknown } | undefined)?.ok === true && !isTwin(String(args.dir ?? ''))

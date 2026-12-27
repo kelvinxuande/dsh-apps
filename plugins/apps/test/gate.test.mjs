@@ -681,3 +681,31 @@ test('the Harness\'s own installation is read only for a package\'s README, a sr
   assert.match(readsInstallation({ command: 'ls "/Applications/DeepSeek Harness.app/Contents/Resources/"' }), /^Not run/)
   assert.equal(readsInstallation({ command: 'npm test', paths: ['./index.js', '/Users/me/lib/app.js'] }), undefined)
 })
+
+test('a control the plan names is owed until an app trial of the folder as it is has shown it, whichever trial that was', async () => {
+  const { controlsOwed } = await import('../lib/gate.js')
+  const controls = [{ label: 'Search' }, { label: 'Refund' }]
+  const t = (more = {}) => ({ at: '', dir: '/w/desk', ok: true, folder: '', kind: 'app', fingerprint: 'f1', ...more })
+  assert.deepEqual(controlsOwed(controls, [t({ controls: ['Search'] })], 'f1'), ['Refund'])
+  assert.deepEqual(controlsOwed(controls, [t({ controls: ['Search'] }), t({ ok: false, controls: ['Refund'] })], 'f1'), [], 'a failed trial showed it too')
+  assert.deepEqual(controlsOwed(controls, [t({ controls: ['Search', 'Refund'], fingerprint: 'f0' }), t({ controls: ['Search'] })], 'f1'), ['Refund'], 'the folder changed since')
+  assert.deepEqual(controlsOwed(controls, [t()], 'f1'), [], 'recorded before trials kept what they showed')
+})
+
+test('an app is not installed while a control the user agreed to has been on no trial\'s screen', async () => {
+  const { cwd } = await workspace()
+  const app = join(cwd, 'desk')
+  await mkdir(app)
+  await writeFile(join(app, 'package.json'), '{"name":"desk"}')
+  const fp = await bundleFingerprint(app)
+  const r = emptyRecord('s', 'apps')
+  r.plan = { at: '', approved: true, summary: '', bundles: [{ name: 'desk', role: 'app', build: true, screen: { controls: [{ label: 'Refund', kind: 'button' }], shows: [] } }], examples: [{ id: 'E1', input: 'a', expect: 'b' }], next: 2 }
+  const trial = controls => r.trials.push({ at: '', dir: app, ok: true, folder: '', kind: 'app', fingerprint: fp, examples: ['E1'], controls })
+  const ask = () => installGate({ tool: 'plugin_manager', args: install('./desk'), cwd, record: r, fingerprint: bundleFingerprint, requiredKind: async () => 'app', usesModel: async () => false })
+  trial([])
+  const no = await ask()
+  assert.equal(no.kind, 'deny')
+  assert.match(no.reason, /the screen the user agreed to has "Refund", and no trial of .* has shown it/)
+  trial(['Refund'])
+  assert.equal((await ask()).kind, 'allow')
+})

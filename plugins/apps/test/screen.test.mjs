@@ -342,7 +342,7 @@ const contractPage = `<!doctype html><html><body>
   <p id="out"></p>
 </body></html>`
 
-test('a screen trial checks the screen against the controls the plan names, and stops when one is missing', { skip: !findChrome() }, async () => {
+test('a screen trial checks the screen against the controls the plan names, and fails on one of another kind', { skip: !findChrome() }, async () => {
   const site = await serve(contractPage)
   const steps = [{ action: 'click', text: 'Generate' }, { action: 'expect', text: '1 post' }]
   try {
@@ -351,15 +351,41 @@ test('a screen trial checks the screen against the controls the plan names, and 
     assert.equal(r.ok, true, JSON.stringify(r.steps))
     assert.equal(r.steps[0].step, CONTRACT_STEP)
     assert.deepEqual(r.steps.map(s => s.ok), [true, true, true])
-    // A control the plan names that the screen does not have: the trial stops there, with the control as the reason.
+    assert.deepEqual(r.controls, { shown: ['Keywords', 'Size', 'Remote only', 'Generate'], missing: [] })
+    // A control the plan names that is not on this screen: reported, and owed to another trial by the gate, not a failure of this one.
     const short = await driveScreen({ chrome: findChrome(), url: site.url, steps, contract: { controls: [...controls, { label: 'Pin it', kind: 'checkbox' }], after: 0 } })
-    assert.equal(short.ok, false)
-    assert.equal(short.steps.length, 1)
-    assert.match(short.steps[0].detail, /nothing labelled "Pin it"/)
+    assert.equal(short.ok, true, JSON.stringify(short.steps))
+    assert.deepEqual(short.controls.missing, ['Pin it'])
+    assert.match(short.steps[0].note, /not on the screen during these steps: "Pin it"/)
     // A control that is there as another kind, and a list short of an option the plan says it offers.
     const wrong = await driveScreen({ chrome: findChrome(), url: site.url, steps, contract: { controls: [{ label: 'Keywords', kind: 'button' }, { label: 'Size', kind: 'list', options: ['1:1', '4:3'] }], after: 0 } })
     assert.match(wrong.steps[0].detail, /"Keywords" is a field on the screen, and the plan says a button/)
     assert.match(wrong.steps[0].detail, /the list "Size" does not offer "4:3"/)
+  } finally { await site.close() }
+})
+
+test('a control counts when the screen shows it at any moment: after the data came, and before the act that takes it away', { skip: !findChrome() }, async () => {
+  const site = await serve(`<!doctype html><html><body><p id="n"></p><div id="rows"></div>
+    <script>setTimeout(() => { n.textContent = '1 charge'; rows.innerHTML = '<button onclick="rows.textContent = \\'Refunded\\'">Refund</button>' }, 600)</script></body></html>`)
+  const contract = { controls: [{ label: 'Refund', kind: 'button' }], after: 0 }
+  try {
+    const r = await driveScreen({ chrome: findChrome(), url: site.url, steps: [{ action: 'click', text: 'Refund' }, { action: 'expect', text: 'Refunded' }], contract })
+    assert.equal(r.ok, true, JSON.stringify(r.steps))
+    assert.deepEqual(r.controls, { shown: ['Refund'], missing: [] })
+  } finally { await site.close() }
+})
+
+test('what an app shows when it opens counts though the page behind it shows it too, and an expect that proves nothing is told what did change', { skip: !findChrome() }, async () => {
+  const site = await serve(`<!doctype html><html><body><aside><p>0 notes</p></aside>
+    <button onclick="document.querySelector('aside').innerHTML = ''; host.innerHTML = '<div class=appspage-body><p>0 notes</p><button onclick=&quot;out.textContent = 1 + \\' note\\'&quot;>Add note</button><p id=out></p></div>'">Notes</button><div id="host"></div></body></html>`)
+  const open = { action: 'click', text: 'Notes' }
+  try {
+    const r = await driveScreen({ chrome: findChrome(), url: site.url, stepMs: 2_000, steps: [open, { action: 'expect', text: '0 notes' }] })
+    assert.equal(r.ok, true, JSON.stringify(r.steps))
+    // Within the open app the rule holds too.
+    const stale = await driveScreen({ chrome: findChrome(), url: site.url, stepMs: 2_000, steps: [open, { action: 'click', text: 'Add note' }, { action: 'expect', text: '0 notes' }] })
+    assert.equal(stale.ok, false)
+    assert.match(stale.steps[2].detail, /was already on the page before the step[\s\S]*What that step changed on the page: "1 note"$/)
   } finally { await site.close() }
 })
 

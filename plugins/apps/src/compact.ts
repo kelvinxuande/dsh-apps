@@ -12,6 +12,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { AGREED_NOW, NOT_AGREED } from './agree.js'
+import { readRecord, updateRecord } from './runs.js'
 
 export const name = 'dsh-apps-compact'
 export const inject = ['compaction', 'tokenMeter']
@@ -71,7 +72,11 @@ export function apply(ctx: Context, config: Config = {}): void {
         const why = due(tokenMeter.measure(agent.session, header).totalTokens, just.get(id), config)
         just.delete(id)
         // dsh's own forced reduction: the whole chat up to this step becomes one summary, whatever the window.
-        if (why && await compaction.compactIfNeeded(agent, 'context-overflow', signal)) logger?.info(`apps: chat condensed (${why === 'agreed' ? 'the plan was agreed' : why === 'install' ? 'a bundle was installed' : 'past the size limit'})`)
+        if (why && await compaction.compactIfNeeded(agent, 'context-overflow', signal)) {
+          // The rules of the build's steps went with the chat: they are given again (steps.ts).
+          if (id && (await readRecord(id))?.told?.length) await updateRecord(id, 'apps', r => { r.again = [...(r.told ?? [])] })
+          logger?.info(`apps: chat condensed (${why === 'agreed' ? 'the plan was agreed' : why === 'install' ? 'a bundle was installed' : 'past the size limit'})`)
+        }
       }
     } catch (error) {
       // A longer chat costs tokens; it is never a reason for a step to fail.

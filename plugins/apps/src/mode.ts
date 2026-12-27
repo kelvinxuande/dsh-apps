@@ -271,10 +271,10 @@ export function apply(ctx: Context, config: Config = {}): void {
         // Then what the step this result begins needs, and how much reading is left (steps.ts).
         const id = (exec.agent as { id?: string } | undefined)?.id
         const wanted = id && (exec.name.startsWith('apps_') || READERS.includes(exec.name)) ? await readRecord(id) : undefined
-        const due = id ? stepsDue(exec, result.value, wanted?.told ?? []) : []
+        const due = id ? stepsDue(exec, result.value, wanted?.told ?? [], wanted?.again) : []
         const added = [...due.map(s => loadPrompts().steps[s]), ...(wanted ? [researchNote(exec, wanted)] : [])].filter(Boolean)
         const fresh = due.filter(s => !wanted?.told?.includes(s))
-        if (id && fresh.length) await updateRecord(id, 'apps', r => { r.told = [...new Set([...(r.told ?? []), ...fresh])] })
+        if (id && (fresh.length || (due.length && wanted?.again))) await updateRecord(id, 'apps', r => { r.told = [...new Set([...(r.told ?? []), ...fresh])]; delete r.again })
         if (text !== undefined || added.length) return { kind: 'accept', content: [{ type: 'text', text: [text ?? blocks[0].text, ...added].join('\n\n') }] }
       }
     } catch { /* the long form is only longer */ }
