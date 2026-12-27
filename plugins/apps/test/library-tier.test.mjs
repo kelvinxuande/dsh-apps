@@ -3,7 +3,30 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { carryRecords, chainVerdict, commitLibrary, gitIn, libraryState, makeLibrary, resetLibrary, reuseFacts } from '../bench/library-tier.mjs'
+import { carryRecords, chainVerdict, commitLibrary, gitIn, isolateLibrary, libraryState, makeLibrary, resetLibrary, reuseFacts } from '../bench/library-tier.mjs'
+
+test('shared runs reject dirty input and isolate resets and commits from later user work', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'apps-shared-test-'))
+  await makeLibrary(root)
+  const note = join(root, 'notes.txt')
+  await writeFile(note, 'before')
+  await assert.rejects(isolateLibrary(root), /clean library/)
+  await commitLibrary(root, 'Keep the note')
+  const shared = await isolateLibrary(root)
+  t.after(shared.dispose)
+  await writeFile(join(shared.dir, 'apps', 'rejected.md'), 'failed')
+  await writeFile(note, 'edited')
+  await resetLibrary(shared.dir)
+  assert.equal(await readFile(note, 'utf8'), 'edited')
+  await writeFile(join(shared.dir, 'apps', 'accepted.md'), 'passed')
+  await commitLibrary(shared.dir, 'Accept')
+  await assert.rejects(shared.publish(), /clean library/)
+  assert.equal(await readFile(note, 'utf8'), 'edited')
+  await writeFile(note, 'before')
+  await shared.publish()
+  assert.equal(await readFile(join(root, 'apps', 'accepted.md'), 'utf8'), 'passed')
+  assert.deepEqual(await readdir(join(root, 'apps')), ['.gitkeep', 'accepted.md'])
+})
 
 test('a chain starts on an empty library in git, and the driver commits what each step left in it, node_modules aside', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apps-library-test-'))

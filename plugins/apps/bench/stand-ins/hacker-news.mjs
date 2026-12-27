@@ -59,7 +59,10 @@ const before = (d = new Date()) => new Date(Date.UTC(d.getUTCFullYear(), d.getUT
 
 /** Every thread and story: the official API's item, and its tags in the search API. */
 export function items(now = new Date()) {
-  const at = Math.floor(now.getTime() / 1000) - 600
+  const current = Math.floor(now.getTime() / 1000)
+  const at = current - 600
+  // The digest reads today's local stories. Keep the fixture in that day even just after midnight.
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000
   const old = Math.floor(before(now).getTime() / 1000)
   const thread = (id, title, kids, time) => ({ id, type: 'story', by: 'whoishiring', title, kids, time, score: 100, descendants: kids.length, tags: ['story', 'ask_hn', 'author_whoishiring'] })
   const out = [
@@ -72,8 +75,9 @@ export function items(now = new Date()) {
   JOBS.forEach((text, i) => out.push({ id: HIRING + 1 + i, type: 'comment', by: `poster${i + 1}`, parent: HIRING, time: at + i, text }))
   STORIES.forEach(([title, score, descendants], i) => {
     const kids = SAID.slice(0, Math.min(descendants, SAID.length)).map((_, k) => COMMENT + i * 10 + k)
-    out.push({ id: STORY + i, type: 'story', by: `maker${i + 1}`, title: `Show HN: ${title}`, score, descendants, kids, time: at - i * 60, url: `https://example.com/show/${i + 1}`, tags: ['story', 'show_hn', `author_maker${i + 1}`] })
-    kids.forEach((id, k) => out.push({ id, type: 'comment', by: `reader${k + 1}`, parent: STORY + i, time: at - i * 60 + k + 1, text: SAID[k] }))
+    const posted = Math.max(midnight, at - i * 60)
+    out.push({ id: STORY + i, type: 'story', by: `maker${i + 1}`, title: `Show HN: ${title}`, score, descendants, kids, time: posted, url: `https://example.com/show/${i + 1}`, tags: ['story', 'show_hn', `author_maker${i + 1}`] })
+    kids.forEach((id, k) => out.push({ id, type: 'comment', by: `reader${k + 1}`, parent: STORY + i, time: Math.min(current, posted + k + 1), text: SAID[k] }))
   })
   return out
 }

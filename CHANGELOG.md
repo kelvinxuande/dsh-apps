@@ -8,6 +8,8 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: benchmarks isolate shared libraries. The install gate checks enabled connectors and keeps the fingerprint it approved. Broken copies must have a different fingerprint and matching trial inputs. A named tool must return the expected text itself.
+
 - Library verification now checks dependent apps with broken copies, catches skipped Confluence pagination and checks Show HN comment reads, retries and saved summaries.
 
 - **dsh-apps**: app evaluation follows the connector versions used for installation. Library reuse checks each matching proof. Installation tracking reports failures and retries unsuccessful disable operations. Generated routes preserve UTF-8 across request chunks.

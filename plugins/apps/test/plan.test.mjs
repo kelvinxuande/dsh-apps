@@ -3,6 +3,7 @@
  * from the plan, and each tick read from the session's record.
  */
 import { test } from 'node:test'
+import { trialKey } from '../lib/evidence.js'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -54,7 +55,7 @@ test('the checklist has the same stages for every build, connectors before the a
   // once a trial passed and no copy of the host's failed it, the copy is the builder's to make
   const passing = { at: '1', dir: '/w/hubspot', ok: true, folder: '', kind: 'task', fingerprint: 'f0' }
   const twinItem = async trial => (await checklist(PLAN, { ...emptyRecord('s', 'apps'), cwd: '/w', trials: [trial] }, { ...facts(), folder: b => `/library/${b.role}s/${b.name}` })).find(i => /broken copy/.test(i.text))
-  assert.deepEqual([(await twinItem(passing)).text, (await twinItem(passing)).done], ['hubspot: the same trial (the same task, expect_tool and expect_text) failed on a broken copy in /library/connectors/hubspot-twin, before the install', false])
+  assert.deepEqual([(await twinItem(passing)).text, (await twinItem(passing)).done], ['hubspot: the same trial (matching inputs and settings) failed on a broken copy in /library/connectors/hubspot-twin, before the install', false])
   assert.equal((await twinItem({ ...passing, copies: { tried: 3 } })).done, false)
   assert.equal((await twinItem({ ...passing, copies: { tried: 2, caught: 'a loop stops after its first pass' } })).done, true)
   assert.equal(inLibrary[7].text, 'whatsapp (connector): reused as built, not rebuilt; installed in this Harness from /library/connectors/whatsapp')
@@ -179,7 +180,7 @@ test('a connector has two ticks of its own: a trial against its stand-in, and a 
   // every trial is in the record with the call that asked for it: what a twin was given is read from there
   const trial = (at, dir, entry, args = {}) => {
     r.tools.push({ at: `${at}a`, tool: 'apps_trial', args: { dir, task: 'list the deals', expect_tool: 'list_deals', expect_text: 'Acme', ...args } })
-    r.trials.push({ at: `${at}b`, dir, folder: '', kind: 'task', ...entry })
+    r.trials.push({ at: `${at}b`, dir, folder: '', kind: 'task', trialKey: trialKey(r.tools.at(-1).args, 'task', []), ...entry })
   }
   const NO = 'Trial FAILED\nplugin loaded: yes\nexpected text in the answer: NO'
   // a twin that fails before the bundle has passed proves nothing yet
@@ -197,7 +198,7 @@ test('a connector has two ticks of its own: a trial against its stand-in, and a 
   trial('7', '/w/hubspot-twin', { ok: false, fingerprint: 't1', why: `${NO}\nproblem: the task did not finish within 300 s` })
   trial('8', '/w/hubspot-twin', { ok: false, fingerprint: 't1', why: NO }, { expect_text: 'Globex' })
   assert.deepEqual(await ticks(), [true, false])
-  assert.match((await checklist(PLAN, r, f)).find(i => /broken copy/.test(i.text)).text, /does not count: it was not the same trial: expect_text differs/)
+  assert.match((await checklist(PLAN, r, f)).find(i => /broken copy/.test(i.text)).text, /does not count: it was not the same trial: the kind or inputs differ/)
   // the same trial, loaded, and failed on the line that checks the answer: it counts
   trial('9', '/w/hubspot-twin', { ok: false, fingerprint: 't1', why: NO })
   assert.deepEqual(await ticks(), [true, true])

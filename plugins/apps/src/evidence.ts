@@ -1,9 +1,8 @@
 /**
  * What counts as proof, read from what the host wrote and never from what an agent says.
  *
- * - A broken twin counts only when the record shows it was the same trial (the same task,
- *   expect_tool and expect_text as the passing one), run after it, and failed on a line that
- *   checks the behaviour: not on a load failure, a failed check, a timeout or a rate limit
+ * - A broken twin counts only when the record shows it was the same trial (matching full inputs),
+ *   run after it, and failed on a line that checks the behaviour: not on a load failure, a failed check, a timeout or a rate limit
  *   (twinProblem). The host's own broken copy (rerun.ts), noted on the passing trial, stands in
  *   its place. The checklist's twin item (plan.ts) and library reuse both go by it.
  * - An entry's `evidence` is held to the run record it names (verifyEvidence): the passing
@@ -16,6 +15,7 @@
  *   (droppedChecks). The install gate and the checklist both go by it, so an example the
  *   checklist ticks is one the gate takes.
  */
+import { createHash } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { appsHome } from './runtime.js'
@@ -69,38 +69,39 @@ export function droppedChecks(t: TrialEntry, trials: readonly TrialEntry[]): str
     ] : []),
     ...(ranTask(t) ? [
       ...(expect.size && !(t.expectTool && expect.has(t.expectTool)) ? [`expect_tool ${[...expect].join(' or ')}`] : []),
-      ...(textAsked && !t.expectText ? ['expect_text (a value the answer must contain)'] : []),
+      ...(textAsked && !t.expectText ? ['expect_text (a value the named tool or final answer must contain)'] : []),
     ] : []),
   ]
 }
 
-/** What a trial was asked, from the record's own `apps_trial` call: the last one for that folder that began before the trial was noted. */
-function trialCall(record: Pick<RunRecord, 'tools'>, t: Pick<TrialEntry, 'at' | 'dir'>): { task: string; expect_tool: string; expect_text: string; expect_error: string } | undefined {
-  const call = record.tools.filter(u => u.tool === 'apps_trial' && u.at <= t.at && typeof (u.args as { dir?: unknown } | undefined)?.dir === 'string' && folderName((u.args as { dir: string }).dir) === folderName(t.dir)).at(-1)
-  if (!call) return undefined
-  const a = call.args as { task?: unknown; expect_tool?: unknown; expect_text?: unknown; expect_error?: unknown }
-  const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
-  return { task: s(a.task), expect_tool: s(a.expect_tool), expect_text: s(a.expect_text), expect_error: s(a.expect_error) }
+// Compare the actual arguments, including settings and files, before the recorder
+// shortens or redacts them. Only the bundle folder itself changes for a twin.
+export function trialKey(args: object, kind: string, withBundles: TrialEntry['with'], files: Record<string, string | Uint8Array> = {}): string {
+  const inputs = Object.entries(args).filter(([name]) => name !== 'dir')
+  const encoded = JSON.stringify({ inputs: Object.fromEntries(inputs), kind, withBundles, files }, (_, value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+  })
+  return createHash('sha256').update(encoded).digest('hex')
 }
 
 /** The lines of a failed trial that say a check of the behaviour failed. */
-const ASSERTION = /expected text in (?:the tool's result or )?the answer: NO|returned a result: NO|^expected error from \S+: NO|^✗ screen:|required tools NOT offered|forbidden tools offered|✗ service/m
+const ASSERTION = /expected text in (?:the tool's result(?: or the answer)?|the answer): NO|returned a result: NO|^expected error from \S+: NO|^✗ screen:|required tools NOT offered|forbidden tools offered|✗ service/m
 /** A failure that says nothing about the behaviour. */
 const NOT_THE_BEHAVIOUR = /plugin loaded: NO|apps_check fails|did not finish|rate limit|could not run|not trialled/i
 
 /** Why a failed trial of a broken twin does not count against a passing trial, or undefined when it does. */
-export function twinProblem(record: Pick<RunRecord, 'tools'>, pass: TrialEntry, twin: TrialEntry): string | undefined {
+export function twinProblem(_record: Pick<RunRecord, 'tools'>, pass: TrialEntry, twin: TrialEntry): string | undefined {
   if (!isTwinOf(twin.dir, pass.dir)) return `its folder is not ${folderName(pass.dir)}-twin`
   if (twin.ok) return 'it passed, so the trial cannot tell a working bundle from a broken one'
   if (!twin.fingerprint) return 'it never ran (it was stopped before the trial began)'
+  if (twin.fingerprint === pass.fingerprint) return 'the twin has the same fingerprint as the passing bundle'
   if (twin.at < pass.at) return 'it ran before the passing trial, so it was not that trial that it failed'
   const why = twin.why ?? ''
   if (NOT_THE_BEHAVIOUR.test(why)) return 'it failed to load, failed a check, timed out or hit a rate limit, which says nothing about the behaviour'
   if (!ASSERTION.test(why)) return 'it did not fail on a line that checks the behaviour (expect_tool, expect_text, a screen step, the service\'s log)'
-  const asked = trialCall(record, pass), again = trialCall(record, twin)
-  if (!asked || !again) return 'the record does not show what the two trials were given'
-  const differs = (['task', 'expect_tool', 'expect_text', 'expect_error'] as const).filter(k => asked[k] !== again[k])
-  if (differs.length) return `it was not the same trial: ${differs.join(', ')} differ${differs.length === 1 ? 's' : ''} from the passing trial's`
+  if (!pass.trialKey || !twin.trialKey) return 'the record lacks complete trial inputs. Run both trials again'
+  if (pass.kind !== twin.kind || pass.trialKey !== twin.trialKey) return 'it was not the same trial: the kind or inputs differ'
   return undefined
 }
 

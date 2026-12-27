@@ -3,6 +3,7 @@
  * with no new trial, and what its remote has new. Run against real git repositories in a temp folder.
  */
 import { test } from 'node:test'
+import { trialKey, twinProblem } from '../lib/evidence.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
@@ -12,6 +13,20 @@ import { hostsIn, itemHosts, libraryFault, libraryRoot, listLibrary, reuseState,
 import { bundleFingerprint } from '../lib/fingerprint.js'
 import { installGate } from '../lib/gate.js'
 import { emptyRecord } from '../lib/runs.js'
+
+test('twin evidence binds the full trial and a distinct bundle', () => {
+  const args = { dir: './app', screen: [{ action: 'expect', text: '10 rows' }], settings: { port: 1010 } }
+  const pass = { at: '1', dir: '/app', ok: true, kind: 'app', fingerprint: 'a', trialKey: trialKey(args, 'app', []) }
+  const twin = { ...pass, at: '2', dir: '/app-twin', ok: false, fingerprint: 'b', why: '✗ screen: wrong count' }
+  const check = changes => twinProblem({ tools: [] }, pass, { ...twin, ...changes })
+  assert.equal(check({ trialKey: trialKey({ ...args, dir: './app-twin' }, 'app', []) }), undefined)
+  assert.match(check({ fingerprint: 'a' }), /same fingerprint/)
+  assert.match(check({ trialKey: undefined }), /lacks complete/)
+  for (const changed of [{ screen: [{ action: 'expect', text: '0 rows' }] }, { settings: { port: 2020 } }, { forbid_tools: ['x'] }]) {
+    assert.match(check({ trialKey: trialKey({ ...args, ...changed }, 'app', []) }), /inputs differ/)
+  }
+  assert.match(check({ trialKey: trialKey(args, 'app', [{ dir: '/connector', fingerprint: 'b' }]) }), /inputs differ/)
+})
 
 const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'apps-library-')))
@@ -38,6 +53,8 @@ function runsWith(fp, over = {}) {
       { at: '2026-12-02T08:03:00.000Z', dir: '/w/hubspot-twin', ok: false, folder: '/r/s/trials/2', kind: 'task', fingerprint: 'ffff', why: 'Trial FAILED\nexpected text in the answer: NO', ...over.twin },
     ],
   }
+  record.trials[1].with ??= record.trials[0].with
+  record.trials.forEach((t, i) => { t.trialKey = trialKey(record.tools[i].args, t.kind, t.with) })
   mkdirSync(join(runs, 's'))
   writeFileSync(join(runs, 's', 'run.json'), JSON.stringify(record))
   return runs
@@ -134,7 +151,7 @@ test('a bundle is reusable as it is only when proven on its fingerprint, on this
     [{ pass: { fingerprint: 'eeee' } }, /trial 1 of s was of another fingerprint/],
     [{ pass: { ok: false } }, /trial 1 of s did not pass/],
     [{ twin: { at: '2026-12-02T07:00:00.000Z' } }, /ran before the passing trial/],
-    [{ twinArgs: { task: 'say Acme' } }, /not the same trial: task differs/],
+    [{ twinArgs: { task: 'say Acme' } }, /not the same trial: the kind or inputs differ/],
     [{ twin: { why: 'Trial FAILED\nplugin loaded: NO' } }, /failed to load/],
     [{ twin: { ok: true } }, /it passed/],
     [{ twin: { folder: '/r/s/trials/9' } }, /no trial 2 \(the twin\)/],
@@ -158,7 +175,7 @@ test('a bundle is reusable as it is only when proven on its fingerprint, on this
 
   // the gate: a library bundle never trialled in this session installs on its entry; nothing else does
   const gate = (target, provenFn) => installGate({ tool: 'plugin_manager', args: { action: 'install_bundle', target }, cwd: root, record: emptyRecord('s', 'apps'), fingerprint: bundleFingerprint, requiredKind: async () => 'task', declaredTools: async () => [], proven: provenFn })
-  const check = async d => { const i = await libraryItem(root, d, bundleFingerprint); return Boolean(i && (await reuseState(root, i, { dshVersion: '0.2.2-rc.3', runs })).asIs) }
+  const check = async d => { const i = await libraryItem(root, d, bundleFingerprint); return i && (await reuseState(root, i, { dshVersion: '0.2.2-rc.3', runs })).asIs ? { fingerprint: i.fingerprint } : undefined }
   assert.equal((await gate(dir, check)).kind, 'allow')
   assert.equal((await gate(join(root, 'apps', 'leads'), check)).kind, 'deny', 'no entry')
   assert.equal((await gate(dir, undefined)).kind, 'deny', 'no library')

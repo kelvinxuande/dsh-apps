@@ -407,10 +407,18 @@ test('an app installs only beside the connectors its trial named in `with`, inst
   assert.equal((await gate(r, cwd, install('./word-count'))).kind, 'deny')
   assert.equal((await installGate({ tool: 'plugin_manager', args: install('./word-count'), cwd, record: r, fingerprint: bundleFingerprint, installed: async d => d === hub })).kind, 'allow')
   r.installs.push({ at: '4', action: 'install_bundle', target: './hubspot' })
-  assert.equal((await gate(r, cwd, install('./word-count'))).kind, 'allow')
+  r.installs.push({ at: '5', action: 'remove_bundle', target: './hubspot' })
+  const check = (record, installed) => installGate({
+    tool: 'plugin_manager', args: install('./word-count'), cwd, record, fingerprint: bundleFingerprint,
+    installed: async () => installed, proven: async () => ({ fingerprint: r.trials[1].fingerprint, with: r.trials[1].with }),
+  })
+  assert.equal((await check(r, false)).kind, 'deny')
+  assert.equal((await check(emptyRecord('s', 'apps'), false)).kind, 'deny')
+  assert.equal((await check(emptyRecord('s', 'apps'), true)).kind, 'allow')
+  assert.equal((await check(r, true)).kind, 'allow')
   // a later trial that leaves the connector out has not shown the app on it
   r.trials.push({ at: '5', dir, ok: true, folder: '', kind: 'task', fingerprint: await bundleFingerprint(dir) })
-  assert.equal((await gate(r, cwd, install('./word-count'))).kind, 'allow', 'the earlier trial with it still stands')
+  assert.equal((await check(r, true)).kind, 'allow', 'the earlier trial with it still stands')
   // the connector changed after the app's trial
   await writeFile(join(hub, 'index.js'), 'export const v = 2\n')
   assert.match((await gate(r, cwd, install('./word-count'))).reason, /has changed since/)

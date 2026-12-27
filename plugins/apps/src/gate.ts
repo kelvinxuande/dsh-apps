@@ -30,11 +30,10 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { declaredToolNames, isTool } from './lint.js'
 import { appsHome, dshHome, expandHome, profileDir } from './runtime.js'
-import { installs } from './continue.js'
 import type { RunRecord } from './runs.js'
 import { bundleSources } from './trial.js'
 
-export type GateDecision = { kind: 'allow' } | { kind: 'deny'; reason: string }
+export type GateDecision = { kind: 'allow'; fingerprint?: string } | { kind: 'deny'; reason: string }
 
 /** The local bundle folder an install_bundle target names, or undefined when it is not one. */
 export function localTarget(target: unknown, cwd: string): string | undefined {
@@ -469,10 +468,10 @@ export async function installGate(input: {
   requiredKind?: (dir: string) => Promise<TrialKind | undefined>
   /** The tool names the bundle declares (default: declaredToolNames of its sources). */
   declaredTools?: (dir: string) => Promise<string[]>
-  /** Whether a bundle folder is installed in the running profile, when the session's own installs do not show it (a connector from an earlier session). */
+  /** Whether a bundle folder is linked and enabled in the running profile. */
   installed?: (dir: string) => Promise<boolean>
   /** Whether a folder never trialled in this session is a library bundle that may be installed as it is (library.ts: proven, unchanged, committed). */
-  proven?: (dir: string) => Promise<boolean>
+  proven?: (dir: string) => Promise<{ fingerprint: string; with?: RunRecord['trials'][number]['with'] } | undefined>
   /** Whether the bundle calls the Harness's own model (default: usesModel of its sources). */
   usesModel?: (dir: string) => Promise<boolean>
   /** The verifier is on (the mode row's `verifier: connectors`): a connector of the plan needs a passing verifier run. */
@@ -507,9 +506,23 @@ export async function installGate(input: {
   const record = input.record
   if (awaitsAgreement(record.plan)) return { kind: 'deny', reason: `Install refused: ${AWAITING_AGREEMENT}.` }
   const trials = record.trials.filter(t => resolve(t.dir) === dir)
-  // Reuse: a library bundle this session never trialled goes in on the trial its committed entry
-  // names. Once the session trials it, it is held to that trial like any other folder.
-  if (!trials.length && (await input.proven?.(dir).catch(() => false))) return { kind: 'allow' }
+  // Both fresh trials and library proofs require the tested connectors in the current profile.
+  async function checkConnectors(connectors: RunRecord['trials'][number]['with']): Promise<GateDecision | undefined> {
+    for (const w of connectors ?? []) {
+      if ((await input.fingerprint(w.dir)) !== w.fingerprint) return { kind: 'deny', reason: `Install refused: ${dir} passed apps_trial beside ${w.dir} (\`with\`), and that bundle has changed since. The trial showed the two working together as they were then. Trial ${w.dir} again if it needs it, install it, then run apps_trial on ${dir} with it in \`with\` and install.` }
+      if (!(await input.installed?.(w.dir).catch(() => false))) return { kind: 'deny', reason: `Install refused: ${dir} passed apps_trial beside ${w.dir} (\`with\`), which is not installed. An app goes in after the connectors it uses: install ${w.dir} first (plugin_manager install_bundle, target = that folder's path), then install ${dir}.` }
+    }
+    return undefined
+  }
+  if (!trials.length) {
+    const proof = await input.proven?.(dir).catch(() => undefined)
+    if (proof) {
+      const dependencyFailure = await checkConnectors(proof.with)
+      if (dependencyFailure) return dependencyFailure
+      if (await input.fingerprint(dir) !== proof.fingerprint) return { kind: 'deny', reason: 'The bundle changed while checking its library evidence. Run apps_trial again.' }
+      return { kind: 'allow', fingerprint: proof.fingerprint }
+    }
+  }
   const current = await input.fingerprint(dir)
   const unhashed = fingerprintProblem(current)
   if (unhashed) return { kind: 'deny', reason: `Install refused: ${dir} cannot be tied to a trial, because it has no fingerprint: ${unhashed}. Fix that, run apps_trial on it, then install it.` }
@@ -553,16 +566,10 @@ export async function installGate(input: {
       // In a bundle with several tools, one tool's answer check does not stand in for another's.
       const unread = declared.filter(n => textAsked.some(t => t.expectTool && isTool(t.expectTool, n))
         && !noted.some(t => t.expectText && (t.toolsReturned ?? []).some(s => isTool(s, n))))
-      if (unread.length) return { kind: 'deny', reason: `Install refused: ${dir} passed apps_trial only after the trial stopped checking expect_text (a value the answer must contain) for ${unread.join(', ')}, which earlier trials of it checked. Run apps_trial with expect_text set to a value ${unread.length === 1 ? 'that tool returns' : 'those tools return'}, fix the bundle until it passes, then install. If the user's request really does not need that, say so to the user instead of installing.` }
+      if (unread.length) return { kind: 'deny', reason: `Install refused: ${dir} passed apps_trial only after the trial stopped checking expect_text (a value the tool must return) for ${unread.join(', ')}, which earlier trials of it checked. Run apps_trial with expect_text set to a value ${unread.length === 1 ? 'that tool returns' : 'those tools return'}, fix the bundle until it passes, then install. If the user's request really does not need that, say so to the user instead of installing.` }
     }
-    // An app is installed on the connectors it was trialled with: each folder the passing trial
-    // named in `with` must be as it was then, and installed.
-    const proved = selected
-    for (const w of proved.with ?? []) {
-      if ((await input.fingerprint(w.dir)) !== w.fingerprint) return { kind: 'deny', reason: `Install refused: ${dir} passed apps_trial beside ${w.dir} (\`with\`), and that bundle has changed since. The trial showed the two working together as they were then. Trial ${w.dir} again if it needs it, install it, then run apps_trial on ${dir} with it in \`with\` and install.` }
-      const here = record.installs.some(i => i.action === 'install_bundle' && !i.isError && Boolean(i.target) && installs(i.target, w.dir, record.cwd))
-      if (!here && !(await input.installed?.(w.dir).catch(() => false))) return { kind: 'deny', reason: `Install refused: ${dir} passed apps_trial beside ${w.dir} (\`with\`), which is not installed. An app goes in after the connectors it uses: install ${w.dir} first (plugin_manager install_bundle, target = that folder's path), then install ${dir}.` }
-    }
+    const dependencyFailure = await checkConnectors(selected.with)
+    if (dependencyFailure) return dependencyFailure
     // A bundle whose result the Harness's model writes goes in only once a passing trial ran with
     // no settings: the one kind of trial in which its own call to the model runs.
     if (!matching.some(plainTrial) && await (input.usesModel ?? (async d => usesModel(await bundleSources(d))))(dir)) return { kind: 'deny', reason: `Install refused: ${dir} calls the Harness's own model (the llm service), and every passing trial of it as it is now was given \`settings\` (${[...new Set(passing.flatMap(t => t.settings ?? []))].join(', ')}). A canned answer or a stand-in skips the code that sends the input to the model and reads its reply, and that code is the app. Run apps_trial once with no \`settings\`, on a real sample (a photograph, a recording: not one drawn by code), expecting only what your code guarantees whatever the model says (a count is shown, the file is written), and fix what it reports. If no model in this Harness takes the input, do not install: tell the user which model is needed.` }
@@ -601,7 +608,7 @@ export async function installGate(input: {
         if (need === 'app' && unseen.length) return { kind: 'deny', reason: `Install refused: the screen the user agreed to has ${unseen.map(l => `"${l}"`).join(', ')}, and no trial of ${dir} as it is now has shown ${unseen.length === 1 ? 'it' : 'them'}. Run apps_trial kind "app" on an example in which ${unseen.length === 1 ? 'it is' : 'they are'} on the screen (a row's button needs a row, a retry needs a failure), and add ${unseen.length === 1 ? 'the control' : 'the controls'} if the screen lacks ${unseen.length === 1 ? 'it' : 'them'}.` }
       }
     }
-    return { kind: 'allow' }
+    return { kind: 'allow', fingerprint: current }
   }
   if (passing.length) {
     const lost = dropped(passing.at(-1)!)

@@ -79,7 +79,7 @@ import { LOCAL_ONLY_RULES, REGISTRY_HOSTS } from './integration/netblock.mjs'
 const localOnlyTask = task => task.suite === 'integration'
 import { runTrial } from '../lib/trial.js'
 import { checkScreen } from './app-check.mjs'
-import { carryRecords, chainVerdict, commitLibrary, gitIn, libraryState, makeLibrary, resetLibrary, reuseFacts } from './library-tier.mjs'
+import { carryRecords, chainVerdict, commitLibrary, gitIn, isolateLibrary, libraryState, makeLibrary, resetLibrary, reuseFacts } from './library-tier.mjs'
 import { listLibrary, reuseState } from '../lib/library.js'
 import { bundleFingerprint } from '../lib/fingerprint.js'
 import { checkUnits } from './tool-genesis/check.mjs'
@@ -808,7 +808,8 @@ async function runTask(task, mode, rep, chain) {
   if (r.firstAttempt) await writeFile(`${at}.json`, `${JSON.stringify({ ...r, firstAttempt: { error: r.firstAttempt.error, minutes: r.firstAttempt.totalMinutes, tokens: r.firstAttempt.tokens?.total } }, null, 2)}\n`)
   return r
 }
-async function runOnLibrary(task, mode, rep) {
+async function runOnLibrary(task, mode, rep, sharedLibrary) {
+  const libraryArg = sharedLibrary.dir
   const head = await gitIn(libraryArg, ['rev-parse', '--short=12', 'HEAD'])
   const r = await runTask(task, mode, rep, { library: libraryArg, carryFrom })
   const records = join(out, `${task.id}-${mode}-${rep}`, 'runrecord')
@@ -819,6 +820,7 @@ async function runOnLibrary(task, mode, rep) {
   r.library = { ...reuseFacts(own, libraryArg), commit: head.code ? 'no commit' : head.out }
   if (r.pass) {
     const committed = await commitLibrary(libraryArg, `${task.id}: what Apps Agent built and the check accepted`)
+    if (committed) await sharedLibrary.publish()
     r.library.committed = committed?.files.length ?? 0
   } else {
     await resetLibrary(libraryArg)
@@ -830,12 +832,17 @@ async function runOnLibrary(task, mode, rep) {
 }
 
 let next = 0
-await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, async () => {
-  while (next < jobs.length && !budgetStop) {
-    const [t, m, r] = jobs[next++]
-    record(t.steps ? await runChain(t, m, r) : libraryArg ? await runOnLibrary(t, m, r) : [await runTask(t, m, r)])
-  }
-}))
+const sharedLibrary = libraryArg ? await isolateLibrary(libraryArg) : undefined
+try {
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, async () => {
+    while (next < jobs.length && !budgetStop) {
+      const [t, m, r] = jobs[next++]
+      record(t.steps ? await runChain(t, m, r) : libraryArg ? await runOnLibrary(t, m, r, sharedLibrary) : [await runTask(t, m, r)])
+    }
+  }))
+} finally {
+  await sharedLibrary?.dispose()
+}
 // A budget cap refuses every call on the key, so the jobs left would all error without reaching the
 // model: they are not started, and the report says which never ran rather than counting them as runs.
 const notRun = jobs.slice(next).map(([t, m, r]) => `${t.id} × ${m} #${r}`)

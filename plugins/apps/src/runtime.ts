@@ -26,14 +26,16 @@ export function appsHome(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /**
- * Whether a bundle folder is installed in a profile: the profile's node_modules holds a package
+ * Whether a bundle is enabled in the profile and node_modules holds a package
  * of the folder's name that resolves to the folder (a `link:` install, which is what a local
  * folder gets).
  */
 export async function installedInProfile(dir: string, profile: string): Promise<boolean> {
   try {
     const name = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).name
-    return typeof name === 'string' && Boolean(name) && realpathSync(join(profile, 'node_modules', name)) === realpathSync(dir)
+    const selection = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8')).dsh?.profile?.bundles
+    return typeof name === 'string' && Boolean(name) && Array.isArray(selection) && selection.includes(name)
+      && realpathSync(join(profile, 'node_modules', name)) === realpathSync(dir)
   } catch {
     return false
   }

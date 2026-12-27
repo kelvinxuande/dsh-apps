@@ -47,7 +47,7 @@ import { blameLine, blameOf, StandInMemory, type Blame } from './blame.js'
 import { AGREED_NOW, askAgreement, notAgreed, type Questions } from './agree.js'
 import { loadIndex, lookup } from './integrations.js'
 import { playbookEntryProblems } from './playbook.js'
-import { trialNumber, verifyEvidence, writeReceipt } from './evidence.js'
+import { trialKey, trialNumber, verifyEvidence, writeReceipt } from './evidence.js'
 import { lookPrompt, lookText, parseFindings, LOOK_SYSTEM, type Look } from './look.js'
 import { checkFault, ensureWritten as ensureJourneys, writeAhead, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorText, journeyed, journeyShown, pastOf, setupsText, rewriteJourney, runJourneys, saveWritten, settingsKey, type Journey, type JourneyRun } from './evaluator.js'
 import { runWritten, specRun, verifierDir, verifierPassed, verifierText, verifierTrial, VERIFIER_KEY, VERIFIER_URL, type Ask, type Spec, type SpecRun } from './verifier.js'
@@ -171,7 +171,7 @@ export function trialText(r: TrialResult): string {
     const called = r.toolsCalled.includes(r.expectTool)
     lines.push(`expected tool ${r.expectTool} returned a result: ${r.expectToolCalled ? 'yes' : called ? 'NO (every call of it failed; see the errors below)' : 'NO (the model answered without it)'}`)
   }
-  if (r.expectTextFound !== undefined) lines.push(`expected text in the tool's result or the answer: ${r.expectTextFound ? 'yes' : 'NO'}`)
+  if (r.expectTextFound !== undefined) lines.push(`expected text in ${r.expectTool ? "the tool's result" : 'the answer'}: ${r.expectTextFound ? 'yes' : 'NO'}`)
   if (r.toolsCalled.length) lines.push(`tools called: ${r.toolsCalled.join(', ')}`)
   for (const e of r.toolErrors ?? []) lines.push(`✗ call of ${e.tool} failed (${e.code}): ${e.message}`)
   if (r.bundleTools.length) lines.push(`bundle tools the model saw: ${r.bundleTools.join(', ')}`)
@@ -819,7 +819,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       dir: { type: 'string', required: true, description: 'The bundle directory; relative paths resolve from the working directory.' },
       task: { type: 'string', description: 'For kind "task": what to ask the trial agent, phrased so that it must use the new tool, e.g. "Count the words in: the quick brown fox". For kind "mode" or "app", optional: a task to run in a session in the mode, for a bundle that also defines tools (expect_tool and expect_text then apply).' },
       expect_tool: { type: 'string', description: 'Tool the task must make the model call; the trial fails if it is not called.' },
-      expect_text: { type: 'string', description: 'Text that what `expect_tool` returned (any tool\'s, with no `expect_tool`) or the final answer must contain (case-insensitive): the value the tool returns, as it returns it. A value under four characters ("3", "NO") counts only as a word of its own, so prefer a longer value only the real behaviour gives.' },
+      expect_text: { type: 'string', description: 'Text the named tool must return, or text the final answer must contain when no tool is named (case-insensitive): the value the tool returns, as it returns it. A value under four characters ("3", "NO") counts only as a word of its own, so prefer a longer value only the real behaviour gives.' },
       expect_error: { type: 'string', description: 'For a trial of a refusal (a wrong key, a thing that is not there): text the error of `expect_tool` must contain. The trial then passes when a call of that tool fails saying so, and the words of the answer are not judged. Give it in place of `expect_text`, with a task that makes the model call the tool. Every tool still needs a trial of its own in which it returns.' },
       kind: { type: 'string', enum: ['task', 'mode', 'app', 'boot'], description: '"task" (default) runs the task headlessly; "mode" opens a session in the bundle\'s new agent mode; "app" does what "mode" does when the bundle adds a mode, then uses the screen in a browser as `screen` says; "boot" only checks that a bundle with no tools and no screen a user acts on loads.' },
       profile: { type: 'string', enum: ['headless', 'web'], description: 'For kind "task": "web" runs the task in a full web profile instead of headless (default). Use it when the plugin needs a service headless lacks: credentials, schedule, webServer (a webhook route), fileUploads.' },
@@ -883,7 +883,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const n = trialChecks({ ...(args.expect_text || refusal ? { expect_text: args.expect_text || refusal } : {}), ...(kind === 'app' ? { screen: args.screen ?? [] } : {}) }, examples)
         if (cited.length > n && n > 0) throw new Error(`this trial is given ${cited.length} examples to show (${cited.join(', ')}) and checks ${n === 1 ? 'one thing' : `${n} things`} (expect_text, each "expect" step on the screen, the service's log for an example with \`sent\`). Each example needs a check of its own result: cite fewer here, or add the checks. Examples that need different settings (a wrong credential) need a trial of their own`)
         const checks = Boolean(args.expect_text?.trim() || refusal) || (kind === 'app' && (args.screen ?? []).some(s => s.action === 'expect'))
-        if (!checks) throw new Error('a trial that shows an acceptance example must check its result: give `expect_text` (a value the answer must contain), `expect_error` (what a refused call says), or for kind "app" `screen` steps that end with an "expect"')
+        if (!checks) throw new Error('a trial that shows an acceptance example must check its result: give `expect_text` (a value the named tool or final answer must contain), `expect_error` (what a refused call says), or for kind "app" `screen` steps that end with an "expect"')
       }
       // A trial of a bundle that fails its checks is wasted: check first, and stop on failure.
       const checked = await checkBundle(dir, { dshVersion: dshVersion(), signal: exec.signal })
@@ -1232,6 +1232,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         evidenceDir: entry ? join(entry.dir, String(entry.n)) : undefined, signal: exec.signal,
         ...(running ? { sourceProfileDir: running } : {}),
       }
+      const key = trialKey(args, kind, beside, workFiles)
       const result = await runTrial(asked)
       if (result.shots?.length && await blind()) result.blind = true
       if (asTask) result.hints = [...(result.hints ?? []), 'this trial was given a task and no `screen`, so it ran as kind "task": it counts for the examples it names, and shows nothing of the screen. The app\'s screen needs a trial of kind "app" with `screen` steps.']
@@ -1291,7 +1292,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       const toolsReturned = refusal ? [] : (result.toolsSucceeded ?? []).filter(t => result.bundleTools.includes(t) || t.startsWith('mcp__'))
       // A mode trial given a task ran it in the mode, so its tool results count as a task trial's do.
       const ranTask = kind === 'task' || ((kind === 'mode' || kind === 'app') && Boolean(args.task?.trim()))
-      const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok && unchanged, folder: result.evidence ?? '', kind, fingerprint, ...(result.blame && result.blame.by !== 'app' ? { blame: result.blame.by } : {}), ...bar, ...(result.controls ? { controls: result.controls.shown } : {}), ...(beside.length ? { with: beside } : {}), ...(cited.length ? { examples: cited } : {}), ...(ranTask ? { toolsReturned } : {}), ...(settings && Object.keys(settings).length ? { settings: Object.keys(settings) } : {}), ...(realNames.length ? { real: realNames } : {}), ...(limit ? { limit: limit.result } : {}), ...(copies ? { copies: { tried: copies.tried, ...(copies.caught ? { caught: copies.caught } : {}) } } : {}), ...(why ? { why } : {}) }
+      const noted: TrialEntry = { at: new Date().toISOString(), dir, ok: result.ok && unchanged, trialKey: key, folder: result.evidence ?? '', kind, fingerprint, ...(result.blame && result.blame.by !== 'app' ? { blame: result.blame.by } : {}), ...bar, ...(result.controls ? { controls: result.controls.shown } : {}), ...(beside.length ? { with: beside } : {}), ...(cited.length ? { examples: cited } : {}), ...(ranTask ? { toolsReturned } : {}), ...(settings && Object.keys(settings).length ? { settings: Object.keys(settings) } : {}), ...(realNames.length ? { real: realNames } : {}), ...(limit ? { limit: limit.result } : {}), ...(copies ? { copies: { tried: copies.tried, ...(copies.caught ? { caught: copies.caught } : {}) } } : {}), ...(why ? { why } : {}) }
       await addTrial(exec, noted)
       // A passing trial leaves a receipt under the bundle's fingerprint, outside the session's own folder (evidence.ts).
       if (noted.ok && sid) await writeReceipt(fingerprint, { session: sid, ...(result.passes ? { passes: result.passes } : {}), ...(trialNumber(noted) !== undefined ? { trial: trialNumber(noted)! } : {}), at: noted.at, ...(dshVersion() ? { dsh: dshVersion()! } : {}), kind, ...(args.task?.trim() ? { task: args.task.trim() } : {}), ...(args.expect_tool ? { expectTool: args.expect_tool } : {}), ...(args.expect_text?.trim() ? { expectText: args.expect_text.trim() } : {}), ...(args.require_tools?.length ? { requireTools: args.require_tools } : {}), ...(args.forbid_tools?.length ? { forbidTools: args.forbid_tools } : {}), ...(cited.length ? { examples: cited } : {}), ...(noted.settings ? { settings: noted.settings } : {}), ...(realNames.length ? { real: realNames } : {}), ...(beside.length ? { with: beside } : {}), ...(ranTask ? { toolsReturned } : {}) })

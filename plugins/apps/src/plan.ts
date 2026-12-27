@@ -505,7 +505,7 @@ export async function checklist(plan: Plan, record: RunRecord, facts: PlanFacts)
       const twin = twins.some(t => passes.some(p => !twinProblem(record, p, t)))
       // The last twin's shortcoming, said once a twin was tried: an agent is otherwise left guessing why the item stays open.
       const short = !twin && passes.length && twins.length ? twinProblem(record, passes.filter(p => p.at <= twins.at(-1)!.at).at(-1) ?? passes[0]!, twins.at(-1)!) : undefined
-      items.push({ phase, text: passes.length && !own ? `${b.name}: the same trial (the same task, expect_tool and expect_text) failed on a broken copy in ${facts.folder ? where.replace(/[^\\/]+$/, twinName(b.name)) : `./${twinName(b.name)}`}, before the install${short ? `. The last trial of the copy does not count: ${short}` : ''}` : `${b.name}: a trial of it was shown to fail on a broken copy. The host makes the copies itself when a trial against the stand-in passes: nothing to do unless its result says none failed`, done: own || twin })
+      items.push({ phase, text: passes.length && !own ? `${b.name}: the same trial (matching inputs and settings) failed on a broken copy in ${facts.folder ? where.replace(/[^\\/]+$/, twinName(b.name)) : `./${twinName(b.name)}`}, before the install${short ? `. The last trial of the copy does not count: ${short}` : ''}` : `${b.name}: a trial of it was shown to fail on a broken copy. The host makes the copies itself when a trial against the stand-in passes: nothing to do unless its result says none failed`, done: own || twin })
     }
     // A screen is looked at, not only driven: the trial's pictures, read after the trial that took them.
     if (b.role === 'app' && passed && !facts.blind) {

@@ -69,7 +69,7 @@ test('a trial is judged on what happened: load failures, the expected tool, the 
   assert.equal(j.loaded, false, 'the plugin did not load')
   assert.equal(j.completed, true)
   assert.equal(j.expectToolCalled, false, 'the model answered by reading the source, not by calling the tool')
-  assert.equal(j.expectTextFound, true)
+  assert.equal(j.expectTextFound, false)
   const good = judgeRun(events.replace('"read"', '"secret_word"'), '', { tool: 'secret_word' })
   assert.equal(good.loaded && good.completed && good.expectToolCalled, true)
 })
@@ -83,7 +83,7 @@ test('a tool counts as called only when a call of it returned', () => {
     { type: 'final', reason: { kind: 'completed' }, text: 'There are 9 days between them.' },
   ].map(e => JSON.stringify(e)).join('\n')
   const j = judgeRun(events, '', { tool: 'days_between_dates', text: '9 days' })
-  assert.equal(j.expectTextFound, true, 'the model knew the answer')
+  assert.equal(j.expectTextFound, false, 'the answer cannot replace a tool result')
   assert.equal(j.expectToolCalled, false, 'but the tool never returned one')
   assert.deepEqual(j.toolsSucceeded, [])
   assert.deepEqual(j.toolErrors.map(e => e.code), ['INVALID_TOOL_OUTPUT', 'INVALID_ARGS'])
@@ -432,18 +432,20 @@ test('a trial knows when its dsh has no model it can use: none set, or no key it
 
 // The expected text is what the bundle decides: a tool that returned it passes, however the model
 // worded its answer, and an answer that holds it still counts when the tool's result put it another way.
-test('expected text is looked for in the tool\'s result first, then in the answer', async () => {
+test('expected text is checked in the named tool result or the final answer when no tool is named', async () => {
   const { judgeRun, textFound } = await import('../lib/trial.js')
   const ev = o => JSON.stringify(o)
   const run = (result, text) => [ev({ type: 'tool_call', callId: 'a', tool: 'total_stock' }), ev({ type: 'tool_result', callId: 'a', status: 'completed', result }), ev({ type: 'final', reason: { kind: 'completed' }, text })].join('\n')
   assert.equal(judgeRun(run('{"total":"1,482 units"}', 'There are about fifteen hundred.'), '', { tool: 'total_stock', text: '1,482 units' }).expectTextFound, true)
-  assert.equal(judgeRun(run('{"total":1482}', 'The total is 1,482 units.'), '', { tool: 'total_stock', text: '1,482 units' }).expectTextFound, true)
+  assert.equal(judgeRun(run('{"total":1482}', 'The total is 1,482 units.'), '', { tool: 'total_stock', text: '1,482 units' }).expectTextFound, false)
+  assert.equal(judgeRun(run('50 issues', 'I did not find 137 issues.'), '', { tool: 'total_stock', text: '137 issues' }).expectTextFound, false)
+  assert.equal(judgeRun(run('50 issues', 'There are 137 issues.'), '', { text: '137 issues' }).expectTextFound, true)
   assert.equal(judgeRun(run('{"total":1400}', 'About 1,400.'), '', { tool: 'total_stock', text: '1,482 units' }).expectTextFound, false)
   // Only the named tool's result counts, when one is named.
   assert.equal(textFound('', [{ tool: 'other', result: '1,482 units' }], 'total_stock', '1,482 units'), false)
-  assert.equal(textFound('', [{ tool: 'other', result: '1,482 units' }], undefined, '1,482 units'), true)
+  assert.equal(textFound('', [{ tool: 'other', result: '1,482 units' }], undefined, '1,482 units'), false)
   // What dsh's own log holds of a result backs a pass found there.
   const facts = sessionFacts(Buffer.from([{ type: 'tool/call', data: { callId: 'c1', name: 'total_stock' } }, { type: 'tool/result', data: { message: { toolCallId: 'c1', content: [{ type: 'text', text: '{"total":"1,482 units"}' }] } } }].map(ev).join('\n')), false)
   assert.deepEqual(facts.results, [{ tool: 'total_stock', result: '{"total":"1,482 units"}' }])
-  assert.deepEqual(unbackedClaims({ toolsSucceeded: ['total_stock'], finals: 1, expectTextFound: true }, facts, '1,482 units'), [])
+  assert.deepEqual(unbackedClaims({ toolsSucceeded: ['total_stock'], finals: 1, expectTextFound: true }, facts, '1,482 units', 'total_stock'), [])
 })

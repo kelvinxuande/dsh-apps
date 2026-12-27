@@ -39,7 +39,7 @@ export interface TrialOptions {
   task: string
   /** Tool the task should make the model call; the trial fails when it is not called. */
   expectTool?: string
-  /** Text the final answer should contain (case-insensitive). */
+  /** Text the named tool should return, or the final answer should contain when no tool is named (case-insensitive). */
   expectText?: string
   /** For a trial of a refusal: a call of expectTool must fail with an error that holds this text. No call of it need return. */
   expectError?: string
@@ -384,12 +384,10 @@ export function judgeRun(eventsText: string, stderr: string, expect: { tool?: st
 }
 
 /**
- * Whether a run shows the expected text: in what the expected tool returned (any tool's, when none is
- * named), or in the model's answer. The tool's result comes first: it is what the bundle decides,
- * where the answer is the model's wording of it, which may put the same value another way.
+ * A named tool must return the text itself. With no tool named, judge the final answer.
  */
 export function textFound(answer: string | undefined, results: readonly { tool: string; result: string }[], tool: string | undefined, text: string): boolean {
-  return results.some(r => (!tool || isTool(r.tool, tool)) && holdsText(r.result, text)) || holdsText(answer ?? '', text)
+  return tool ? results.some(r => isTool(r.tool, tool) && holdsText(r.result, text)) : holdsText(answer ?? '', text)
 }
 
 /** Every session log under the trial home: a run repeated after a rate limit leaves one per run. */
@@ -488,12 +486,12 @@ export function factsOf(events: readonly SessionEvent[]): SessionFacts {
  * A plugin runs inside dsh and could write the log too;
  * this stops the easy route, not every one.
  */
-export function unbackedClaims(judged: { toolsSucceeded: string[]; finals: number; expectTextFound?: boolean }, facts: Pick<SessionFacts, 'toolsReturned' | 'texts' | 'results'> | undefined, expectText?: string): string[] {
+export function unbackedClaims(judged: { toolsSucceeded: string[]; finals: number; expectTextFound?: boolean }, facts: Pick<SessionFacts, 'toolsReturned' | 'texts' | 'results'> | undefined, expectText?: string, expectTool?: string): string[] {
   const out: string[] = []
   if (judged.finals > 1) out.push(`${judged.finals} final events, where a run has one`)
   if (!facts) return out
   for (const t of judged.toolsSucceeded) if (!facts.toolsReturned.includes(t)) out.push(`a result of ${t}`)
-  if (expectText && judged.expectTextFound && ![...facts.texts, ...facts.results.map(r => r.result)].some(t => holdsText(t, expectText))) out.push('the expected text')
+  if (expectText && judged.expectTextFound && !(expectTool ? textFound(undefined, facts.results, expectTool, expectText) : facts.texts.some(t => holdsText(t, expectText)))) out.push('the expected text')
   return out
 }
 const UNBACKED = (claims: string[]) => `the trial's output reports ${claims.join(', ')}, which dsh's own session log of the run does not hold. A plugin must not print lines that look like dsh's events (JSON with a "type") to stdout or stderr: log plain text instead. The trial counts only what dsh recorded.`
@@ -743,7 +741,7 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
     const header = log ? readRequestHeader(log.bytes, log.compressed) : { tools: [] as ToolSchema[] }
     // Every log counts: the run that passed may not be the first (a rate limit repeats the run in a
     // new session). No log at all, with tool results claimed, is as unbacked as a log without them.
-    const unbacked = unbackedClaims(judged, log ? joinFacts(logs.map(l => sessionFacts(l.bytes, l.compressed))) : (judged.toolsSucceeded.length ? { toolsReturned: [], texts: [], results: [] } : undefined), options.expectText)
+    const unbacked = unbackedClaims(judged, log ? joinFacts(logs.map(l => sessionFacts(l.bytes, l.compressed))) : (judged.toolsSucceeded.length ? { toolsReturned: [], texts: [], results: [] } : undefined), options.expectText, options.expectTool)
     const declared = declaredToolNames(await bundleSources(dir))
     const baseline = options.baselineTools ? new Set(options.baselineTools) : undefined
     const bundleTools = header.tools.filter(t => (baseline ? !baseline.has(t.name) : declared.includes(t.name)))

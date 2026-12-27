@@ -11,7 +11,8 @@
 // installs what it reuses, which is the path being measured.
 
 import { execFile } from 'node:child_process'
-import { mkdir, writeFile, readdir, rm, cp } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile, readdir, rm, cp, realpath } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 
 const GIT_USER = ['-c', 'user.name=dsh bench', '-c', 'user.email=bench@localhost', '-c', 'commit.gpgsign=false']
@@ -23,6 +24,60 @@ export const gitIn = (root, args) => new Promise(done => {
   execFile('git', ['-C', root, ...GIT_USER, ...args], { timeout: 60_000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout, stderr) =>
     done({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, out: `${stdout}${stderr}`.trim() }))
 })
+
+async function checkedGit(root, args) {
+  const result = await gitIn(root, args)
+  if (result.code) throw new Error(`git ${args[0]} in the library: ${result.out}`)
+  return result.out
+}
+
+async function cleanHead(root) {
+  const head = await checkedGit(root, ['rev-parse', '--verify', 'HEAD'])
+  if (await checkedGit(root, ['status', '--porcelain', '--untracked-files=all'])) {
+    throw new Error('The benchmark needs a clean library checkout. Save tracked and untracked work first.')
+  }
+  return head
+}
+
+// Only the private checkout is ever reset or staged. Publish a passing commit by
+// fast-forwarding the original, once its starting revision and cleanliness still match.
+export async function isolateLibrary(root) {
+  let head = await cleanHead(root)
+  const parent = await realpath(await mkdtemp(join(tmpdir(), 'apps-shared-library-')))
+  const dir = join(parent, 'library')
+  const dispose = () => rm(parent, { recursive: true, force: true })
+  try {
+    await checkedGit(parent, ['clone', '--quiet', '--no-local', '--', root, dir])
+    if (await cleanHead(dir) !== head) throw new Error('Library changed during checkout')
+    // Git excludes installed dependencies. Copy only those of tracked bundles.
+    const bundles = (await checkedGit(dir, ['ls-files', '--', '*/**/package.json'])).split('\n')
+    for (const file of bundles) {
+      const parts = file.split('/')
+      if (parts.length !== 3 || !SHELVES.includes(parts[0])) continue
+      const modules = join(parts[0], parts[1], 'node_modules')
+      const source = join(root, modules)
+      if (await realpath(source).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+      })) {
+        await cp(source, join(dir, modules), { recursive: true, verbatimSymlinks: true })
+      }
+    }
+    return {
+      dir, dispose,
+      async publish() {
+        const next = await cleanHead(dir)
+        if (next === head) return
+        await checkedGit(root, ['fetch', '--no-tags', '--no-write-fetch-head', dir, next])
+        if (await cleanHead(root) !== head) throw new Error('Library HEAD changed during the benchmark')
+        await checkedGit(root, ['merge', '--ff-only', '--no-overwrite-ignore', next])
+        head = next
+      },
+    }
+  } catch (error) {
+    await dispose()
+    throw error
+  }
+}
 
 /** An empty library: a git repository with one shelf per role, as a user's new library starts. */
 export async function makeLibrary(root) {
@@ -41,12 +96,12 @@ export async function makeLibrary(root) {
 
 /** What the user does between two requests: commit what the build left in the library. Undefined when nothing changed. */
 export async function commitLibrary(root, message) {
-  await gitIn(root, ['add', '-A'])
-  const staged = await gitIn(root, ['diff', '--cached', '--name-only'])
-  if (!staged.out) return undefined
+  await checkedGit(root, ['add', '-A'])
+  const staged = await checkedGit(root, ['diff', '--cached', '--name-only'])
+  if (!staged) return undefined
   const c = await gitIn(root, ['commit', '-q', '-m', message])
   if (c.code) throw new Error(`git commit in the library: ${c.out}`)
-  return { files: staged.out.split('\n').filter(Boolean) }
+  return { files: staged.split('\n').filter(Boolean) }
 }
 
 /**

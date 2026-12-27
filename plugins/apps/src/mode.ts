@@ -254,7 +254,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       proven: async dir => {
         const root = libraryRoot(config.library)
         const item = await libraryItem(root, dir, bundleFingerprint)
-        return Boolean(root && item && (await reuseState(root, item, { dshVersion: dshVersion() })).asIs)
+        if (!root || !item) return undefined
+        const reuse = await reuseState(root, item, { dshVersion: dshVersion() })
+        return reuse.asIs ? { fingerprint: item.fingerprint, with: reuse.with } : undefined
       },
     // A gate that cannot decide refuses: an error here must not let an untried bundle in.
     }).catch((error: unknown) => ({ kind: 'deny' as const, reason: `Install refused: Apps Agent's install gate could not check this install (${error instanceof Error ? error.message : String(error)}). Nothing was installed. Check the target is a bundle folder with a valid package.json, and try again.` }))
@@ -264,7 +266,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (id) letIn.set(id, (letIn.get(id) ?? new Set()).add(realPath(dir)))
       // What the gate allowed is held with its fingerprint until the call ends; it is noted only if it went in (installed.ts).
       const name = packageName(dir)
-      if (name && typeof call === 'string') allowedInstalls.set(call, { dir: realPath(dir), name, fingerprint: await bundleFingerprint(dir) })
+      if (name && decision.fingerprint && typeof call === 'string') allowedInstalls.set(call, { dir: realPath(dir), name, fingerprint: decision.fingerprint })
     }
     return next()
   })

@@ -87,6 +87,21 @@ test('the Hacker News stand-in answers the official API: this month\'s thread, i
   } finally { await s.close() }
 })
 
+test('the Show HN stories and their comments are available from local midnight', () => {
+  const now = new Date(2026, 11, 28, 0, 0, 1)
+  const midnight = new Date(2026, 11, 28).getTime() / 1000
+  const items = new Map(hn.items(now).map(item => [item.id, item]))
+  const stories = [...items.values()].filter(item => item.tags?.includes('show_hn'))
+  assert.equal(stories.length, 25)
+  for (const story of stories) {
+    assert.ok(story.time >= midnight && story.time <= now.getTime() / 1000)
+    for (const id of story.kids) {
+      const comment = items.get(id)
+      assert.ok(comment.time >= story.time && comment.time <= now.getTime() / 1000)
+    }
+  }
+})
+
 test('the Hacker News stand-in answers the search API with the same posts', async () => {
   const s = await hn.start()
   try {

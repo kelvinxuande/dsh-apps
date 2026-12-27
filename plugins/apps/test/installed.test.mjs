@@ -4,12 +4,12 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, realpathSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { noteInstalled, readInstalled, recheck, changedNote } from '../lib/installed.js'
 import { bundleFingerprint } from '../lib/fingerprint.js'
-import { linkedFolders } from '../lib/runtime.js'
+import { installedInProfile, linkedFolders } from '../lib/runtime.js'
 import { apply } from '../lib/mode.js'
 import { noteTrial } from '../lib/runs.js'
 
@@ -23,6 +23,15 @@ function home() {
   select(true)
   return { root, profile, dir, select, path: join(root, 'dsh', 'dsh-apps', 'installed.json') }
 }
+
+test('a linked but disabled connector cannot satisfy the install gate', async () => {
+  const { profile, dir, select } = home()
+  mkdirSync(join(profile, 'node_modules'))
+  symlinkSync(dir, join(profile, 'node_modules', 'word-count'), 'dir')
+  assert.equal(await installedInProfile(dir, profile), true)
+  select(false)
+  assert.equal(await installedInProfile(dir, profile), false)
+})
 
 test('a bundle changed after its install is turned off once, and named until it is installed again', async () => {
   const { profile, dir, select, path } = home()
@@ -92,6 +101,16 @@ test('the mode row notes an install the gate allows, turns a changed bundle off 
     assert.equal(await call(install), 'ran')
     assert.deepEqual(await readInstalled(), [])
     writeFileSync(join(profile, 'package.json'), linked)
+    const approved = await bundleFingerprint(dir)
+    assert.equal(await call(install, async () => {
+      writeFileSync(join(dir, 'index.js'), 'export const v = 2\n')
+      return 'ran'
+    }), 'ran')
+    assert.equal((await readInstalled())[0].fingerprint, approved)
+    assert.deepEqual(off, ['word-count'])
+    writeFileSync(join(dir, 'index.js'), 'export const v = 1\n')
+    select(true)
+    off.length = 0
     assert.equal(await call(install), 'ran')
     assert.equal((await readInstalled()).length, 1)
     assert.equal(note(), '')
