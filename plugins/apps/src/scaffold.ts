@@ -1,3 +1,4 @@
+import { requestBody } from './request-body.js'
 /**
  * apps_scaffold: write a working starting bundle for one kind of plugin into a new
  * workspace directory. Every bundle comes with display metadata (title, description,
@@ -634,8 +635,7 @@ export async function handle(req, res) {
   const reply = (status, body) => { res.statusCode = status; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body)) }
   try {
     if (req.method !== 'POST') return reply(405, { error: 'use POST' })
-    let body = ''
-    for await (const chunk of req) { body += chunk; if (body.length > 1_000_000) return reply(413, { error: 'the request is too large' }) }
+    ${requestBody("1_000_000", "return reply(413, { error: 'the request is too large' })", '    ')}
     reply(200, countWords(JSON.parse(body || '{}').text))
   } catch (error) {
     reply(400, { error: String(error?.message ?? error) })

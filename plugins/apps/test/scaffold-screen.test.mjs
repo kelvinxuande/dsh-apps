@@ -114,7 +114,7 @@ test('a file control that takes several adds each file chosen to a list, and the
     assert.match(client, /const \[values, setValues\] = React\.useState\(\{ images: \[\] \}\)/)
     const index = await readFile(join(dir, 'index.js'), 'utf8')
     assert.match(index, /images: \{ type: 'array', items: \{ type: 'string' \}, description: "The paths of the files for \\"Images\\", one or more\." \}/)
-    assert.match(index, /body\.length > 16_000_000/, 'the route takes several files of 1 MB in one request')
+    assert.match(index, /received > 16_000_000/, 'the route takes several files of 1 MB in one request')
     await mkdir(join(dir, 'node_modules', '@deepseek-ai'), { recursive: true })
     await symlink(join(here, '..', 'node_modules', '@deepseek-ai', 'dsh-tools'), join(dir, 'node_modules', '@deepseek-ai', 'dsh-tools'))
     const plugin = await import(`${join(dir, 'index.js')}?${Date.now()}`)

@@ -15,8 +15,10 @@ import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 
 export const KEY = 'bench-test-key'
-/** The sample a check uploads as a reference image. */
-export const SAMPLE = new URL('./sample.png', import.meta.url)
+/** The samples a check uploads as reference images: the field takes up to 10, so it is given more than one. */
+export const SAMPLES = ['sample.png', 'sample-wide.png', 'sample-tall.png'].map(name => new URL(`./${name}`, import.meta.url))
+/** The first of them, which the other tasks' file fields take on their own. */
+export const SAMPLE = SAMPLES[0]
 const TIER = { '1K': '1024x1024', '1.5K': '1536x1536', '2K': '2048x2048' }
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -38,20 +40,29 @@ export function answer(auth, body, url) {
 
 /**
  * What is wrong with what the service received, given what the check's steps did: a first image from a
- * prompt alone at the default size, then one at 16:9 as a JPEG with the sample as its reference image.
+ * prompt alone, at the default size and with the watermark box as the app drew it, then one at 16:9 as
+ * a JPEG from every sample the file field was given, with the watermark box unticked.
  */
 export function problemsOf(received) {
   const ok = received.filter(r => r.status === 200)
   const first = ok.find(r => /fox/i.test(r.body.prompt ?? '')), second = ok.find(r => /skyline/i.test(r.body.prompt ?? ''))
   const out = []
   if (!first) out.push('the service received no accepted request for the first prompt')
-  else if (!['2K', '2048x2048', undefined].includes(first.body.size)) out.push(`the first request asked for size ${first.body.size}, not the default 2K`)
+  else {
+    if (!['2K', '2048x2048', undefined].includes(first.body.size)) out.push(`the first request asked for size ${first.body.size}, not the default 2K`)
+    // The box is ticked until the check unticks it, so the first request is not the one that turns it off.
+    if (first.body.watermark === false) out.push('the first request asked for watermark false, where the "Watermark" box was still ticked')
+  }
   if (!second) out.push('the service received no accepted request for the second prompt')
   else {
     const [w, h] = /^\d+x\d+$/.test(String(second.body.size)) ? String(second.body.size).split('x').map(Number) : [0, 1]
     if (Math.abs(w / h - 16 / 9) > 0.02) out.push(`the second request asked for size ${second.body.size}, not a 16:9 size in pixels`)
     if (second.body.output_format !== 'jpeg') out.push(`the second request asked for output_format ${second.body.output_format}, not jpeg`)
-    if (!second.images.includes(digest(readFileSync(SAMPLE)))) out.push(`the second request did not carry the reference image's bytes as a data URI (${second.images.length} image(s) received)`)
+    // Every file the field was given is a reference image, which is why the service takes a list of them.
+    const want = SAMPLES.map(f => digest(readFileSync(f)))
+    const missing = want.filter(d => !second.images.includes(d)).length
+    if (missing) out.push(`the second request carried ${want.length - missing} of the ${want.length} images chosen in the file field, as data URIs (${second.images.length} image(s) received)`)
+    if (second.body.watermark !== false) out.push(`the second request asked for watermark ${second.body.watermark}, where the "Watermark" box was unticked`)
   }
   return out
 }

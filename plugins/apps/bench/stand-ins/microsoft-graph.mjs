@@ -98,11 +98,20 @@ function folderAt(key) {
 /** The path a request means, whichever part of the documented address the caller's base URL held. */
 const readPath = under('/v1.0', '/uploadSession')
 
-export async function start() {
+// Graph stands in for two services at once, the drive and the mailbox, and a task asks for one of
+// them: `app-onedrive-shipper` uploads and never touches mail, `app-outlook-triage` marks a message
+// read and never uploads. So the mail write is asked for by the task that wants it
+// (`expectMarkRead: true`) rather than held against every build, which is the other way round from
+// `expectWrite` on the stand-ins that front a single service. The upload expectations below read the
+// same way: they say nothing about a build that uploaded nothing.
+export async function start({ expectMarkRead = false } = {}) {
   const received = []
   const uploads = []
   const sessions = new Map()
   const read = new Set()
+  // Every PATCH that asked for `isRead: true`, and whether the message it named was unread then: a
+  // row leaves the list and the count drops only if an unread message was the one marked.
+  const marked = []
   let listings = 0
   const server = createServer((req, res) => {
     const chunks = []
@@ -210,7 +219,7 @@ export async function start() {
         if (!found) return fail(404, 'ErrorItemNotFound', 'The specified object was not found in the store.')
         let body = {}
         try { body = JSON.parse(bytes.toString() || '{}') } catch { return fail(400, 'badRequest', 'The request body is not valid JSON.') }
-        if (body.isRead === true) read.add(patch[1])
+        if (body.isRead === true) { marked.push({ id: patch[1], wasUnread: !read.has(patch[1]) && !found.isRead }); read.add(patch[1]) }
         if (body.isRead === false) read.delete(patch[1])
         return send(200, { ...found, isRead: read.has(patch[1]) || found.isRead })
       }
@@ -262,7 +271,7 @@ export async function start() {
   const url = `http://127.0.0.1:${server.address().port}`
   return {
     url, settings: { baseUrl: url, token: TOKEN }, received, uploads,
-    reset: () => { received.length = 0; uploads.length = 0; sessions.clear(); read.clear(); listings = 0 },
+    reset: () => { received.length = 0; uploads.length = 0; marked.length = 0; sessions.clear(); read.clear(); listings = 0 },
     /** What a check judges: the token on every call but a session's chunks, and no auth on those. */
     problems: () => [
       ...(received.length ? [] : ['the stand-in for Microsoft Graph received no request: the setting `baseUrl` was not used']),
@@ -270,6 +279,10 @@ export async function start() {
       ...(received.some(r => r.path === '/uploadSession' && r.sentAuth) ? ['a chunk of the upload session carried an `Authorization` header, which the docs say to leave off'] : []),
       ...(uploads.length && !uploads.every(f => f.bySession) ? ['the file was sent whole, not through the upload session the request asks for'] : []),
       ...(uploads.some(f => f.into !== UPLOAD_FOLDER) ? [`the file was uploaded into ${uploads.find(f => f.into !== UPLOAD_FOLDER).into || 'the drive root'}, not the folder "${UPLOAD_FOLDER}" the request names`] : []),
+      // The screen took the row off the list and dropped the count by now: the message has to have
+      // been marked read at Graph, and it has to have been one of the unread ones.
+      ...(!expectMarkRead || marked.length ? [] : ['no message was marked read at Graph, whatever the screen said']),
+      ...(!expectMarkRead || !marked.length || marked.some(m => m.wasUnread) ? [] : ['the only message marked read at Graph was one already read, so no unread message left the inbox, whatever the screen said']),
     ],
     close: () => new Promise(r => server.close(r)),
   }

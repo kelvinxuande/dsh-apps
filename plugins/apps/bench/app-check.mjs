@@ -69,13 +69,15 @@ const scored = r => {
  * `standInWrong` when the description settles it (the run is then the benchmark's error, bench.mjs),
  * `standInSuspect` when it may be about the data.
  */
-export async function checkScreen(screen, bundles, { dsh, resolveKey, sourceProfileDir, baseEnv, evidenceDir, trial = runTrial, descriptions = descriptionsOf }) {
+export async function checkScreen(screen, bundles, { dsh, resolveKey, sourceProfileDir, baseEnv, evidenceDir, trial = runTrial, descriptions = descriptionsOf, primaryOnly = false }) {
   if (screen.bundles && bundles.length < screen.bundles) return { pass: false, stepsPassed: 0, stepsTotal: screen.steps.length, score: 0, why: `${bundles.length} bundle(s) installed where the request asks for ${screen.bundles} separate plugins`, bundles: bundles.map(b => b.name) }
   // `standInOptions` is how a task says which of a stand-in's expectations are its own: a stand-in
   // whose train task asks for a write holds every build to that write unless a read-only task says
   // otherwise (`expectWrite: false`), and would fail a build for not doing what it was never asked.
   const standIn = screen.standIn ? await (await import(`./stand-ins/${screen.standIn}.mjs`)).start(screen.standInOptions ?? {}) : undefined
-  const steps = screen.steps.map(s => (s.action === 'upload' && s.file ? { ...s, file: join(here, 'stand-ins', s.file) } : s))
+  // An upload step names its sample by file name; a field that takes several names them in a list.
+  const sample = f => join(here, 'stand-ins', f)
+  const steps = screen.steps.map(s => (s.action === 'upload' && s.file ? { ...s, file: Array.isArray(s.file) ? s.file.map(sample) : sample(s.file) } : s))
   // The bundles reach the stand-in through the host's taps, which keep every request and its answer,
   // so what the stand-in refused can be held to the service's own description (descriptions.mjs).
   const exchanges = []
@@ -98,7 +100,7 @@ export async function checkScreen(screen, bundles, { dsh, resolveKey, sourceProf
         if (found.wrong.length) result.standInWrong = found.wrong
         if (found.suspect.length) result.standInSuspect = found.suspect
       }
-      if (result.pass) return result
+      if (result.pass || primaryOnly) return result
       // How far this bundle got: the steps it passed before the one that failed. A bundle with no
       // screen for the steps got nowhere, whatever it answered.
       const got = result.why ? -1 : result.stepsPassed

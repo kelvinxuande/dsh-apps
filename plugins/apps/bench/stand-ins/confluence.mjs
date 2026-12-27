@@ -86,7 +86,7 @@ export const bodyText = body => {
 
 const encodeCursor = (from, filters) => Buffer.from(JSON.stringify({ from, q: filters })).toString('base64url')
 
-export async function start() {
+export async function start({ pageCap = MAX_LIMIT } = {}) {
   const all = pages()
   const received = []
   /** The pages a caller created, so a check can read the bodies it sent. */
@@ -153,7 +153,7 @@ export async function start() {
         const space = inSpace ? inSpace[1] : u.searchParams.get('space-id')
         // What the cursor is bound to: the filters, not the page size, which a caller may change.
         const filters = JSON.stringify([space, u.searchParams.get('status'), u.searchParams.get('sort')])
-        const limit = Math.max(1, Math.min(MAX_LIMIT, Number(u.searchParams.get('limit')) || DEFAULT_LIMIT))
+        const limit = Math.max(1, Math.min(MAX_LIMIT, pageCap, Number(u.searchParams.get('limit')) || DEFAULT_LIMIT))
         const cursor = u.searchParams.get('cursor')
         let from = 0
         if (cursor) {

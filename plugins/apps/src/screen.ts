@@ -23,8 +23,8 @@ export interface ScreenStep {
   label?: string
   /** click: the visible text of what to click. type: the text the field is left holding, in place of what it held. expect: text that must be shown (in `selector` when given, else anywhere on the page). */
   text?: string
-  /** upload: the file to choose, an absolute path. The file field is named by `selector` or `label` (dsh's own page has a file field, so it is seldom the only one). */
-  file?: string
+  /** upload: the file to choose, an absolute path, or several of them for a field that takes more than one. The file field is named by `selector` or `label` (dsh's own page has a file field, so it is seldom the only one). */
+  file?: string | string[]
   /** expect: how many seconds the text may take to show (default 10, at most MAX_WITHIN), for a result a model or a service takes time over. */
   within?: number
   /** What the step is, in words, for a step whose selector says little to a reader. Set by the trial for its own steps. */
@@ -115,10 +115,13 @@ export function findChrome(env: NodeJS.ProcessEnv = process.env): string | undef
 
 export const NO_CHROME = 'no Chrome, Chromium, Edge or Brave was found on this machine, so the screen cannot be tried (set APPS_CHROME to a Chromium-family browser). Tell the user the screen is untested; do not call it working'
 
+/** The files an "upload" step chooses: one field may take several, so `file` is a path or a list of them. */
+export const filesOf = (s: ScreenStep): string[] => (s.file === undefined ? [] : Array.isArray(s.file) ? s.file : [s.file])
+
 export const describeStep = (s: ScreenStep) => s.says ? s.says : s.action === 'open' ? `open ${s.path ?? '/'}`
   : s.action === 'type' ? (s.text ? `type "${s.text.slice(0, 60)}" into ` : 'clear ') + (s.selector ?? `the field "${s.label ?? ''}"`)
   : s.action === 'click' ? `click ${s.selector ?? `"${s.text ?? s.label ?? ''}"`}`
-  : s.action === 'upload' ? `upload ${basename(s.file ?? '')} to ${s.selector ?? (s.label ? `the file field "${s.label}"` : 'the file field')}`
+  : s.action === 'upload' ? `upload ${filesOf(s).map(f => basename(f)).join(', ')} to ${s.selector ?? (s.label ? `the file field "${s.label}"` : 'the file field')}`
   : `expect "${(s.text ?? '').slice(0, 80)}"${s.selector ? ` in ${s.selector}` : ''}${s.within ? ` within ${s.within} s` : ''}`
 
 /**
@@ -133,7 +136,7 @@ export function stepsProblem(steps: readonly ScreenStep[] | undefined, opts: { o
   if (!steps?.length) return `kind "app" needs \`screen\`: the steps a user takes and what the screen must then show${opts.task ? '. To run a task with no screen (an example the user asks for in the chat), give `kind: "task"` with the same task, `expect_tool` and `expect_text`: it counts for the example it names' : ''}`
   for (const s of steps) {
     if (!['open', 'click', 'type', 'upload', 'expect'].includes(s.action)) return `screen step action "${String(s.action)}" is not one of open, click, type, upload, expect`
-    if (s.action === 'upload' && (!s.file?.trim() || (!s.label && !s.selector))) return 'an "upload" step needs `file` (the path of the file to choose: a small sample kept with the bundle\'s tests) and `label` or `selector` (the file field: dsh\'s own page has one too, so it must be named)'
+    if (s.action === 'upload' && (!filesOf(s).length || filesOf(s).some(f => !f?.trim()) || (!s.label && !s.selector))) return 'an "upload" step needs `file` (the path of the file to choose, or a list of paths for a field that takes several: small samples kept with the bundle\'s tests) and `label` or `selector` (the file field: dsh\'s own page has one too, so it must be named)'
     if (s.within !== undefined && (s.action !== 'expect' || !(s.within > 0 && s.within <= MAX_WITHIN))) return `\`within\` is for an "expect" step: the seconds its text may take to show, up to ${MAX_WITHIN}`
     if (s.action === 'type' && ((!s.selector && !s.label) || typeof s.text !== 'string')) return 'a "type" step needs `selector` or `label` (the field), and `text` (what to type)'
     if (s.action === 'click' && !s.selector && !s.text && !s.label) return 'a "click" step needs `selector`, or `text` (the visible text of what to click)'
@@ -511,17 +514,19 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
         else if (await evaluate(present).catch(() => false)) detail = `"${s.text!.trim()}" was already on the page before the step that came before this one, in the same words and as often, and no "expect" since that step shows anything it changed, so nothing shows what that step did. Expect text that only the result shows${await newTexts()}`
         else detail = await notShown()
       } else if (s.action === 'upload') {
-        const size = (() => { try { return statSync(s.file!).size } catch { return -1 } })()
-        if (size < 0) detail = `there is no file at ${s.file}`
+        const files = filesOf(s)
+        const missing = files.find(f => { try { statSync(f); return false } catch { return true } })
+        if (missing !== undefined) detail = `there is no file at ${missing}`
         else {
           const found = `(${FIND_FILE})(${JSON.stringify(s.selector ?? null)}, ${JSON.stringify(s.label ?? null)})`
           await until(`!!${found}`, stepMs)
           const { result } = await page('Runtime.evaluate', { expression: found }) as { result: { objectId?: string } }
           if (!result.objectId) detail = s.selector || s.label ? `no file field (input type="file") on the page matches ${s.selector ?? `the label "${s.label}"`}` : `the page has ${Number(await evaluate(`document.querySelectorAll('input[type=file]').length`).catch(() => 0))} file fields (input type="file"): name the one to use by its \`label\` or \`selector\``
           else {
-            // As a user choosing the file would: the field gets it, and its change event fires.
+            // As a user choosing the file would: the field gets it, and its change event fires. Several
+            // files are chosen at once, as the picker gives them, since choosing again replaces them.
             // A page may empty the field once it has read the file, so the field is not looked at again.
-            await page('DOM.setFileInputFiles', { files: [s.file], objectId: result.objectId })
+            await page('DOM.setFileInputFiles', { files, objectId: result.objectId })
           }
         }
       } else {

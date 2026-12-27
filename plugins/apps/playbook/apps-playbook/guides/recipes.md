@@ -83,8 +83,16 @@ const csv = value => {
 /** The route the screen downloads from. The bytes are the body; the name is in the header. */
 export async function handleFile(req, res) {
   try {
-    let body = ''
-    for await (const chunk of req) { body += chunk }
+    // dsh-apps request reader v2
+    const parts = []
+    let received = 0
+    for await (const chunk of req) {
+      const bytes = Buffer.from(chunk)
+      received += bytes.length
+      if (received > 16_000_000) { res.statusCode = 413; res.end('request too large'); return }
+      parts.push(bytes)
+    }
+    const body = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts, received))
     const file = await fileOf(JSON.parse(body || '{}'))
     res.statusCode = 200
     res.setHeader('content-type', file.type)
@@ -277,8 +285,16 @@ export async function handleKept(req, res) {
   try {
     await opening
     if (req.method === 'GET') { res.statusCode = 200; res.end(JSON.stringify(kept())); return }
-    let body = ''
-    for await (const chunk of req) { body += chunk }
+    // dsh-apps request reader v2
+    const parts = []
+    let received = 0
+    for await (const chunk of req) {
+      const bytes = Buffer.from(chunk)
+      received += bytes.length
+      if (received > 16_000_000) { res.statusCode = 413; res.end('request too large'); return }
+      parts.push(bytes)
+    }
+    const body = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts, received))
     await keep(JSON.parse(body || '{}'))
     res.statusCode = 200
     res.end('{}')

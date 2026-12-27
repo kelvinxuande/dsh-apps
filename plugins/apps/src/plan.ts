@@ -572,7 +572,7 @@ export function unshownAsks(asked: readonly string[], examples: Plan['examples']
  * the real service.
  */
 /** The evaluator's journeys for one app, as the user is shown them before agreeing (evaluator.ts). */
-export interface ChecksForUser { app: string; journeys: { example: string; steps: { action: string; label?: string; text?: string; file?: string }[]; held?: boolean; setup?: string }[]; questions?: string[] }
+export interface ChecksForUser { app: string; journeys: { example: string; steps: { action: string; label?: string; text?: string; file?: string | string[] }[]; held?: boolean; setup?: string }[]; questions?: string[] }
 
 /** One journey's steps in the user's words. */
 const stepWords = (s: ChecksForUser['journeys'][number]['steps'][number]): string =>

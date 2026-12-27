@@ -9,7 +9,7 @@ import * as rules from '../lib/evaluator.js'
 import { describeStep } from '../lib/screen.js'
 
 test('a step is read back from the words a trial keeps for it', () => {
-  for (const s of [{ action: 'type', label: 'New note', text: 'buy "oat" milk' }, { action: 'click', text: 'Add note' }, { action: 'expect', text: '2 notes' }, { action: 'expect', text: 'hello world', within: 90 }, { action: 'upload', label: 'Recording', file: 'hello.wav' }]) assert.deepEqual(stepOf(describeStep(s)), s)
+  for (const s of [{ action: 'type', label: 'New note', text: 'buy "oat" milk' }, { action: 'click', text: 'Add note' }, { action: 'expect', text: '2 notes' }, { action: 'expect', text: 'hello world', within: 90 }, { action: 'upload', label: 'Recording', file: 'hello.wav' }, { action: 'upload', label: 'Input images', file: ['a.png', 'b.png'] }]) assert.deepEqual(stepOf(describeStep(s)), s)
   assert.equal(stepOf('open the app from its tile on the Apps page'), undefined, 'the trial\'s own opening steps are not the journey\'s')
 })
 

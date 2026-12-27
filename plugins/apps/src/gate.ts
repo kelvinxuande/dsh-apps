@@ -429,6 +429,16 @@ export const usesModel = (sources: readonly string[]) => sources.some(s => /\bge
 /** A trial given no settings of its own: nothing canned, nothing pointed at a stand-in. */
 const plainTrial = (t: { settings?: string[] }) => !t.settings?.length
 
+/** Match trial evidence by the complete set of connector folders and revisions. */
+function installationEvidence(passing: RunRecord['trials'], dropped: (t: RunRecord['trials'][number]) => string[]) {
+  const composition = (t: RunRecord['trials'][number]) => JSON.stringify(
+    (t.with ?? []).map(w => [resolve(w.dir), w.fingerprint]).sort((a, b) => a[0].localeCompare(b[0])))
+  const selected = passing.findLast(t => !dropped(t).length)
+  const key = selected && composition(selected)
+  const compatible = (t: RunRecord['trials'][number]) => !selected || composition(t) === key
+  return { selected, compatible, matching: passing.filter(compatible) }
+}
+
 /**
  * The trial kind that proves a bundle works: "app" when it has a screen the user acts on (a
  * client entry whose source handles clicks, typing or submits: a boot trial shows only that such
@@ -521,20 +531,21 @@ export async function installGate(input: {
   if (input.verifier && (record.plan?.bundles ?? []).some(b => b.role === 'connector' && b.build && b.name === basename(dir)) && !trials.some(t => t.ok && t.fingerprint === current && t.verifier)) {
     return { kind: 'deny', reason: `Install refused: ${dir} is a connector of the plan, and in this Harness a connector is installed only once the verifier's checks pass on it as it is now${trials.some(t => t.verifier && t.fingerprint === current) ? ' (its last verifier run failed)' : trials.some(t => t.verifier) ? ' (it has changed since its last verifier run)' : ''}. Run apps_trial with \`verifier: true\` and the connector's address and credential settings set to "$VERIFIER_URL" and "$VERIFIER_KEY", fix what it reports, then install.` }
   }
+  const { selected, compatible, matching } = installationEvidence(passing, dropped)
   // With the evaluator on, an app of the agreed plan goes in only on screen journeys its builder did not write (evaluator.ts).
   // The journeys are written from the plan and its screen contract, so the run is held to both (evaluator.ts, planKey).
   const app = (record.plan?.bundles ?? []).find(b => b.role === 'app' && b.build && b.name === basename(dir))
-  if (input.evaluator && app && !passing.some(t => t.evaluator && evaluatedPlan(t, record.plan, app.screen))) {
-    return { kind: 'deny', reason: `Install refused: ${dir} is an app of the plan, and in this Harness an app is installed only once the evaluator's journeys pass on its screen as it is now${passing.some(t => t.evaluator) ? ' (the plan\'s summary, examples or screen changed after its last passing evaluator run, so that run was of another plan)' : trials.some(t => t.evaluator && t.fingerprint === current) ? ' (its last evaluator run failed)' : trials.some(t => t.evaluator) ? ' (the folder has changed since its last evaluator run)' : ''}. Run apps_trial with \`evaluator: true\` for it, and make the screen do what the plan says.` }
+  if (input.evaluator && app && !matching.some(t => t.evaluator && evaluatedPlan(t, record.plan, app.screen))) {
+    return { kind: 'deny', reason: `Install refused: ${dir} is an app of the plan, and in this Harness an app is installed only once the evaluator's journeys pass on its screen as it is now${passing.some(t => t.evaluator && !compatible(t)) && !matching.some(t => t.evaluator) ? ' (the connectors changed since evaluation)' : matching.some(t => t.evaluator) ? ' (the plan\'s summary, examples or screen changed after its last passing evaluator run, so that run was of another plan)' : trials.some(t => t.evaluator && t.fingerprint === current) ? ' (its last evaluator run failed)' : trials.some(t => t.evaluator) ? ' (the folder has changed since its last evaluator run)' : ''}. Run apps_trial with \`evaluator: true\` for it, and make the screen do what the plan says.` }
   }
-  if (passing.some(t => !dropped(t).length)) {
+  if (selected) {
     // Every tool the bundle declares must have returned a result in a passing trial of the
     // bundle as it is: a trial of one tool does not show the others work. A bundle with only boot
     // trials defines no tools and is not asked.
     // A bundle that needs a mode trial and also defines tools is held to it too: a mode trial with
     // no task opens a session and calls no tool, and noted none.
-    const noted = passing.filter(t => t.toolsReturned)
-    if (noted.length || passing.some(t => t.kind === 'task') || need === 'mode' || need === 'app' || passing.some(t => t.kind === 'app')) {
+    const noted = matching.filter(t => t.toolsReturned)
+    if (noted.length || matching.some(t => t.kind === 'task') || need === 'mode' || need === 'app' || matching.some(t => t.kind === 'app')) {
       const declared = await (input.declaredTools ?? (async d => declaredToolNames(await bundleSources(d))))(dir)
       const shown = new Set(noted.flatMap(t => t.toolsReturned ?? []))
       const unshown = declared.filter(n => ![...shown].some(s => isTool(s, n)))
@@ -546,7 +557,7 @@ export async function installGate(input: {
     }
     // An app is installed on the connectors it was trialled with: each folder the passing trial
     // named in `with` must be as it was then, and installed.
-    const proved = passing.filter(t => !dropped(t).length).at(-1)!
+    const proved = selected
     for (const w of proved.with ?? []) {
       if ((await input.fingerprint(w.dir)) !== w.fingerprint) return { kind: 'deny', reason: `Install refused: ${dir} passed apps_trial beside ${w.dir} (\`with\`), and that bundle has changed since. The trial showed the two working together as they were then. Trial ${w.dir} again if it needs it, install it, then run apps_trial on ${dir} with it in \`with\` and install.` }
       const here = record.installs.some(i => i.action === 'install_bundle' && !i.isError && Boolean(i.target) && installs(i.target, w.dir, record.cwd))
@@ -554,7 +565,7 @@ export async function installGate(input: {
     }
     // A bundle whose result the Harness's model writes goes in only once a passing trial ran with
     // no settings: the one kind of trial in which its own call to the model runs.
-    if (!passing.some(plainTrial) && await (input.usesModel ?? (async d => usesModel(await bundleSources(d))))(dir)) return { kind: 'deny', reason: `Install refused: ${dir} calls the Harness's own model (the llm service), and every passing trial of it as it is now was given \`settings\` (${[...new Set(passing.flatMap(t => t.settings ?? []))].join(', ')}). A canned answer or a stand-in skips the code that sends the input to the model and reads its reply, and that code is the app. Run apps_trial once with no \`settings\`, on a real sample (a photograph, a recording: not one drawn by code), expecting only what your code guarantees whatever the model says (a count is shown, the file is written), and fix what it reports. If no model in this Harness takes the input, do not install: tell the user which model is needed.` }
+    if (!matching.some(plainTrial) && await (input.usesModel ?? (async d => usesModel(await bundleSources(d))))(dir)) return { kind: 'deny', reason: `Install refused: ${dir} calls the Harness's own model (the llm service), and every passing trial of it as it is now was given \`settings\` (${[...new Set(passing.flatMap(t => t.settings ?? []))].join(', ')}). A canned answer or a stand-in skips the code that sends the input to the model and reads its reply, and that code is the app. Run apps_trial once with no \`settings\`, on a real sample (a photograph, a recording: not one drawn by code), expecting only what your code guarantees whatever the model says (a count is shown, the file is written), and fix what it reports. If no model in this Harness takes the input, do not install: tell the user which model is needed.` }
     // The acceptance examples the user approved (apps_plan). A folder keeps every example a trial of
     // it was given to show; and an app (a screen or a mode) goes in only when each example of the
     // plan was shown by a passing trial, of it or of a bundle that has not changed since.
@@ -565,7 +576,7 @@ export async function installGate(input: {
       // An example is shown by any passing trial of the folder as it is now, whatever its kind: an
       // app's tool example may be shown by a task trial, as the checklist counts it (plan.ts,
       // shownExamples).
-      const shownHere = new Set(trials.filter(t => t.ok && t.fingerprint === current && !dropped(t).length).flatMap(t => t.examples ?? []))
+      const shownHere = new Set(trials.filter(t => t.ok && t.fingerprint === current && compatible(t) && !dropped(t).length).flatMap(t => t.examples ?? []))
       const lost = [...new Set(trials.flatMap(t => t.examples ?? []))].filter(id => known.has(id) && !shownHere.has(id))
       if (lost.length) {
         // An example a trial of the folder as it is did pass, with a check left out: say which check, since "no passing trial" would be untrue.
@@ -586,7 +597,7 @@ export async function installGate(input: {
         }
         const owed = plan.examples.map(e => e.id).filter(id => !shown.has(id))
         if (owed.length) return { kind: 'deny', reason: `Install refused: the plan the user approved has ${plan.examples.length} acceptance examples, and ${owed.length === 1 ? 'one has' : `${owed.length} have`} not been shown by a passing trial: ${text(owed)}. For each, run apps_trial with \`examples\` naming it, on a task or screen steps that do the example's input and an expect_text or a final "expect" step that only its result gives. If an example no longer applies, ask the user, then record the plan again with apps_plan (replace: true).` }
-        const unseen = controlsOwed((plan.bundles ?? []).find(b => b.build && b.name === basename(dir))?.screen?.controls ?? [], trials, current)
+        const unseen = controlsOwed((plan.bundles ?? []).find(b => b.build && b.name === basename(dir))?.screen?.controls ?? [], trials.filter(compatible), current)
         if (need === 'app' && unseen.length) return { kind: 'deny', reason: `Install refused: the screen the user agreed to has ${unseen.map(l => `"${l}"`).join(', ')}, and no trial of ${dir} as it is now has shown ${unseen.length === 1 ? 'it' : 'them'}. Run apps_trial kind "app" on an example in which ${unseen.length === 1 ? 'it is' : 'they are'} on the screen (a row's button needs a row, a retry needs a failure), and add ${unseen.length === 1 ? 'the control' : 'the controls'} if the screen lacks ${unseen.length === 1 ? 'it' : 'them'}.` }
       }
     }

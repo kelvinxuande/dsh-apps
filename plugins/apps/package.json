@@ -46,6 +46,8 @@
     }
   },
   "scripts": {
+    "library:audit": "node scripts/audit-library.mjs",
+    "library:verify": "node scripts/verify-library.mjs",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "upstream": "node scripts/refresh-upstream.mjs",

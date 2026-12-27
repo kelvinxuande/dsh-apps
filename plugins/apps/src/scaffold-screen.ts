@@ -1,3 +1,4 @@
+import { requestBody } from './request-body.js'
 /**
  * The screen of a scaffolded app, written from the plan's screen contract (runs.ts,
  * ScreenContract): the controls the user agreed to, each as the kind the plan says, wired to one
@@ -188,8 +189,7 @@ export async function handle(req, res) {
   const reply = (status, body) => { res.statusCode = status; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body)) }
   try {
     if (req.method !== 'POST') return reply(405, { error: 'use POST' })
-    let body = ''
-    for await (const chunk of req) { body += chunk; if (body.length > ${files.some(c => c.multiple) ? '16_000_000' : '2_000_000'}) return reply(413, { error: 'the request is too large' }) }
+    ${requestBody(files.some(c => c.multiple) ? '16_000_000' : '2_000_000', "return reply(413, { error: 'the request is too large' })", '    ')}
     const sent = JSON.parse(body || '{}')
     const bytesOf = file => ({ name: String(file?.name ?? 'file'), bytes: Buffer.from(String(file?.base64 ?? ''), 'base64') })
     reply(200, run({ ...sent${files.map(c => c.multiple ? `, ${c.key}: (Array.isArray(sent.${c.key}) ? sent.${c.key} : []).map(bytesOf)` : `, ${c.key}: sent.${c.key} ? bytesOf(sent.${c.key}) : null`).join('')} }))

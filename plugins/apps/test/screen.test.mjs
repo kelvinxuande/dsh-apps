@@ -36,6 +36,12 @@ test('a file is chosen as a user would, and a result may be given time', () => {
   assert.match(stepsProblem([...file.slice(0, 2), { action: 'expect', text: 'x', within: 600 }]), /up to 180/)
   assert.match(stepsProblem([{ action: 'click', text: 'Go', within: 20 }, { action: 'expect', text: 'x' }]), /`within` is for an "expect" step/)
   assert.deepEqual(file.map(describeStep), ['upload hello.wav to the file field "Recording"', 'click "Transcribe"', 'expect "hello world" within 90 s'])
+  // A field that takes several files is given them all in one step, as a picker gives them.
+  const many = [{ action: 'upload', label: 'Input images', file: ['/b/test/a.png', '/b/test/b.png'] }, ...file.slice(1)]
+  assert.equal(stepsProblem(many), undefined)
+  assert.equal(describeStep(many[0]), 'upload a.png, b.png to the file field "Input images"')
+  assert.match(stepsProblem([{ action: 'upload', label: 'Input images', file: [] }, ...file.slice(1)]), /"upload" step needs `file`/)
+  assert.match(stepsProblem([{ action: 'upload', label: 'Input images', file: ['/b/test/a.png', ' '] }, ...file.slice(1)]), /"upload" step needs `file`/)
 })
 
 test('an expect must name what only the result shows, not a button\'s own text', () => {

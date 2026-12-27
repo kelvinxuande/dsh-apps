@@ -990,7 +990,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
           let at: string | undefined
           const from = heard.length
           const r = await runTrial({
-            dir: folder, dsh, kind: 'app', task: '', screen: journey.steps.map(s => s.action === 'upload' && s.file && !isAbsolute(s.file) ? { ...s, file: resolve(folder, s.file) } : s), with: others, checkListeners: true, ...(own ? { tap } : {}), resolveKey, sandbox, signal: exec.signal,
+            dir: folder, dsh, kind: 'app', task: '', screen: journey.steps.map(s => (s.action === 'upload' && s.file ? { ...s, file: Array.isArray(s.file) ? s.file.map(f => (isAbsolute(f) ? f : resolve(folder, f))) : isAbsolute(s.file) ? s.file : resolve(folder, s.file) } : s)), with: others, checkListeners: true, ...(own ? { tap } : {}), resolveKey, sandbox, signal: exec.signal,
             ...(settings ? { settings } : {}), ...(running ? { sourceProfileDir: running } : {}),
             ...(own ? { screensDir: screensDir(sid, dir) } : {}), ...(own && evidence ? { evidenceDir: (at = join(evidence, `journey-${++n}`)) } : {}),
             ...(bundle.screen?.controls.length ? { contract: bundle.screen.controls } : {}),

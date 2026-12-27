@@ -123,6 +123,12 @@ test('a bundle is reusable as it is only when proven on its fingerprint, on this
   assert.match((await state()).why, /its evidence is not on this machine/)
   const fp = await bundleFingerprint(dir)
   runs = runsWith(fp)
+  const candidate = await item('hubspot')
+  candidate.evidence.unshift(fp.slice(0, 16))
+  candidate.proofs.unshift({ ...candidate.proofs[0], session: 'absent' })
+  assert.equal((await reuseState(root, candidate, { runs })).asIs, true)
+  const stale = runsWith(fp, { pass: { with: [{ dir, fingerprint: 'old' }] } })
+  assert.match((await reuseState(root, await item('hubspot'), { runs: stale })).why, /connector changed/)
   assert.deepEqual(await state(), { asIs: true, against: 'stand-in' })
   for (const [over, why] of [
     [{ pass: { fingerprint: 'eeee' } }, /trial 1 of s was of another fingerprint/],

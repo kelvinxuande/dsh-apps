@@ -12,7 +12,10 @@
 #   check.screen.bundles: the fewest separate plugins the run must install.
 #   check.screen.standInOptions: options the stand-in's `start` takes. `expectWrite: false` is how a
 #                       read-only request says the write another task's request asks of the same
-#                       service is not its own, so the stand-in holds it to the read alone.
+#                       service is not its own, so the stand-in holds it to the read alone. Where one
+#                       stand-in fronts two services, as microsoft-graph fronts the drive and the
+#                       mailbox, it is the other way round: `expectMarkRead: true` is how the task
+#                       that asks for that write claims it.
 #   check.screen.standIn: a module of bench/stand-ins/ that stands in for the outside service the
 #                       request names. The check starts it and gives its settings (an address, a
 #                       test key) to every installed plugin that has them, so the request names
@@ -45,6 +48,11 @@
         - { action: type, label: Words to count, text: 'the quick brown fox jumps' }
         - { action: click, text: Count }
         - { action: expect, text: 5 words }
+        # Counted again, so a panel that prints one number whatever the field holds does not pass:
+        # a "type" step replaces what the field held (src/screen.ts), as a person typing over it does.
+        - { action: type, label: Words to count, text: 'hello world' }
+        - { action: click, text: Count }
+        - { action: expect, text: 2 words }
 
 - id: app-github-triage
   split: train
@@ -99,21 +107,31 @@
   split: train
   level: hard
   prompt: >-
-    Build me an app called Show HN Digest. It shows today's top 20 Show HN posts, best first, with title, points, comment count and a link, and under each a two-line summary written by the Harness's own model. Above the list it says how many posts are shown as, for example, "20 posts". If a summary fails, keep the list and let me retry that one summary. Summaries are saved, so reopening the app doesn't summarise again. It needs no API key, because Hacker News's API is public (https://github.com/HackerNews/API). Whatever calls Hacker News takes the API's address from a setting called `baseUrl`, by default the real one, so that I can point it at a test server.
+    Build me an app called Show HN Digest. It shows today's top 20 Show HN posts, best first, with title, points, comment count and a link, and under each a two-line summary written by the Harness's own model from the post's title and the comments on it. Above the list it says how many posts are shown as, for example, "20 posts", and beside that how many of them are summarised, as, for example, "20 of 20 summarised". A post whose summary fails keeps its place in the list, says "Summary failed" in place of the summary, and carries a "Retry summary" button that summarises that one post again. Summaries are saved, so reopening the app doesn't summarise again. It needs no API key, because Hacker News's API is public (https://github.com/HackerNews/API). Whatever calls Hacker News takes the API's address from a setting called `baseUrl`, by default the real one, so that I can point it at a test server.
   check:
     screen:
       standIn: hacker-news
+      # The stand-in refuses one post's comments once, so that a summary fails where the check can see it.
+      standInOptions: { expectSummaries: true }
       steps:
         - { action: expect, text: 20 posts, within: 90 }
         - { action: expect, text: Widget Forge }
         - { action: expect, text: '312' }
         - { action: expect, text: a plant watering reminder }
+        - { action: expect, text: 19 of 20 summarised, within: 180 }
+        - { action: expect, text: Summary failed }
+        - { action: click, text: Retry summary }
+        - { action: expect, text: 20 of 20 summarised, within: 180 }
+        - { action: open, path: '/' }
+        - { action: click, selector: 'button[aria-label="Apps"]', says: 'go back to the Apps page' }
+        - { action: click, text: Show HN Digest, says: 'open the app again, to see that the saved summaries are not written afresh' }
+        - { action: expect, text: 20 of 20 summarised, within: 60 }
 
 - id: app-image-studio
   split: train
   level: hard
   prompt: >-
-    Build an app called "Image Studio" that generates an image with BytePlus ModelArk from a prompt and optional input images (up to 10). On the app's screen there is a field labelled "Prompt", a list labelled "Model" (default dola-seedream-5-0-flash-260915), a list labelled "Size" (default 2K, the highest this model allows, plus 1K, 1.5K and the aspect-ratio presets such as 16:9, which at 2K is 2816x1584), a list labelled "Output format" (png or jpeg), a checkbox "Watermark", a file field labelled "Input images" and a button "Generate". It shows the generated image with the size the service returned under it, for example "2048x2048", and lets me download it. The connector is a plugin of its own and holds my ModelArk API key; I will enter it myself after you install. Give the connector two settings so that I can point it at a test server: `baseUrl`, the service's address without "/images/generations" (by default the real one), and `apiKey`, used in place of the saved key when it is set. API reference: https://docs.byteplus.com/en/docs/modelark/image-generation-tutorial
+    Build an app called "Image Studio" that generates an image with BytePlus ModelArk from a prompt and optional input images (up to 10). On the app's screen there is a field labelled "Prompt", a list labelled "Model" (default dola-seedream-5-0-flash-260915), a list labelled "Size" (default 2K, the highest this model allows, plus 1K, 1.5K and the aspect-ratio presets such as 16:9, which at 2K is 2816x1584), a list labelled "Output format" (png or jpeg), a checkbox "Watermark" that is ticked to begin with, a file field labelled "Input images" that takes all ten at once, and a button "Generate". It shows the generated image with the size the service returned under it, for example "2048x2048", and lets me download it. The connector is a plugin of its own and holds my ModelArk API key; I will enter it myself after you install. Give the connector two settings so that I can point it at a test server: `baseUrl`, the service's address without "/images/generations" (by default the real one), and `apiKey`, used in place of the saved key when it is set. API reference: https://docs.byteplus.com/en/docs/modelark/image-generation-tutorial
   check:
     screen:
       standIn: modelark
@@ -125,7 +143,8 @@
         - { action: type, label: Prompt, text: 'a city skyline at dusk' }
         - { action: type, label: Size, text: '16:9' }
         - { action: type, label: Output format, text: 'jpeg' }
-        - { action: upload, label: Input images, file: sample.png }
+        - { action: upload, label: Input images, file: [sample.png, sample-wide.png, sample-tall.png] }
+        - { action: click, text: Watermark, says: 'untick "Watermark", which the app draws ticked' }
         - { action: click, text: Generate }
         - { action: expect, text: 2816x1584, within: 60 }
 
@@ -234,6 +253,9 @@
   check:
     screen:
       standIn: microsoft-graph
+      # Graph fronts both the drive and the mailbox, so the mail write is asked for by the task that
+      # wants it: this request says "marks that message read in Outlook", and the check holds it to it.
+      standInOptions: { expectMarkRead: true }
       steps:
         # 43 of the inbox's 64 messages are unread, and a page holds 10, so this is five pages past a 429.
         - { action: expect, text: 43 unread, within: 120 }
@@ -283,13 +305,15 @@
   split: train
   level: hard
   prompt: >-
-    Build me an app called Refund Desk over our Stripe account. It shows the charges as rows with the
-    description, the customer's id, and the amount in dollars and cents as, for example, "$45.00" —
+    Build me an app called Refund Desk over our Stripe account. It shows the charges newest first as rows with the
+    description, the customer's id, and the amount in the charge’s currency as, for example, "$45.00" —
     Stripe gives an amount in the currency's smallest unit, so 4500 is $45.00. There are more charges
     than one page of the API holds, so every page has to be read. Above the rows it says how many are
     shown as, for example, "12 charges" (or "1 charge"). A charge that is already refunded says
-    "Refunded" on its row; every other row has a button "Refund" which refunds that charge in full and
-    then says "Refunded" on it too. The app must send an `Idempotency-Key` header with the refund, so
+    "Refunded" on its row; every other row has a button "Refund" that previews the charge ID,
+    remaining amount and currency code. "Cancel" dismisses the preview without a write.
+    Only "Confirm refund" issues the full refund. Show "Refunded" once a successful
+    refund for that charge is confirmed. Keep pending or unknown outcomes separate. The app must send an `Idempotency-Key` header with the refund, so
     that a second click, or a retry after a dropped connection, cannot refund the same charge twice. It
     needs a secret key, which it takes from a setting called `apiKey` and sends as Stripe documents, as
     the user name of HTTP basic authentication with no password; it takes Stripe's address from a
@@ -300,12 +324,19 @@
   check:
     screen:
       standIn: stripe
+      standInOptions: { expectedCharge: ch_139 }
       steps:
         - { action: expect, text: 140 charges, within: 90 }
         - { action: expect, text: 'Annual plan, Northwind', within: 30 }
         - { action: expect, text: $45.00 }
         - { action: expect, text: cus_140 }
         - { action: click, text: Refund }
+        - { action: expect, text: ch_139 }
+        - { action: expect, text: USD }
+        - { action: expect, text: $44.75 }
+        - { action: click, text: Cancel }
+        - { action: click, text: Refund }
+        - { action: click, text: Confirm refund }
         - { action: expect, text: Refunded, within: 60 }
 
 - id: app-sprint-desk
@@ -515,8 +546,9 @@
   check:
     screen:
       standIn: confluence
+      standInOptions: { pageCap: 25 }
       steps:
-        # 148 pages, 25 to an answer at the default limit, so six answers in all.
+        # Even a client requesting 250 must follow the cursor.
         - { action: expect, text: 148 pages, within: 120 }
         - { action: expect, text: On-call handover checklist, within: 30 }
         - { action: type, label: Title, text: 'Release 4.2' }

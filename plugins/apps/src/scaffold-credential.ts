@@ -1,3 +1,4 @@
+import { requestBody } from './request-body.js'
 /**
  * The files of a connector that needs the user's credential (apps_scaffold kind tool, `credential: true`).
  *
@@ -104,8 +105,7 @@ export function credentialRoute(ctx) {
         return reply(200, { saved: false })
       }
       if (req.method !== 'POST') return reply(405, { error: 'use GET, POST or DELETE' })
-      let body = ''
-      for await (const chunk of req) { body += chunk; if (body.length > 20_000) return reply(413, { error: 'the key is too long' }) }
+      ${requestBody("20_000", "return reply(413, { error: 'the key is too long' })", '      ')}
       const value = String(JSON.parse(body || '{}').value ?? '').trim()
       if (!value) return reply(400, { error: 'Enter the key first.' })
       await store.set(CREDENTIAL, value)

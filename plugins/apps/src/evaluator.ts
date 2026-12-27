@@ -51,7 +51,7 @@ import { join } from 'node:path'
 import { stepFault, type Blame } from './blame.js'
 import { appsHome } from './runtime.js'
 import type { ControlKind, Plan, PlanBundle, ScreenContract } from './runs.js'
-import { describeStep, stepsProblem, type ScreenStep } from './screen.js'
+import { describeStep, filesOf, stepsProblem, type ScreenStep } from './screen.js'
 import type { Ask } from './verifier.js'
 
 /**
@@ -227,7 +227,7 @@ export const quotedSpans = (plan: Pick<Plan, 'examples'>): string[] =>
   plan.examples.flatMap(e => [e.input, e.expect, e.from ?? ''].flatMap(t => [...t.matchAll(/"([^"\n]+)"|“([^”\n]+)”|‘([^’\n]+)’|(?<![\p{L}\p{N}])'([^'\n]+)'(?![\p{L}\p{N}])/gu)].map(m => (m[1] ?? m[2] ?? m[3] ?? m[4]).trim()))).filter(Boolean)
 
 /** The words of a step that must come from the plan: a label, a button's words, the text expected. */
-const grounds = (s: ScreenStep): string[] => (s.action === 'type' ? [s.label ?? ''] : s.action === 'upload' ? [s.label ?? '', s.file ?? ''] : [s.label ?? '', s.text ?? '']).filter(Boolean)
+const grounds = (s: ScreenStep): string[] => (s.action === 'type' ? [s.label ?? ''] : s.action === 'upload' ? [s.label ?? '', ...filesOf(s)] : [s.label ?? '', s.text ?? '']).filter(Boolean)
 
 /**
  * Is every word of this step in the plan? A value the user types is theirs to choose, so typing is

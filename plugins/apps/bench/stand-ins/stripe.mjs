@@ -84,7 +84,7 @@ function keyOf(auth) {
 /** The path a request means, whichever part of the documented address the caller's base URL held. */
 const readPath = under('/v1')
 
-export async function start() {
+export async function start({ expectedCharge } = {}) {
   const received = []
   /** The charges refunded in this run, by number, and how much of each is refunded. */
   const refundedHere = new Map()
@@ -177,6 +177,8 @@ export async function start() {
         ...(received.some(r => r.json) ? ['a POST sent its body as JSON, where the API reads form-encoded parameters and so read none of them'] : []),
         // The screen said "Refunded" on a new row by now: a refund has to have been made.
         ...(made.length ? [] : ['no refund was made at Stripe, whatever the screen said']),
+        ...(expectedCharge && (made.length !== 1 || made[0].charge !== expectedCharge || refunds.length !== 1)
+          ? [`expected one confirmed refund request for ${expectedCharge} after cancellation`] : []),
         ...(refunds.some(r => !r.idempotencyKey) ? ['a refund was posted with no `Idempotency-Key` header, so a retry of it would charge the refund twice'] : []),
         ...(twice.length ? [`more than one refund was created for ${twice.join(', ')}`] : []),
       ]

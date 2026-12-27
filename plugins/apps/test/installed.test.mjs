@@ -108,3 +108,21 @@ test('the mode row notes an install the gate allows, turns a changed bundle off 
     assert.equal(note(), '')
   } finally { if (before === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = before }
 })
+
+test('concurrent writers preserve entries and corrupt history is never overwritten', async () => {
+  const { path, dir } = home()
+  const note = n => noteInstalled({ dir: dir + n, name: 'sample' + n, fingerprint: 'x' }, path)
+  await Promise.all([1, 2, 3, 4].map(note))
+  assert.equal((await readInstalled(path)).length, 4)
+  writeFileSync(path, '{')
+  await assert.rejects(note(5))
+  assert.equal(readFileSync(path, 'utf8'), '{')
+})
+
+test('a failed disable warns and retries', async () => {
+  const { path, dir, profile, select } = home()
+  await noteInstalled({ dir, name: 'word-count', fingerprint: 'old' }, path)
+  const check = turnOff => recheck({ path, profile, linked: linkedFolders(profile), fingerprint: bundleFingerprint, turnOff })
+  assert.match(changedNote(await check(async () => { throw Error('busy') }), true), /still running/)
+  assert.equal((await check(async () => select(false)))[0].on, false)
+})

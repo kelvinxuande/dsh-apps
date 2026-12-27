@@ -154,10 +154,16 @@ export function apply(ctx: Context, config: Config = {}): void {
   // Installed bundles are links to their folders: one that changed since its trial is turned off and named to the agent (installed.ts).
   const manager = () => (ctx as unknown as { get(name: string): unknown }).get('pluginManager') as { setBundleEnabled?(name: string, enabled: boolean): Promise<unknown> } | undefined
   let changedText = ''
-  systemPrompt.section({ name: 'apps:changed-bundles', order: 901, text: () => changedText })
+  const trackingFailures = new Set<string>()
+  const trackingError = (error: unknown) => {
+    const message = 'Installation tracking failed. Tell the user to inspect installed.json and recheck linked bundles. ' + String(error)
+    trackingFailures.add(message)
+    console.error(message)
+  }
+  systemPrompt.section({ name: 'apps:changed-bundles', order: 901, text: () => [changedText, ...trackingFailures].filter(Boolean).join('\n') })
   const recheckInstalled = async () => {
     const turnOff = manager()?.setBundleEnabled?.bind(manager())
-    const changed = await recheck({ profile: runningProfile(), linked: linkedFolders(runningProfile()), fingerprint: bundleFingerprint, ...(turnOff ? { turnOff: (name: string) => turnOff(name, false) } : {}) }).catch(() => [])
+    const changed = await recheck({ profile: runningProfile(), linked: linkedFolders(runningProfile()), fingerprint: bundleFingerprint, ...(turnOff ? { turnOff: (name: string) => turnOff(name, false) } : {}) }).catch(error => { trackingError(error); return [] })
     changedText = changedNote(changed, Boolean(turnOff))
   }
   const packageName = (dir: string) => { try { return String(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).name ?? '') } catch { return '' } }
@@ -294,7 +300,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     const entry = typeof exec.callId === 'string' ? allowedInstalls.get(exec.callId) : undefined
     if (!entry) return
     allowedInstalls.delete(exec.callId as string)
-    await noteIfInstalled(entry, { failed: result?.isError === true, linked: linkedFolders(runningProfile()) })
+    await noteIfInstalled(entry, { failed: result?.isError === true, linked: linkedFolders(runningProfile()) }).catch(trackingError)
     await recheckInstalled()
   })
   // Agent-scoped, like the gate: asked when a turn is about to close, at most once for each reason in a session (continue.ts).

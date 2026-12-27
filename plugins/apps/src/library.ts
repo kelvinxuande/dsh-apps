@@ -28,7 +28,8 @@ import { homedir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import { compareVersions, appsHome, satisfies } from './runtime.js'
-import { provenAgainst, verifyEvidence, type Proof } from './evidence.js'
+import { bundleFingerprint } from './fingerprint.js'
+import { trialNumber, provenAgainst, verifyEvidence, type Proof } from './evidence.js'
 import { readRecord } from './runs.js'
 
 export const SHELVES = { connector: 'connectors', app: 'apps', plugin: 'plugins' } as const
@@ -177,17 +178,28 @@ export async function reuseState(root: string, item: Item, opts: { dshVersion?: 
   if (!item.status) return { asIs: false, why: 'it has no entry' }
   if (item.status !== 'proven') return { asIs: false, why: `its entry is ${item.status}, not proven` }
   const cut = shortenedEvidence(item)
-  if (cut) return { asIs: false, why: SHORTENED(cut) }
+  if (cut && !item.evidence.includes(item.fingerprint)) return { asIs: false, why: SHORTENED(cut) }
   if (!item.evidence.includes(item.fingerprint)) return { asIs: false, why: 'it has changed since the trial its entry names' }
   if (item.dsh && opts.dshVersion && !satisfies(opts.dshVersion, item.dsh)) return { asIs: false, why: `it was proven on dsh ${item.dsh}, and this is ${opts.dshVersion}` }
   if (!(await committed(root, item, opts.git))) return { asIs: false, why: 'it or its entry is not committed in the library' }
   // The entry's word is checked against the run record it names: the trial passed on this fingerprint, and its twin failed the same trial.
-  const proof = item.proofs.find(p => p.fingerprint === item.fingerprint)
-  const wrong = proof ? await verifyEvidence({ ...proof, ...(item.provenAgainst ? { against: item.provenAgainst } : {}) }, opts.runs) : 'its evidence names no session and trial for the folder as it is'
-  if (wrong) return { asIs: false, why: wrong }
-  // Read from the record, not from the entry: an entry may leave it out.
-  const record = await readRecord(proof!.session, opts.runs)
-  return { asIs: true, ...(record ? { against: provenAgainst(record, item.fingerprint) } : {}) }
+  const reasons: string[] = []
+  for (const proof of item.proofs.filter(p => p.fingerprint === item.fingerprint)) {
+    const wrong = await verifyEvidence({ ...proof, ...(item.provenAgainst ? { against: item.provenAgainst } : {}) }, opts.runs)
+    if (wrong) { reasons.push(wrong); continue }
+    const record = await readRecord(proof.session, opts.runs)
+    if (record) {
+      const trial = record.trials.find(t => trialNumber(t) === proof.trial)
+      const changed = []
+      for (const w of trial?.with ?? []) {
+        if (await bundleFingerprint(w.dir) !== w.fingerprint) changed.push(w.dir)
+      }
+      if (changed.length) { reasons.push('connector changed since the trial: ' + changed.join(', ')); continue }
+      return { asIs: true, against: provenAgainst(record, item.fingerprint) }
+    }
+    reasons.push('the verified run record is no longer available')
+  }
+  return { asIs: false, why: reasons.join('; ') || 'its evidence names no session and trial for the folder as it is' }
 }
 
 /** The library bundle a folder is, when it is one. */

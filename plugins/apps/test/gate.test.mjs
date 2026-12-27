@@ -709,3 +709,18 @@ test('an app is not installed while a control the user agreed to has been on no 
   trial(['Refund'])
   assert.equal((await ask()).kind, 'allow')
 })
+
+test('independent evaluation must cover the selected connector revision', async () => {
+  const { planKey } = await import('../lib/evaluator.js')
+  const dir = process.cwd()
+  const plan = { approved: true, summary: 'list', examples: [{ id: 'E1', input: 'list', expected: 'rows' }], bundles: [{ role: 'app', build: true, name: 'apps' }] }
+  const trial = { kind: 'app', ok: true, dir, fingerprint: 'app', examples: ['E1'], with: [{ dir: '/connector', fingerprint: 'new' }] }
+  const evaluator = { plan: planKey(plan) }
+  const trials = [{ ...trial, evaluator, with: [{ dir: '/connector', fingerprint: 'old' }] }, trial]
+  const check = () => installGate({ tool: 'plugin_manager', args: { action: 'install_bundle', target: dir }, cwd: dir,
+    record: { cwd: dir, plan, trials, installs: [] }, evaluator: true, installed: async () => true, declaredTools: async () => [],
+    usesModel: async () => false, fingerprint: async d => d === '/connector' ? 'new' : 'app' })
+  assert.equal((await check()).kind, 'deny')
+  trials.push({ ...trial, evaluator })
+  assert.equal((await check()).kind, 'allow')
+})

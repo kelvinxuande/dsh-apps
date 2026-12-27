@@ -55,12 +55,15 @@ test('a composed stand-in brings in the text of the ones it imports', async () =
 })
 
 test('the uploaded file is in the hash of the task that uploads it', async () => {
-  // app-onedrive-shipper's check uploads stand-ins/sample.png, and the byte count it asserts is the file's.
-  const t = tasks.find(x => x.check.screen.steps.some(s => s.file))
-  assert.ok(t, 'no task uploads a file')
-  const sources = await standInSources(t.check.screen.standIn)
-  assert.ok(sources.length, 'the stand-in has no text')
-  assert.match(await taskHash(t), /^[0-9a-f]{16}$/)
+  // A check's upload step names a sample kept with the stand-ins, one or a list of them, and what the
+  // step asserts follows those bytes: app-onedrive-shipper asserts sample.png's byte count.
+  const uploads = tasks.filter(x => x.check.screen?.steps.some(s => s.file))
+  assert.ok(uploads.length, 'no task uploads a file')
+  for (const t of uploads) {
+    const sources = await standInSources(t.check.screen.standIn)
+    assert.ok(sources.length, `${t.id}: the stand-in has no text`)
+    assert.match(await taskHash(t), /^[0-9a-f]{16}$/, t.id)
+  }
 })
 
 test('a row carries what a trend needs, with nothing for what was not measured', () => {

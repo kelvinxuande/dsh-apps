@@ -1,3 +1,4 @@
+import { requestBody } from './request-body.js'
 /**
  * Recipes: the few pieces of an app whose shape is settled, as source a build can take as it is.
  *
@@ -99,8 +100,7 @@ const csv = value => {
 /** The route the screen downloads from. The bytes are the body; the name is in the header. */
 export async function handleFile(req, res) {
   try {
-    let body = ''
-    for await (const chunk of req) { body += chunk }
+    ${requestBody("16_000_000", "{ res.statusCode = 413; res.end('request too large'); return }", '    ')}
     const file = await fileOf(JSON.parse(body || '{}'))
     res.statusCode = 200
     res.setHeader('content-type', file.type)
@@ -288,8 +288,7 @@ export async function handleKept(req, res) {
   try {
     await opening
     if (req.method === 'GET') { res.statusCode = 200; res.end(JSON.stringify(kept())); return }
-    let body = ''
-    for await (const chunk of req) { body += chunk }
+    ${requestBody("16_000_000", "{ res.statusCode = 413; res.end('request too large'); return }", '    ')}
     await keep(JSON.parse(body || '{}'))
     res.statusCode = 200
     res.end('{}')

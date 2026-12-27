@@ -8,6 +8,10 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- Library verification now checks dependent apps with broken copies, catches skipped Confluence pagination and checks Show HN comment reads, retries and saved summaries.
+
+- **dsh-apps**: app evaluation follows the connector versions used for installation. Library reuse checks each matching proof. Installation tracking reports failures and retries unsuccessful disable operations. Generated routes preserve UTF-8 across request chunks.
+
 - **dsh-apps**: the evaluator no longer refuses every answer for a plan with one example to show on the screen, and says which examples a held-out journey may join; examples that need different data in the service no longer block the install of an app that shows each of them.
 - **dsh-apps**: an `expect` step passes only on words of its own, so "1 charge" is not shown by "1 charges"; an example whose own journey passed counts though the held-out one failed; an app trial with no usable model says so, and no longer blames the app.
 - **dsh-apps**: a connector's brief says where each value of a request travels, and a trial given `service_log` fails when a request has in its body what the service's own example has in the address, which a stand-in written by the same agent let pass.

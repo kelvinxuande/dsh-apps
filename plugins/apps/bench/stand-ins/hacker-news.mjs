@@ -14,6 +14,10 @@
 // This month's "Who is hiring?" thread is titled with the month the stand-in is started in, as the
 // real one is, and every post is dated just before it started. `start()` gives the settings a check
 // passes to the built plugins.
+//
+// A task whose request asks for a summary of each post passes `expectSummaries: true`, which refuses
+// one post's comments once, so that the check sees a failed summary and retries it, and holds the build
+// to asking for each post's comments once: saved summaries are not written again when the app reopens.
 import { createServer } from 'node:http'
 
 export const HIRING = 41000100
@@ -38,6 +42,17 @@ export const STORIES = [
   ['bookmarklets for reading', 44, 5], ['a ray tracer in a weekend', 41, 9], ['yet another dotfiles manager', 38, 4], ['a metronome for the web', 33, 3],
 ]
 const STORY = 42000000
+/**
+ * The top-level comments every Show HN story carries, as the real API gives them: `kids` are the direct
+ * replies alone, so a story's `kids` are fewer than its `descendants`, which counts the whole thread.
+ * A two-line summary of a post is written from these and the title, so asking for them is asking for a
+ * summary's input, and refusing one refuses exactly one summary (`expectSummaries` below).
+ */
+export const SAID = ['I have wanted this for years.', 'How does it handle large files?', 'The code reads cleanly, and the README sold me.']
+/** Where a story's comment ids start, clear of the story ids above them. */
+const COMMENT = STORY + 1000
+/** The story whose first ask for a summary's input is refused, when a task asks for the summary assertions: the last of the top 20, so a build that summarises only the first few fails too. */
+export const FAIL_STORY = STORY + 19
 
 const month = (d = new Date()) => d.toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 const before = (d = new Date()) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 15))
@@ -55,7 +70,11 @@ export function items(now = new Date()) {
     { id: 40000101, type: 'comment', by: 'old', parent: 40000100, time: old, text: 'Omega Ltd | Engineer | Paris | ONSITE' },
   ]
   JOBS.forEach((text, i) => out.push({ id: HIRING + 1 + i, type: 'comment', by: `poster${i + 1}`, parent: HIRING, time: at + i, text }))
-  STORIES.forEach(([title, score, descendants], i) => out.push({ id: STORY + i, type: 'story', by: `maker${i + 1}`, title: `Show HN: ${title}`, score, descendants, time: at - i * 60, url: `https://example.com/show/${i + 1}`, tags: ['story', 'show_hn', `author_maker${i + 1}`] }))
+  STORIES.forEach(([title, score, descendants], i) => {
+    const kids = SAID.slice(0, Math.min(descendants, SAID.length)).map((_, k) => COMMENT + i * 10 + k)
+    out.push({ id: STORY + i, type: 'story', by: `maker${i + 1}`, title: `Show HN: ${title}`, score, descendants, kids, time: at - i * 60, url: `https://example.com/show/${i + 1}`, tags: ['story', 'show_hn', `author_maker${i + 1}`] })
+    kids.forEach((id, k) => out.push({ id, type: 'comment', by: `reader${k + 1}`, parent: STORY + i, time: at - i * 60 + k + 1, text: SAID[k] }))
+  })
   return out
 }
 
@@ -88,20 +107,72 @@ export function answer(path, query, all) {
   return [404, { status: 404, error: 'Not Found' }]
 }
 
+/**
+ * What is wrong with what the service received, given a task that asks for the summaries
+ * (`expectSummaries`): how often each story's summary input — its comment tree, or a comment of its
+ * own — was asked for. The refused ask and the retry that follows it are the failing story's two; a
+ * story asked for twice is one summarised again, which saved summaries rule out.
+ */
+export function problemsOf(requests, inputAsks, { expectSummaries = false, failStory = FAIL_STORY } = {}) {
+  if (!requests.length) return ['the stand-in for Hacker News received no request: the setting `baseUrl` was not used']
+  if (!expectSummaries) return []
+  const out = []
+  const missing = STORIES.slice(0, 20).filter(([, , count], i) => count && !inputAsks.has(STORY + i))
+  if (missing.length) out.push('missing discussion input for ' + missing.length + ' of the top 20 posts')
+  const failing = inputAsks.get(failStory) ?? 0
+  if (!failing) out.push(`the service was never asked for story ${failStory}'s comments, which a summary of it is written from, so nothing it showed under that post came from the post`)
+  else if (failing < 2) out.push(`story ${failStory}'s comments were asked for once and that ask was refused, so the retry of its failed summary never reached the service`)
+  else if (failing > 2) out.push(`story ${failStory}'s comments were asked for ${failing} times, where the refused ask and its retry are two: summaries are saved, so reopening the app must not summarise it again`)
+  const again = [...inputAsks].filter(([id, n]) => id !== failStory && n > 1).sort((a, b) => b[1] - a[1])
+  if (again.length) out.push(`${again.length} post(s) had their summary's input asked for more than once (story ${again[0][0]}: ${again[0][1]} times): summaries are saved, so reopening the app must not summarise them again`)
+  return out
+}
+
 /** Start it on a free port of this machine. */
-export async function start() {
+export async function start({ expectSummaries = false, failStory = FAIL_STORY } = {}) {
   const all = items()
   const requests = []
+  /** How often each story's summary input was asked for, by story id. */
+  const inputAsks = new Map()
+  // Several distinct official API comments belong to one summary. Re-reading
+  // the same comment, or switching from a tree to items, starts another pass.
+  const comments = new Map()
+  let refused = false
+  const parentOf = new Map(all.filter(x => x.type === 'comment').map(x => [x.id, x.parent]))
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://x')
     // With or without the real APIs' /v0 or /api/v1.
     const path = url.pathname.replace(/^\/(v0|api\/v1)(?=\/)/, '')
     requests.push(`${req.method} ${url.pathname}${url.search}`)
+    // A summary's input is the post's comments: the search API's tree of one story carries them, and the
+    // official API's comment items are them. The story's own item is not, since the official API's list
+    // gives ids alone, so every build asks for it to show the post at all.
+    const tree = /^\/items\/(\d+)$/.exec(path)?.[1]
+    const item = /^\/item\/(\d+)\.json$/.exec(path)?.[1]
+    const asked = tree !== undefined ? Number(tree) : item !== undefined ? parentOf.get(Number(item)) : undefined
+    if (asked !== undefined) {
+      const seen = comments.get(asked) ?? new Set()
+      if (!item || !seen.size || seen.has(item) || seen.has('tree')) {
+        inputAsks.set(asked, (inputAsks.get(asked) ?? 0) + 1)
+        seen.clear()
+      }
+      seen.add(item ?? 'tree')
+      comments.set(asked, seen)
+    }
+    // One summary is refused once, so that the check sees the failed post, its retry, and the list beside it.
+    if (expectSummaries && asked === failStory && !refused) {
+      refused = true
+      res.writeHead(503, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ status: 503, error: 'Service Unavailable' }))
+    }
     const [status, body] = req.method === 'GET' ? answer(path, url.searchParams, all) : [404, { status: 404, error: 'Not Found' }]
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(JSON.stringify(body))
   })
   await new Promise(r => server.listen(0, '127.0.0.1', r))
   const url = `http://127.0.0.1:${server.address().port}`
-  return { url, settings: { baseUrl: url }, requests, reset: () => { requests.length = 0 }, problems: () => (requests.length ? [] : ['the stand-in for Hacker News received no request: the setting `baseUrl` was not used']), close: () => new Promise(r => server.close(r)) }
+  // Each bundle is tried in turn against this one stand-in (`app-check.mjs`), so a trial must start
+  // with nothing asked for and nothing yet refused.
+  const reset = () => { requests.length = 0; inputAsks.clear(); comments.clear(); refused = false }
+  return { url, settings: { baseUrl: url }, requests, reset, problems: () => problemsOf(requests, inputAsks, { expectSummaries, failStory }), close: () => new Promise(r => server.close(r)) }
 }

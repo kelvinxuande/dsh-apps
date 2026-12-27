@@ -7,6 +7,8 @@
     "node": ">=22.19.0"
   },
   "scripts": {
+    "library:audit": "npm --prefix plugins/apps run library:audit --",
+    "library:verify": "npm --prefix plugins/apps run library:verify --",
     "install:all": "npm --prefix plugins/whitelabel ci && npm --prefix plugins/apps ci",
     "build": "npm --prefix plugins/whitelabel run build && npm --prefix plugins/apps run build",
     "test": "npm --prefix plugins/whitelabel test && npm --prefix plugins/apps test && node --test scripts/*.test.mjs",

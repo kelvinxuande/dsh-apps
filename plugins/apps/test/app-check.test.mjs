@@ -42,7 +42,7 @@ test('every app task\'s steps are ones an app trial takes, and its stand-in and 
       const stray = Object.keys(step).filter(k => !['action', 'path', 'selector', 'label', 'text', 'file', 'within', 'says'].includes(k))
       assert.deepEqual(stray, [], `${t.id}: ${JSON.stringify(step)}`)
     }
-    for (const step of s.steps) if (step.action === 'upload') assert.ok(existsSync(new URL(`../bench/stand-ins/${step.file}`, import.meta.url)), `${t.id}: ${step.file}`)
+    for (const step of s.steps) if (step.action === 'upload') for (const f of [step.file].flat()) assert.ok(existsSync(new URL(`../bench/stand-ins/${f}`, import.meta.url)), `${t.id}: ${f}`)
   }
   // Every app task is checked against a stand-in for the service it was asked to build on, bar these
   // two, which ask for no outside service at all. Naming the exceptions rather than the rest means a
@@ -119,14 +119,25 @@ test('the ModelArk stand-in answers as the service does and judges what it recei
     assert.equal(status, 200)
     assert.equal(first.data[0].size, '2048x2048')
     assert.equal((await fetch(first.data[0].url)).headers.get('content-type'), 'image/png')
-    const sample = `data:image/png;base64,${(await readFile(ark.SAMPLE)).toString('base64')}`
+    const uri = async f => `data:image/png;base64,${(await readFile(f)).toString('base64')}`
+    const chosen = await Promise.all(ark.SAMPLES.map(uri))
+    assert.equal(ark.SAMPLE, ark.SAMPLES[0])
     await post({ model: 'm', prompt: 'a city skyline at dusk', size: '2K', output_format: 'png', image: [] })
-    assert.deepEqual(s.problems().map(p => p.replace(/ \(.*/, '')), ['the second request asked for size 2K, not a 16:9 size in pixels', 'the second request asked for output_format png, not jpeg', 'the second request did not carry the reference image\'s bytes as a data URI'])
+    assert.deepEqual(s.problems().map(p => p.replace(/ \(.*/, '')), ['the second request asked for size 2K, not a 16:9 size in pixels', 'the second request asked for output_format png, not jpeg', 'the second request carried 0 of the 3 images chosen in the file field, as data URIs', 'the second request asked for watermark undefined, where the "Watermark" box was unticked'])
+    s.reset()
+    // The file field takes up to 10, and the check gives it three: all three are the image's references.
+    await post({ model: 'm', prompt: 'a city skyline at dusk', size: '2816x1584', output_format: 'jpeg', watermark: false, image: chosen.slice(0, 2) })
+    assert.deepEqual(s.problems().filter(p => /images chosen/.test(p)).map(p => p.replace(/ \(.*/, '')), ['the second request carried 2 of the 3 images chosen in the file field, as data URIs'])
     s.reset()
     await post({ model: 'm', prompt: 'a red fox in snow', size: '2K' })
-    const [, second] = await post({ model: 'm', prompt: 'a city skyline at dusk', size: '2816x1584', output_format: 'jpeg', image: [sample] })
+    const [, second] = await post({ model: 'm', prompt: 'a city skyline at dusk', size: '2816x1584', output_format: 'jpeg', watermark: false, image: chosen })
     assert.deepEqual([second.data[0].size, second.data[0].output_format], ['2816x1584', 'jpeg'])
     assert.deepEqual(s.problems(), [])
+    // The box is ticked until the check unticks it, so only the second request turns the watermark off.
+    s.reset()
+    await post({ model: 'm', prompt: 'a red fox in snow', size: '2K', watermark: false })
+    await post({ model: 'm', prompt: 'a city skyline at dusk', size: '2816x1584', output_format: 'jpeg', watermark: false, image: chosen })
+    assert.deepEqual(s.problems(), ['the first request asked for watermark false, where the "Watermark" box was still ticked'])
     // The service documents both answers, so an app that asks for the bytes gets bytes, not nothing.
     const [, bytes] = await post({ model: 'm', prompt: 'a red fox in snow', response_format: 'b64_json' })
     assert.equal(bytes.data[0].url, undefined)
@@ -350,6 +361,90 @@ test('the Graph stand-in throttles the first listing, holds $orderby to $filter,
   } finally { await s.close() }
 })
 
+// The triage app's screen says "42 unread" and drops the row; an app that only dropped the row and
+// counted down for itself never told Outlook, and must not pass for it.
+test('the Graph stand-in holds a build that claims a message was marked read to the write reaching Graph', async () => {
+  const head = { authorization: `Bearer ${graph.TOKEN}` }
+  const patch = (s, id, isRead = true) => fetch(`${s.url}/v1.0/me/messages/${id}`, { method: 'PATCH', headers: { ...head, 'content-type': 'application/json' }, body: JSON.stringify({ isRead }) })
+  const said = (s, what) => s.problems().filter(p => new RegExp(what).test(p))
+  const asked = await graph.start({ expectMarkRead: true })
+  const quiet = await graph.start()
+  try {
+    // Each has had one request, so neither complains about an unused `baseUrl`.
+    await fetch(`${asked.url}/v1.0/me/drive/root/children`, { headers: head })
+    await fetch(`${quiet.url}/v1.0/me/drive/root/children`, { headers: head })
+    assert.deepEqual(said(asked, 'whatever the screen said'), ['no message was marked read at Graph, whatever the screen said'])
+    // The upload task fronts the same stand-in and asks for no mail write, so it is held to none.
+    assert.deepEqual(said(quiet, 'whatever the screen said'), [])
+    // Marking a message that was already read is not the write the screen claimed: msg-63 is read.
+    assert.equal((await patch(asked, 'msg-63')).status, 200)
+    assert.deepEqual(said(asked, 'whatever the screen said'), ['the only message marked read at Graph was one already read, so no unread message left the inbox, whatever the screen said'])
+    // The newest unread one, which is the row the check's "Mark read" lands on, settles it.
+    assert.equal((await patch(asked, 'msg-64')).status, 200)
+    assert.deepEqual(said(asked, 'whatever the screen said'), [])
+    // A build that marked it read and then put it back has not left the count where the screen said.
+    assert.equal((await patch(asked, 'msg-64', false)).status, 200)
+    assert.equal((await patch(asked, 'msg-64')).status, 200)
+    assert.deepEqual(said(asked, 'whatever the screen said'), [], 'marking it again still counts')
+    asked.reset()
+    await fetch(`${asked.url}/v1.0/me/drive/root/children`, { headers: head })
+    assert.deepEqual(said(asked, 'whatever the screen said'), ['no message was marked read at Graph, whatever the screen said'], 'reset forgets the write')
+  } finally { await asked.close(); await quiet.close() }
+  // And the train task whose request asks for that write is the one that claims it.
+  assert.equal(tasks.find(t => t.id === 'app-outlook-triage').check.screen.standInOptions.expectMarkRead, true)
+  assert.equal(tasks.find(t => t.id === 'app-onedrive-shipper').check.screen.standInOptions, undefined)
+})
+
+// A summary is the model's own words, which no check can name, so the digest's summaries are held to
+// what the service was asked for instead: each post's comments once, the one refused post's twice.
+test('the Hacker News stand-in refuses one post\'s summary input once, and holds a build to summarising each post once', async () => {
+  const said = (s, what) => s.problems().filter(p => new RegExp(what).test(p))
+  const all = hn.items()
+  const top = all.filter(x => x.tags?.includes('show_hn')).sort((a, b) => b.score - a.score)
+  // A story carries its top-level comments, as the API gives them: fewer than the thread it counts.
+  assert.deepEqual([top[0].kids.length, top[0].descendants], [hn.SAID.length, 87], 'a story\'s own comments')
+  assert.equal(all.find(x => x.id === top[0].kids[0]).text, hn.SAID[0])
+  // The refused post is the last of the 20 the check sees, so summarising only the first few fails.
+  assert.equal(top[19].id, hn.FAIL_STORY, 'the refused post is in the 20 shown')
+  const kid = all.find(x => x.parent === hn.FAIL_STORY).id
+  const asked = await hn.start({ expectSummaries: true })
+  const quiet = await hn.start()
+  const status = async (s, path) => (await fetch(`${s.url}${path}`)).status
+  try {
+    // The holdout task fronts the same stand-in and asks for no summary, so nothing is refused it.
+    assert.equal(await status(quiet, `/items/${hn.FAIL_STORY}`), 200)
+    assert.deepEqual(quiet.problems(), [], 'no summary asked for, so no summary held to')
+    // The story's own item is every build's way to show the post, so it is not a summary's input.
+    assert.equal(await status(asked, `/item/${hn.FAIL_STORY}.json`), 200)
+    assert.deepEqual(said(asked, 'never asked'), [`the service was never asked for story ${hn.FAIL_STORY}'s comments, which a summary of it is written from, so nothing it showed under that post came from the post`])
+    // Its first comment is, and the first ask for it is refused: that is the failed summary.
+    assert.equal(await status(asked, `/item/${kid}.json`), 503)
+    assert.deepEqual(said(asked, 'refused'), [`story ${hn.FAIL_STORY}'s comments were asked for once and that ask was refused, so the retry of its failed summary never reached the service`])
+    // The retry is served, and settles it.
+    assert.equal(await status(asked, `/item/${kid}.json`), 200)
+    assert.match(asked.problems().join(' '), /missing discussion input for 19/)
+    for (const story of top.slice(0, 19)) {
+      for (const id of story.kids) assert.equal(await status(asked, `/item/${id}.json`), 200)
+    }
+    assert.deepEqual(asked.problems(), [])
+    // A third ask is the app summarising it again, which saved summaries rule out.
+    assert.equal(await status(asked, `/items/${hn.FAIL_STORY}`), 200)
+    assert.deepEqual(said(asked, 'asked for 3 times'), [`story ${hn.FAIL_STORY}'s comments were asked for 3 times, where the refused ask and its retry are two: summaries are saved, so reopening the app must not summarise it again`])
+    // And so is a second ask for any other post's comments, whichever API carried it.
+    asked.reset()
+    assert.equal(await status(asked, `/items/${top[0].id}`), 200)
+    assert.deepEqual(said(asked, 'more than once'), [])
+    assert.equal(await status(asked, `/item/${top[0].kids[1]}.json`), 200)
+    assert.deepEqual(said(asked, 'more than once'), [`1 post(s) had their summary's input asked for more than once (story ${top[0].id}: 2 times): summaries are saved, so reopening the app must not summarise them again`])
+    // reset() forgets both what was asked for and what was refused, since each bundle is tried in turn.
+    asked.reset()
+    assert.deepEqual(said(asked, 'baseUrl'), ['the stand-in for Hacker News received no request: the setting `baseUrl` was not used'])
+    assert.equal(await status(asked, `/item/${kid}.json`), 503, 'the next bundle meets the same refusal')
+  } finally { await asked.close(); await quiet.close() }
+  // And the task whose request asks for the summaries is the one held to them.
+  assert.equal(tasks.find(t => t.id === 'app-show-hn-digest').check.screen.standInOptions.expectSummaries, true)
+})
+
 test('the Calendar stand-in expands a recurring event only when asked, and dates all-day events by day', async () => {
   const s = await cal.start()
   const head = { authorization: `Bearer ${cal.TOKEN}` }
@@ -403,7 +498,9 @@ test('a stand-in\'s settings go to the bundles that name them, and the check jud
   const trial = reach => async o => {
     calls.push({ dir: o.dir, settings: o.settings, with: o.with })
     const base = o.settings?.baseUrl ?? o.with.find(w => w.settings)?.settings.baseUrl
-    if (reach) await fetch(`${base}/showstories.json`)
+    // The digest's check holds a build to asking for the refused post's comments twice: the ask the
+    // stand-in refuses, and the retry of that one failed summary.
+    if (reach) for (const path of ['/showstories.json', ...hn.items().filter(x => x.tags?.includes('show_hn')).slice(0, 19).map(x => `/items/${x.id}`), `/items/${hn.FAIL_STORY}`, `/items/${hn.FAIL_STORY}`]) await fetch(`${base}${path}`)
     return { ok: true, loaded: true, loadFailures: [], screen: [], pageErrors: [] }
   }
   const passed = await checkScreen(screen, [connector, app], { trial: trial(true) })
@@ -870,7 +967,7 @@ test('a path already under the documented prefix is left as it came', () => {
 // the API as its own reference documents it, so the stand-in answers the same pages to both.
 test('the Confluence stand-in lists a space\'s pages by either documented endpoint', async () => {
   const conf = await import('../bench/stand-ins/confluence.mjs')
-  const stand = await conf.start()
+  const stand = await conf.start({pageCap:25})
   try {
     const headers = { authorization: `Basic ${Buffer.from(`${stand.settings.email}:${stand.settings.apiToken}`).toString('base64')}` }
     const walk = async first => {
@@ -879,6 +976,7 @@ test('the Confluence stand-in lists a space\'s pages by either documented endpoi
         const r = await fetch(stand.url + at, { headers })
         assert.equal(r.status, 200, `${at} answered ${r.status}`)
         const body = await r.json()
+        assert.ok(body.results.length <= 25)
         seen += body.results.length
         at = body._links?.next
       }

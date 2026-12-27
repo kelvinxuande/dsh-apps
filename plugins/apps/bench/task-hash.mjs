@@ -42,7 +42,8 @@ export async function taskHash(task, byId = new Map()) {
   for (const id of task.steps ?? []) h.update(`${id}\n${byId.get(id) ? await taskHash(byId.get(id)) : ''}\n`)
   const screen = task.check?.screen
   if (screen?.standIn) for (const text of await standInSources(screen.standIn)) h.update(text)
-  for (const s of screen?.steps ?? []) if (s.file) h.update(await readFile(join(standInDir, s.file)).catch(() => Buffer.alloc(0)))
+  // An upload step names one sample, or a list of them for a field that takes several.
+  for (const s of screen?.steps ?? []) for (const f of s.file === undefined ? [] : [s.file].flat()) h.update(await readFile(join(standInDir, f)).catch(() => Buffer.alloc(0)))
   // Only where a task has them, so that every other task keeps its hash.
   if (task.source?.sha256) h.update(`source\n${task.source.sha256}\n`)
   if (task.setup) {

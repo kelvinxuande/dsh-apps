@@ -261,6 +261,18 @@ Not gated: dsh's own packages (`@deepseek-ai/...`, the official catalog included
 
 **After the install.** A local bundle is installed as a link to its folder, so a later edit there is live with no trial behind it. Each install the gate allows is noted with the fingerprint it allowed (`<dsh home>/dsh-apps/installed.json`, `src/installed.ts`), once the call has ended without an error and the profile links the folder. When the app starts and when a session begins, each noted bundle still linked is hashed again; one that changed is turned off once for that change, and Apps Agent's sessions ask the user to let it be trialled again. For the agent, turning it back on (`set_bundle`) is an install the gate decides; a user who turns it on from the Plugins page has accepted it as it is and is not asked again for that change. Bundles the gate never let in are not checked.
 
+The registry serializes updates through a directory named `installed.json.lock`.
+A writer reports an error after waiting 30 seconds. If a process was interrupted,
+stop the Harness instances sharing that home and check for an abandoned empty lock
+directory before restarting. Preserve an unreadable registry for recovery. A
+failed disable is retried on the next check until the profile confirms the bundle
+is off. The session reports failures through the changed-bundles section.
+
+When a connector changes, run the independent evaluation again with the new
+connector. The gate matches the app and connector fingerprints together. During
+reuse, each matching proof is checked against the local run and its recorded
+connector folders. An unavailable folder requires a fresh trial.
+
 ## Other guards
 
 All in Apps Agent only (`src/mode.ts`). Two kinds, which differ in what they are worth.
@@ -332,3 +344,18 @@ The mode row (`apps-mode` in `preset/mode.yml`) takes nine settings: `library`, 
 Apps Agent is built and tried on macOS. The fallback paths for the dsh CLI and for a package manager are the macOS app's and Homebrew's, and `PATH` is split on `:` (`src/runtime.ts`).
 
 `package.json` declares `engines.dsh` `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`: the floor is the oldest dsh the plugin is known to load on, and the second set takes in 0.3.0's pre-releases, which, as npm reads ranges, `<0.4.0` alone would not. Its `@deepseek-ai` packages are pinned to the version it is built and tested against (`@deepseek-ai/dsh-tools`). A bundle Apps Agent scaffolds takes the running dsh as its floor and the next minor version as its ceiling (`>=0.3.0-rc.4 <0.4.0` on 0.3.0-rc.4; `dshRange` in `src/runtime.ts`), so none claims a dsh minor version it was not built on. Two lists are read from dsh's packages: `SHIPPED_MODES` in `src/trial.ts` (the mode ids dsh ships, with Apps Agent's own `apps`: the modes that are never a bundle's, so that a trial can tell which mode a bundle added) and `ROW_TOOLS` in `src/mode-scaffold.ts` (the tools each of dsh's tool rows defines). Checking them, and raising the range, are steps of [Raising the dsh pin](../../../docs/development.md#raising-the-dsh-pin).
+
+## Checking a library checkout
+
+After building, run `node scripts/audit-library.mjs /path/to/library` in the plugin.
+Supply a second argument to target a specific Harness version instead of the installed Desktop version. The report distinguishes the entry's recorded status, a matching fingerprint,
+the target it claims, and eligibility for local reuse. A simulated service only
+establishes behavior against the simulation. A real-service claim applies only
+to the recorded operations. Repeat live checks with dedicated test accounts
+after relevant changes. Keep consequential writes out of routine live checks.
+
+The report also identifies older request readers and compares installed package
+versions with the lockfile. This comparison does not authenticate installed
+files. Bundle fingerprints cover the lockfile and exclude node_modules. For a
+reproducible trial, use a clean checkout, install with npm ci in the bundle,
+and retain the runtime and platform information alongside the results.
