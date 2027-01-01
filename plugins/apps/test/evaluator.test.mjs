@@ -121,6 +121,32 @@ test('a held-out journey that filters and then writes is answered from the recor
   assert.equal((await run(held(['E1', 'E3']), [open, filter])).unknown, 1, 'an example with no recording joins nothing')
 })
 
+test('a held-out journey of two examples that only read may make the same read for each of them', async t => {
+  const { JourneyFixtures } = await import('../lib/fixtures.js')
+  const { openTap } = await import('../lib/tap.js')
+  const { createServer } = await import('node:http')
+  const service = createServer((req, res) => res.end('12 issues'))
+  await new Promise(r => service.listen(0, '127.0.0.1', r))
+  t.after(() => service.close())
+  const origin = `http://127.0.0.1:${service.address().port}`
+  const fixtures = new JourneyFixtures()
+  const run = async (journey, reads) => {
+    const replay = fixtures.replay(journey, false)
+    const kept = []
+    const tap = await openTap(origin, { keep: e => kept.push(e), ...(replay ? { replay } : {}) })
+    for (let i = 0; i < reads; i++) await (await fetch(tap.url + '/issues')).text()
+    await tap.close()
+    if (!replay) fixtures.remember(journey, kept, false)
+    return replay?.seen.unknown
+  }
+  // The app reads the whole list when it opens and again for each filter, and filters it itself.
+  await run({ example: 'E2' }, 2)
+  await run({ example: 'E3' }, 2)
+  // A note written by another example changes the stand-in, so what follows is answered from recordings.
+  fixtures.remember({ example: 'E4' }, [], true)
+  assert.equal(await run({ example: 'E2', held: true, joins: ['E2', 'E3'] }, 3), 0)
+})
+
 for (const [form, encode, decode] of [
   ['a form', f => new URLSearchParams(f).toString(), b => Object.fromEntries(new URLSearchParams(b))],
   ['JSON', JSON.stringify, JSON.parse],
@@ -837,6 +863,22 @@ test('an "expect" that describes the screen in a sentence of the plan, rather th
   // Only "expect" steps, and only against a screen the plan names.
   assert.equal(describesScreen({ action: 'click', text: 'the note is listed and the screen says 1 note' }, screened.screen), undefined)
   assert.equal(describesScreen({ action: 'expect', text: 'the note is listed and the screen says 1 note' }), undefined)
+})
+
+test('an "expect" that describes the screen is left out when another checks the same moment, and refused when none does', () => {
+  const said = 'the note is listed and the screen says 1 note'
+  const add = text => [{ action: 'type', label: 'New note', text }, { action: 'click', text: 'Add note' }]
+  const expect = text => ({ action: 'expect', text })
+  const answer = first => parseWritten(JSON.stringify({ journeys: [
+    { example: 'e1', steps: first },
+    { example: 'e2', steps: [...add('call the bank'), expect('2 notes')] },
+    { example: 'e1', held: true, joins: ['e1', 'e2'], steps: [...add('buy oat milk'), ...add('call the bank'), expect('2 notes')] },
+  ] }), plan, 'notes', screened.screen)
+  const kept = [...add('buy oat milk'), expect('1 note')]
+  for (const steps of [[...kept, expect(said)], [...add('buy oat milk'), expect(said), expect('1 note')]]) {
+    assert.deepEqual(answer(steps).written?.journeys[0].steps, kept)
+  }
+  assert.match(answer([...add('buy oat milk'), expect(said), ...add('call the bank'), expect('2 notes')]).problem, /says what the screen does/, 'a check after a later action is not of the same moment')
 })
 
 test('text an example quotes is a value the screen shows, so a journey may expect it however long it is', () => {

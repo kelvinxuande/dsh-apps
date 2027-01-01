@@ -311,6 +311,20 @@ export function describesScreen(step: ScreenStep, screen?: ScreenContract, quote
   return screenWording(screen).includes(bare) ? undefined : step.text
 }
 
+/**
+ * The steps without each "expect" that describes the screen, where another "expect" checks the same
+ * moment: one the same action led to, with no action between them. Long data an example gives without
+ * quotes reads as such a sentence, and asked again the evaluator writes it again. A step that is the
+ * only check of its moment stays, and the answer is refused for it.
+ */
+export function withoutDescriptions(steps: readonly ScreenStep[], describes: (step: ScreenStep) => boolean): ScreenStep[] {
+  const checked = (from: number, by: number): boolean => {
+    for (let i = from + by; steps[i]?.action === 'expect'; i += by) if (!describes(steps[i]!)) return true
+    return false
+  }
+  return steps.filter((s, i) => !describes(s) || !(checked(i, -1) || checked(i, 1)))
+}
+
 /** The spans the plan's examples put in quotes ("…", '…', “…”, ‘…’): values given word for word. An apostrophe inside a word opens none. */
 export const quotedSpans = (plan: Pick<Plan, 'examples'>): string[] =>
   plan.examples.flatMap(e => [e.input, e.expect, e.from ?? ''].flatMap(t => [...t.matchAll(/"([^"\n]+)"|“([^”\n]+)”|‘([^’\n]+)’|(?<![\p{L}\p{N}])'([^'\n]+)'(?![\p{L}\p{N}])/gu)].map(m => (m[1] ?? m[2] ?? m[3] ?? m[4]).trim()))).filter(Boolean)
@@ -456,8 +470,9 @@ export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'example
   const loose = journeys.flatMap(j => j.steps.flatMap(s => ungrounded(s, words).map(w => `"${w}"`)))
   if (loose.length) return { problem: `its steps name ${[...new Set(loose)].join(', ')}, which the plan does not say. A check may hold the app only to what the user agreed to` }
   const quoted = quotedSpans(plan)
-  for (const j of journeys) for (const s of j.steps) {
-    const said = describesScreen(s, screen, quoted)
+  for (const j of journeys) {
+    j.steps = withoutDescriptions(j.steps, s => describesScreen(s, screen, quoted) !== undefined)
+    const said = j.steps.map(s => describesScreen(s, screen, quoted)).find(Boolean)
     if (said) return { problem: `the ${j.held ? 'held-out journey' : `journey for ${j.example}`} expects "${said}", which says what the screen does and is not wording it shows. An "expect" names a few words the screen puts on the page: one of the wordings the screen shows, or a value the plan says it works out (a count, a size, a name), never an example's own sentence` }
   }
   // A journey the screen would refuse whatever the app does is found here, not after the app was changed to answer it.

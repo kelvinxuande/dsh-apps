@@ -8,6 +8,8 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: an app whose examples list long values without quotes, such as email subjects, gets its checks. The evaluator's whole answer used to be refused for expecting such a value; now only that step is left out when another checks the same moment.
+- **dsh-apps**: the held-out check that joins two examples which only read, such as two filters, is no longer set aside when the app reads the same data again for each.
 - **dsh-apps**: a trial that must pass three times makes its second and third run at the same time.
 - **dsh-apps**: a check that an app keeps what it saved can run. A new screen step, `reopen`, leaves the app and opens it again; before, the check waited for saved data that a fresh trial never has.
 - **dsh-apps**: a check of an app whose own model call writes the result waits up to 120 seconds when it names no time, and no longer fails after 10.
