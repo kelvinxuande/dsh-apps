@@ -99,7 +99,12 @@ export interface Written {
   journeys: Journey[]
   /** What the model found the plan leaves unsaid, for the user to settle before they agree. */
   questions?: string[]
+  /** The examples with no journey because the plan gives no value to type or to expect. */
+  unclear?: Unclear[]
 }
+
+/** An example the panel shows, and the value the plan must give before a journey can be written for it. */
+export interface Unclear { example: string; needs: string }
 
 /** Each confirmation consumes a distinct approval and changes its account. The recording
  * of one refund cannot authorize a second one or answer a request for another charge.
@@ -138,7 +143,7 @@ The app is already open when a journey starts: the host opens it from its tile. 
      {"action": "expect", "text": "<text that must be on the screen>"}
    For a repeated button or status in a list, use "row" on the click or expect with the visible identifier from the example. Use the same identifier when checking the result.
 
-   Name a field by the label the plan gives it and a button by the words the plan gives it. Use only labels, button words and wording the plan states: never invent a field, a button or a message, and never use a CSS selector. If an example needs something the plan does not name, leave that journey out and say so in "questions", naming the example's id there.
+   Name a field by the label the plan gives it and a button by the words the plan gives it. Use only labels, button words and wording the plan states: never invent a field, a button or a message, and never use a CSS selector. If an example needs something the plan does not name, leave that journey out and say so in "questions", naming the example's id there. When what it lacks is a value (what to type, the row to use, the count or name then shown), name the example in "unclear" too, with the value it needs.
 
    A "type" replaces what the field held, as a person who selects a filled field and types over it; with "" as its "text" it clears the field, which is how a journey takes a filter off again.
 
@@ -157,7 +162,7 @@ The app is already open when a journey starts: the host opens it from its tile. 
    End it on text only the second part puts there. Where the plan names something that counts or adds up what is on the screen, and the second part changes that value, expect the new value: it is new text, and it is wrong unless the first part's result is still there. The expects after the second part's last step may also name the first part's result, still shown, but at least one must name what only the second part put there: never only a value the second part leaves as it was, which is what an example that is refused does. Where the second part is refused, expect the words the plan says it answers with and nothing else. Join two examples whose second part changes what the screen shows; never two that end on the same text. It may join an example you left to a question for want of text to expect, as the first of the two, and never one named in "outside" or one with a "setup". When fewer than two examples have a journey of their own and you can join no two, leave it out. The screen refuses a step whose expects show nothing it changed, and the steps after it never run, so one such step fails the journey however good the app is.
 
 Answer with one JSON object and nothing else:
-{"journeys": [{"example": "<the example's id>", "steps": [...]}, {"example": "<the id of one that starts elsewhere>", "setup": "<what must be in place first>", "steps": [...]}, {"example": "<the first of the two>", "held": true, "joins": ["<id>", "<id>"], "steps": [...]}], "questions": ["<anything the plan leaves unsaid>"], "outside": ["<the id of an example nothing on the panel shows>"]}`
+{"journeys": [{"example": "<the example's id>", "steps": [...]}, {"example": "<the id of one that starts elsewhere>", "setup": "<what must be in place first>", "steps": [...]}, {"example": "<the first of the two>", "held": true, "joins": ["<id>", "<id>"], "steps": [...]}], "questions": ["<anything the plan leaves unsaid>"], "outside": ["<the id of an example nothing on the panel shows>"], "unclear": [{"example": "<the id of an example left out for want of a value>", "needs": "<the value the plan must give>"}]}`
 
 /** One failed read, one user action, and a distinct result after the action. */
 export function showsRetry(steps: readonly ScreenStep[], retry: NonNullable<Plan['examples'][number]['retry']>): boolean {
@@ -367,7 +372,7 @@ export function journeyProblem(steps: readonly ScreenStep[], app?: string): stri
  * `unseen`, with a problem, is the evaluator's reasons when it wrote no journey at all and gave one for every
  * example: nothing in the plan is seen on the app's screen, which only a change to the plan answers.
  */
-export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'examples'>, app?: string, screen?: ScreenContract): { written: Written; questions: string[] } | { problem: string; unseen?: string[] } {
+export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'examples'>, app?: string, screen?: ScreenContract): { written: Written; questions: string[] } | { problem: string; unseen?: string[]; unclear?: Unclear[] } {
   const body = text.match(/\{[\s\S]*\}/)?.[0]
   let v: Record<string, unknown>
   try { v = JSON.parse(body ?? '') as Record<string, unknown> } catch { return { problem: 'its answer was not one JSON object' } }
@@ -402,9 +407,12 @@ export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'example
   const asked = (id: string) => questions.some(q => q.includes(id))
   const uncovered = [...ids].filter(id => !shown.some(j => j.example === id))
   const missing = uncovered.filter(id => !asked(id))
+  const away = new Set((Array.isArray(v.outside) ? v.outside as unknown[] : []).map(str))
+  const vague = (Array.isArray(v.unclear) ? v.unclear as Record<string, unknown>[] : []).map(u => ({ example: str(u?.example), needs: str(u?.needs).slice(0, 300) })).filter(u => uncovered.includes(u.example) && !away.has(u.example) && u.needs)
+  const unclear = vague.length ? { unclear: vague } : {}
   const reasons = (Array.isArray(v.questions) ? v.questions as unknown[] : []).map(str).filter(Boolean)
   const unseen = !raw.length && ids.size > 0 && [...ids].every(id => reasons.some(q => new RegExp(`\\b${id}\\b`).test(q))) ? reasons : undefined
-  if (!shown.length || missing.length) return { ...(unseen ? { unseen } : {}), problem: `it wrote no usable journey for ${missing.length ? `example ${missing.join(', ')}` : 'any example'} (each needs an "expect" last; an example the panel does not show needs its id in "questions")` }
+  if (!shown.length || missing.length) return { ...(unseen ? { unseen } : {}), ...unclear, problem: `it wrote no usable journey for ${missing.length ? `example ${missing.join(', ')}` : 'any example'} (each needs an "expect" last; an example the panel does not show needs its id in "questions")` }
   // An example whose setup lies outside the panel is let go however many the plan holds, so long as
   // a question names it too. A plan may put two behind settings the panel cannot reach — a key the
   // service refuses and a second spreadsheet — and one allowance between them forces a journey for
@@ -413,7 +421,7 @@ export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'example
   // two examples of its own to join, so asking cannot empty the gate.
   const outside = new Set((Array.isArray(v.outside) ? v.outside as unknown[] : []).map(str).filter(id => ids.has(id) && asked(id)))
   const chosen = uncovered.filter(id => !outside.has(id))
-  if (chosen.length > 1) return { problem: `it wrote no journey for examples ${chosen.join(', ')}. Only one example may be left to a question, unless the panel cannot reach its setup and "outside" names it as well; write a journey for the rest` }
+  if (chosen.length > 1) return { ...unclear, problem: `it wrote no journey for examples ${chosen.join(', ')}. Only one example may be left to a question, unless the panel cannot reach its setup and "outside" names it as well; write a journey for the rest` }
   // The held-out journey may join the one example left to a question: its steps can be done on the
   // panel though the plan gives no text to end a journey of its own on. It never joins one whose setup
   // the panel cannot reach. With one example alone to do on the panel there may be no two to join, so
@@ -444,7 +452,7 @@ export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'example
   for (const j of journeys) { const wrong = journeyProblem(j.steps, app); if (wrong) return { problem: `the ${j.held ? 'held-out journey' : `journey for ${j.example}`} cannot run: ${wrong}` } }
   // A step against the screen the user agreed to: a control it does not have, or one worked the wrong way.
   for (const j of journeys) for (const s of j.steps) { const off = contractProblem(s, screen); if (off) return { problem: `the ${j.held ? 'held-out journey' : `journey for ${j.example}`} does not fit the screen the user agreed to: ${off}` } }
-  return { written: { plan: planKey(plan, screen), journeys, ...(questions.length ? { questions } : {}) }, questions }
+  return { written: { plan: planKey(plan, screen), journeys, ...(questions.length ? { questions } : {}), ...unclear }, questions }
 }
 
 export async function readWritten(dir: string): Promise<Written | undefined> {
@@ -487,7 +495,7 @@ export async function ensureWritten(opts: { dir: string; bundle: PlanBundle; pla
   try { return await job } finally { if (writing.get(opts.dir) === job) writing.delete(opts.dir) }
 }
 
-type WrittenOrNot = { written: Written; questions?: string[] } | { problem: string; unseen?: string[] }
+type WrittenOrNot = { written: Written; questions?: string[] } | { problem: string; unseen?: string[]; unclear?: Unclear[] }
 const writing = new Map<string, Promise<WrittenOrNot>>()
 
 /**
@@ -505,17 +513,18 @@ async function writeOnce(opts: { dir: string; bundle: PlanBundle; plan: Plan; as
   const { system, user } = evaluatorPrompt(opts.bundle, opts.plan)
   let problem = ''
   const unseen: (string[] | undefined)[] = []
+  let unclear: Unclear[] | undefined
   for (let attempt = 0; attempt < 2; attempt++) {
     let answer: string
     const asked = attempt ? `${user}\n\nYour last answer could not be used: ${problem}. Answer again with the one JSON object.` : user
     try { answer = await opts.ask(system, asked) } catch (e) { await noteAsk(opts.dir, system, { plan: planKey(opts.plan, opts.bundle.screen), user: asked, failed: (e as Error).message }); return { problem: `the model could not be asked: ${(e as Error).message}` } }
     const parsed = parseWritten(answer, opts.plan, opts.bundle.name, opts.bundle.screen)
     await noteAsk(opts.dir, system, { plan: planKey(opts.plan, opts.bundle.screen), user: asked, answer, ...('problem' in parsed ? { problem: parsed.problem } : {}) })
-    if ('problem' in parsed) { problem = parsed.problem; unseen.push(parsed.unseen); continue }
+    if ('problem' in parsed) { problem = parsed.problem; unseen.push(parsed.unseen); unclear = parsed.unclear; continue }
     await saveWritten(opts.dir, parsed.written)
     return { written: parsed.written, ...(parsed.questions.length ? { questions: parsed.questions } : {}) }
   }
-  return { problem, ...(unseen.every(Boolean) ? { unseen: unseen.at(-1)! } : {}) }
+  return { problem, ...(unseen.every(Boolean) ? { unseen: unseen.at(-1)! } : {}), ...(unclear ? { unclear } : {}) }
 }
 
 /**
@@ -564,6 +573,8 @@ export async function rewriteJourney(opts: { dir: string; bundle: PlanBundle; pl
 export interface JourneyRun {
   /** The app did not load, so the journey could not run. */
   unloadable?: boolean
+  /** A broken copy sent a request the recording lacks, so the run says nothing of it. */
+  unscored?: boolean
   ok: boolean
   steps: { step: string; ok: boolean; detail?: string; note?: string }[]
   /** A picture of the screen as the journey left it. */
@@ -588,6 +599,8 @@ export interface EvaluatorRun {
   answered: string[]
   /** Some journey could not run because the app did not load. */
   unloadable: boolean
+  /** A journey of a broken copy could not be answered from the recording. */
+  unscored?: boolean
   /** What the screens showed, in a form two runs can be compared by (mutants.ts). */
   trace: string
   /** The journeys as this run left them: one written again in place of the one that failed of itself, one set aside marked so. Kept when they differ from those given. */
@@ -610,6 +623,7 @@ export async function runJourneys(written: Written, trial: (journey: Journey) =>
   const answered: string[] = []
   const trace: string[] = []
   let unloadable = false
+  let unscored = false
   let counted = 0
   let notRun = 0
   let setupMismatch: JourneyRun['setupMismatch']
@@ -669,13 +683,15 @@ export async function runJourneys(written: Written, trial: (journey: Journey) =>
     counted++
     if (r.ok && !journey.held) answered.push(journey.example)
     if (r.unloadable) unloadable = true
-    trace.push(`${journey.example}${journey.held ? ' (held)' : ''}: ${r.steps.map(s => `${s.ok ? '✓' : '✗'} ${s.step}`).join(' | ')}${r.why ? ` | ${r.why}` : ''}`)
+    if (r.unscored) unscored = true
+    // In the order written, so that two runs that took the journeys in another order compare.
+    trace[place] = (`${journey.example}${journey.held ? ' (held)' : ''}: ${r.steps.map(s => `${s.ok ? '✓' : '✗'} ${s.step}`).join(' | ')}${r.why ? ` | ${r.why}` : ''}`)
     if (r.ok) continue
     const stopped = r.steps.find(s => !s.ok)
     const notes = r.steps.filter(s => s.ok && s.note).map(s => s.note!)
     failures.push({ example: journey.example, ...(notes.length ? { notes } : {}), ...(r.picture ? { picture: r.picture } : {}), ...(stopped ? { step: stopped.step, ...(stopped.detail ? { detail: stopped.detail } : {}) } : {}), ...(r.why ? { why: r.why } : {}), ...(journey.held ? { held: true, ...(journey.joins ? { joins: journey.joins } : {}) } : {}) })
   }
-  return { journeys: counted, passed: counted - failures.length, failures, faults, answered, unloadable, trace: trace.join('\n'), written: { ...written, journeys: kept }, ...(notRun ? { notRun } : {}), ...(setupMismatch ? { setupMismatch } : {}) }
+  return { journeys: counted, passed: counted - failures.length, failures, faults, answered, unloadable, trace: trace.filter(Boolean).join('\n'), ...(unscored ? { unscored } : {}), written: { ...written, journeys: kept }, ...(notRun ? { notRun } : {}), ...(setupMismatch ? { setupMismatch } : {}) }
 }
 
 /** An evaluator run as a trial's record keeps it: what a later run of the same folder is compared with. */

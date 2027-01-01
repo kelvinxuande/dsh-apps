@@ -134,6 +134,38 @@ test('a proven starting mismatch stops the shared run and gives no credit to ski
   assert.doesNotMatch(evaluatorText(run), /Make the screen/)
 })
 
+test('an example left out for want of a value is named with what it needs', async () => {
+  const three = { ...plan, examples: [...plan.examples, { id: 'e3', input: 'type a status and press Apply', expect: 'only those rows stay' }] }
+  const given = { ...JSON.parse(answer()), questions: ['e3 names no status'], unclear: [{ example: 'e3', needs: 'a status and its count' }, { example: 'e1', needs: 'it has a journey' }, { example: 'e9', needs: 'no such example' }] }
+  const parsed = parseWritten(JSON.stringify(given), three)
+  assert.deepEqual(parsed.written.unclear, [{ example: 'e3', needs: 'a status and its count' }])
+  assert.equal(parseWritten(JSON.stringify({ ...given, outside: ['e3'] }), three).written.unclear, undefined, 'the chat shows that one')
+  const four = { ...three, examples: [...three.examples, { id: 'e4', input: 'press Sort', expect: 'the rows are sorted' }] }
+  const two = parseWritten(JSON.stringify({ ...given, questions: ['e3 and e4 lack values'], unclear: [...given.unclear, { example: 'e4', needs: 'the first row' }] }), four)
+  assert.match(two.problem, /Only one example may be left/)
+  assert.deepEqual(two.unclear.map(u => u.example), ['e3', 'e4'])
+})
+
+test('a sample named without its folder is the one file of that name in the bundle', async t => {
+  const { screenFor } = await import('../lib/tools.js')
+  const dir = await mkdtemp(join(tmpdir(), 'sample-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  for (const d of ['test/sample', 'node_modules/x']) await mkdir(join(dir, d), { recursive: true })
+  for (const f of ['test/sample/notes.txt', 'node_modules/x/notes.txt']) await writeFile(join(dir, f), 'x')
+  const at = file => screenFor(dir, [{ action: 'upload', label: 'File', file }])[0].file
+  assert.equal(at('notes.txt'), join(dir, 'test/sample/notes.txt'))
+  assert.equal(at('test/notes.txt'), join(dir, 'test/notes.txt'), 'a path is taken as it is')
+  assert.equal(at('other.txt'), join(dir, 'other.txt'))
+  await writeFile(join(dir, 'test/notes.txt'), 'y')
+  assert.equal(at('notes.txt'), join(dir, 'notes.txt'), 'two files of that name: neither is guessed')
+})
+
+test('journeys taken in another order leave the same trace', async () => {
+  const written = { journeys: ['E1', 'E2'].map(example => ({ example, steps: [] })) }
+  const trial = async () => ({ ok: true, steps: [] })
+  assert.equal((await runJourneys(written, trial, { failedBefore: ['E2'] })).trace, (await runJourneys(written, trial)).trace)
+})
+
 test('a journey the recording cannot answer is owed to a run by itself, and the others go on', async () => {
   const written = { journeys: [...['E1', 'E2', 'E3'].map(example => ({ example, steps: [] })), { example: 'E1', held: true, joins: ['E1', 'E2'], steps: [] }] }
   const lacks = j => j.held || j.example === 'E2'

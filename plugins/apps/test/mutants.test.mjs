@@ -1,7 +1,7 @@
 /** The host's broken copies of a bundle (src/mutants.ts): what each operator changes in a connector's code and in an app's screen, and how the kills are counted. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pageMarkers, closing, countKills, journeysForCopy, isScreen, killsEnough, killsText, mutantsOf, KILL_RATE } from '../lib/mutants.js'
+import { pageMarkers, closing, countKills, journeysForCopy, isScreen, killsEnough, killsText, mutantsOf, KILL_RATE, onlyApart, killCounts } from '../lib/mutants.js'
 
 test('a broken control is exercised first without changing the original order or losing other checks', () => {
   const written = { journeys: [
@@ -123,7 +123,7 @@ const SCREEN = `export default defineClient({ setup() {
       return h('form', { onSubmit: add },
         h('input', { value: text, onChange: event => setText(event.target.value) }),
         h('button', { type: 'submit' }, 'Add note'),
-        h('ul', null, notes.map(note => h('li', { key: note.id }, note.text))))
+        h('ul', null, notes.map(note => h('li', { key: note.id }, note.text))), error)
     }
     return { App }
 } })
@@ -152,6 +152,38 @@ test('an app\'s screen is broken before its host half, and a connector\'s own pa
   const app = mutantsOf([{ file: 'index.js', text: SOURCE }, { file: 'client.js', text: SCREEN }], 6)
   assert.deepEqual(app.map(m => m.op), ['dead-control', 'stale-screen', 'unsent-field', 'first-page', 'no-credential', 'error-as-success'])
   assert.ok(mutantsOf([{ file: 'index.js', text: SCREEN }], 50).every(m => !m.seen), 'only the file named client.js is a screen')
+})
+
+test('a break no user would meet is not made, and one that shows a failure comes last', () => {
+  const reader = "async function handle(req) { const parts = []; for await (const chunk of req) { parts.push(chunk) } return parts }\nasync function all(pages) { for await (const page of pages) { use(page) } }"
+  assert.deepEqual(mutantsOf([{ file: 'index.js', text: reader }], 9).filter(x => x.op === 'first-page').map(x => x.site), ['all:2'])
+  const text = `function App() {
+  const [values, setValues] = React.useState({})
+  const [view, setView] = React.useState(null)
+  const set = (key, value) => setValues(was => ({ ...was, [key]: value }))
+  const load = body => {
+    if (!body.ok) setView({ rows: [], error: body.error })
+    else setView({ rows: body.rows, error: '' })
+  }
+  return h('p', null, view.rows.length)
+}`
+  const stale = mutantsOf([{ file: 'client.js', text }], 9).filter(x => x.op === 'stale-screen').map(x => x.what.split(' no longer')[0])
+  assert.deepEqual(stale, ['setView at line 7', 'setView at line 6'], 'state the screen never reads is no site')
+  assert.match(mutantsOf([{ file: 'client.js', text: text.replace('view.rows.length', 'values.name') }], 9).find(x => x.op === 'stale-screen').what, /^setValues at line 4/)
+})
+
+test('a copy that could not be scored is neither caught, missed nor said not to load', async () => {
+  const text = "function App() { return h('button', { onClick: () => retry(1) }, Icon('refresh-cw'), 'Retry summary') }"
+  const [dead] = mutantsOf([{ file: 'client.js', text }], 1)
+  const click = { action: 'click', text: 'Retry summary' }
+  const apart = { journeys: [{ example: 'E1', steps: [{ action: 'expect', text: '20 posts' }] }, { example: 'E2', setup: 'one summary fails', steps: [click] }] }
+  assert.equal(onlyApart(apart, dead), true)
+  assert.equal(onlyApart({ journeys: [...apart.journeys, { example: 'E3', steps: [click] }] }, dead), false, 'a journey run on copies uses it')
+  assert.equal(onlyApart({ journeys: [apart.journeys[0]] }, dead), false, 'a control no journey uses is a miss')
+  const k = await countKills([dead, dead], { trace: '' }, async () => ({ unloadable: false, unscored: true, passed: true, trace: '' }))
+  assert.deepEqual([k.unscored, k.unloadable, k.survived, k.rate], [2, 0, 0, undefined])
+  assert.equal(killCounts(k).unscored, 2)
+  assert.match(killsText(k), /0 did not load, 2 could not be scored/)
 })
 
 test('a broken screen that passes every journey is a miss, never left out', async () => {

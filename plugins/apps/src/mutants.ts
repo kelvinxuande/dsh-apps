@@ -78,6 +78,8 @@ function firstPage(text: string): Change[] {
   for (const m of text.matchAll(/\b(?:while\s*\([^)]*\)|for\s*(?:await\s*)?\([^)]*\)|do)\s*\{/g)) {
     // A loop over a list in hand (`for (const x of xs)`) is not paging; `for await` and a `for` with a test are.
     if (/^for\s*\(\s*(?:const|let|var)\s+[^;]*\b(?:of|in)\b/.test(m[0])) continue
+    // Nor is reading the body of a request sent to the bundle: a small one comes in one piece.
+    if (/\bof\s+(?:req|request)\s*\)/.test(m[0])) continue
     const open = m.index + m[0].length - 1
     const close = closing(text, open)
     if (close < 0) continue
@@ -134,7 +136,7 @@ function swapFields(text: string): { text: string; what: string }[] {
   })
 }
 
-type Change = { text: string; what: string; site?: string; loop?: string; control?: { change: boolean; label?: string } }
+type Change = { text: string; what: string; /** It shows a failure. */ failure?: boolean; site?: string; loop?: string; control?: { change: boolean; label?: string } }
 type Operator = [string, (text: string) => Change[]]
 
 const OPERATORS: Operator[] = [
@@ -166,7 +168,7 @@ function deadControl(text: string): Change[] {
     let end = expressionEnd(text, start)
     while (end > start && /\s/.test(text[end - 1]!)) end--
     if (end <= start) continue
-    const label = /^\s*}\s*,\s*['"]([^'"]+)['"]/.exec(text.slice(end))?.[1]
+    const label = /^\s*}\s*,\s*(?:Icon\([^)]*\)\s*,\s*)?['"]([^'"]+)['"]/.exec(text.slice(end))?.[1]
     const control = { change: m[1] === 'onChange', ...(label ? { label } : {}) }
     out.push({ control, text: `${text.slice(0, start)}event => { event?.preventDefault?.() }${text.slice(end)}`, what: `the ${m[1]} handler at line ${lineOf(text, start)} does nothing` })
   }
@@ -182,18 +184,21 @@ function staleScreen(text: string): Change[] {
   const from = screenStart(text)
   // A sidebar can name its component something other than App. The look kit's own state is styling.
   const kitSetter = text.includes('client.kit.js') ? text.match(/\[\s*\w+\s*,\s*(set\w+)\s*\]\s*=\s*React\.useState\(kit\)/)?.[1] : undefined
+  // State the screen never reads shows nothing, whatever is put into it.
+  const unread = new Set([...text.matchAll(/\[\s*(\w+)\s*,\s*(set\w+)\s*\]\s*=\s*React\.useState\(/g)].filter(s => text.match(new RegExp(`(?<![\\w$.])${s[1]}(?![\\w$])`, 'g'))!.length === 1).map(s => `${s[2]}(`))
   for (const m of text.slice(from).matchAll(/(?<![\w$.])set[A-Z][\w$]*\(/g)) {
-    if (m[0] === kitSetter + '(') continue
+    if (m[0] === kitSetter + '(' || unread.has(m[0])) continue
     const open = from + m.index + m[0].length - 1
     const close = expressionEnd(text, open + 1)
     if (close < 0 || text[close] !== ')') continue
     const given = text.slice(open + 1, close)
     // What the user typed is the field's own doing (dead-control); a reset shows nothing new.
     if (RESET.test(given) || /\.target\.(?:value|checked|files)\b/.test(given)) continue
-    out.push({ text: `${text.slice(0, from + m.index)}void 0${text.slice(close + 1)}`, what: `${m[0].slice(0, -1)} at line ${lineOf(text, open)} no longer puts on the screen what it was given` })
+    const failure = /\berror\s*:(?!\s*(?:''|""|null\b|undefined\b))/.test(given)
+    out.push({ ...(failure ? { failure } : {}), text: `${text.slice(0, from + m.index)}void 0${text.slice(close + 1)}`, what: `${m[0].slice(0, -1)} at line ${lineOf(text, open)} no longer puts on the screen what it was given` })
   }
   // What the screen was asked for comes before what it says when something fails: a journey seldom meets a failure.
-  const fails = (c: Change) => /^set\w*(?:Error|Fail|Problem|Warning)/i.test(c.what)
+  const fails = (c: Change) => c.failure || /^set\w*(?:Error|Fail|Problem|Warning)/i.test(c.what)
   return [...out.filter(c => !fails(c)), ...out.filter(fails)]
 }
 
@@ -225,7 +230,7 @@ export const isScreen = (file: string) => /(^|[\\/])client\.js$/.test(file)
  */
 export function mutantsOf(sources: readonly { file: string; text: string }[], limit = 8, markers: readonly string[] = []): Mutant[] {
   const made = (ops: Operator[], files: typeof sources, seen: boolean): Mutant[][] => ops.map(([op, make]) => files.flatMap(s =>
-    make(s.text).filter(m => m.text !== s.text).map(({ loop, ...m }) => ({
+    make(s.text).filter(m => m.text !== s.text).map(({ loop, failure: _, ...m }) => ({
       op, file: s.file, ...m, ...(seen ? { seen: true as const } : {}),
       ...(loop && markers.some(key => loop.includes(key)) ? { paging: true } : {}),
     }))))
@@ -272,12 +277,20 @@ export function journeysForCopy(written: Written, mutant: Mutant): Written {
   return { ...written, journeys: [...written.journeys].sort((a, b) => priority(b) - priority(a)) }
 }
 
+/** The broken control is used only by journeys with a starting point of their own, which no copy is run on. */
+export function onlyApart(written: Written, mutant: Mutant): boolean {
+  const label = mutant.control?.label?.toLowerCase()
+  if (!label) return false
+  const uses = written.journeys.filter(j => j.steps.some(s => s.action !== 'expect' && [s.label, s.text].some(t => t?.toLowerCase() === label)))
+  return uses.length > 0 && uses.every(j => j.setup)
+}
+
 /** What a run of the specs on one copy showed. */
-export interface CopyRun { /** Some spec could not run because the copy did not load. */ unloadable: boolean; /** Every spec passed and every property held. */ passed: boolean; /** What the tools returned and what the service was sent, to tell a copy that changed nothing. */ trace: string }
-export interface Kills { made: number; killed: number; survived: number; equivalent: number; unloadable: number; /** killed / (killed + survived); undefined when no copy showed anything. */ rate?: number; /** The breaks the checks did not catch, for the record. */ missed: string[] }
+export interface CopyRun { /** Some spec could not run because the copy did not load. */ unloadable: boolean; /** It loaded, and its run says nothing of the break: it sent a request the recording lacks, or no journey that uses the broken control is run on copies. */ unscored?: boolean; /** Every spec passed and every property held. */ passed: boolean; /** What the tools returned and what the service was sent, to tell a copy that changed nothing. */ trace: string }
+export interface Kills { made: number; killed: number; survived: number; equivalent: number; unloadable: number; /** Copies that loaded and could not be scored; absent when there are none. */ unscored?: number; /** killed / (killed + survived); undefined when no copy showed anything. */ rate?: number; /** The breaks the checks did not catch, for the record. */ missed: string[] }
 
 /** A kill count without the breaks it missed: what a trial's record keeps. */
-export const killCounts = (k: Kills): Omit<Kills, 'missed'> => ({ made: k.made, killed: k.killed, survived: k.survived, equivalent: k.equivalent, unloadable: k.unloadable, ...(k.rate !== undefined ? { rate: k.rate } : {}) })
+export const killCounts = (k: Kills): Omit<Kills, 'missed'> => ({ made: k.made, killed: k.killed, survived: k.survived, equivalent: k.equivalent, unloadable: k.unloadable, ...(k.unscored ? { unscored: k.unscored } : {}), ...(k.rate !== undefined ? { rate: k.rate } : {}) })
 
 /** The least kill rate at which a connector's checks are taken to tell a working connector from a broken one. */
 export const KILL_RATE = 0.6
@@ -297,6 +310,7 @@ export async function countKills(mutants: readonly Mutant[], original: Pick<Copy
   for (const [index, r] of results.entries()) {
     const m = mutants[index]!
     if (r.unloadable) k.unloadable++
+    else if (r.unscored) k.unscored = (k.unscored ?? 0) + 1
     else if (!r.passed) k.killed++
     else if (!m.seen && r.trace === original.trace) k.equivalent++
     else { k.survived++; k.missed.push(`${m.op}: ${m.what} (${m.file})`) }
@@ -316,5 +330,6 @@ export const killsEnough = (k: Pick<Kills, 'rate'> | undefined): boolean => k?.r
 export const killsText = (k: Kills, o: { what?: string; checks?: string; proves?: boolean } = {}): string => {
   const what = o.what ?? 'connector'
   const checks = o.checks ?? 'checks'
-  return `Broken copies: the host broke this ${what} ${k.made} way${k.made === 1 ? '' : 's'} and ran the same ${checks} on each. ${k.killed} failed them, ${k.survived} passed them${k.equivalent + k.unloadable ? ` (${k.equivalent + k.unloadable} left out: ${k.equivalent} changed nothing the ${checks} could see, ${k.unloadable} did not load)` : ''}.${k.rate === undefined ? ' That shows nothing either way.' : ` Kill rate ${Math.round(k.rate * 100)}%${killsEnough(k) || o.proves === false ? '' : `, under the ${Math.round(KILL_RATE * 100)}% at which the ${checks} count as proof: the library entry stays \`proposed\`. This is a weakness of the ${checks}, not of the ${what}, and not yours to fix`}.`}${o.proves === false ? ' Nothing is held to this count: it says what these breaks showed, and no more.' : ''}`
+  const left = k.equivalent + k.unloadable + (k.unscored ?? 0)
+  return `Broken copies: the host broke this ${what} ${k.made} way${k.made === 1 ? '' : 's'} and ran the same ${checks} on each. ${k.killed} failed them, ${k.survived} passed them${left ? ` (${left} left out: ${k.equivalent} changed nothing the ${checks} could see, ${k.unloadable} did not load${k.unscored ? `, ${k.unscored} could not be scored` : ''})` : ''}.${k.rate === undefined ? ' That shows nothing either way.' : ` Kill rate ${Math.round(k.rate * 100)}%${killsEnough(k) || o.proves === false ? '' : `, under the ${Math.round(KILL_RATE * 100)}% at which the ${checks} count as proof: the library entry stays \`proposed\`. This is a weakness of the ${checks}, not of the ${what}, and not yours to fix`}.`}${o.proves === false ? ' Nothing is held to this count: it says what these breaks showed, and no more.' : ''}`
 }

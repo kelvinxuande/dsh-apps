@@ -8,6 +8,9 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: a plan whose example names no value to check, such as "type a status", goes back to the agent for one before you are asked to agree, so that the app's check of it can be written.
+- **dsh-apps**: an app's check that uploads a sample named without its folder finds the file, and is no longer set aside.
+- **Benchmark**: an app's broken copies leave out breaks no user would meet, and a copy that could not be scored is no longer counted as one that did not load.
 - **dsh-apps**: an app with two examples that each change something different can pass the evaluator. An example the recording of the others cannot answer no longer fails the run: it is run by itself on a fresh stand-in, and the install waits for it.
 - **dsh-apps**: the evaluator takes a Jira search and a Dropbox folder listing, which are sent by POST, as reads. It used to take them for writes, so the journeys after the first were refused for the lack of a recorded answer, one and then another, whatever the app did.
 - **dsh-apps**: a connector with its own key form, or an app, is installed when its tools were shown by trials of kind `task`; the gate used to refuse it again and again, counting only trials of kind `app`.

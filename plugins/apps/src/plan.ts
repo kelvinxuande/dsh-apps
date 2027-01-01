@@ -100,6 +100,14 @@ export const noScreenExample = (app: string, reasons: readonly string[]): string
   `no example of this plan is seen on the screen of ${app}, so nothing could check that screen and ${app} could not be installed${reasons.length ? `. The evaluator, which writes those checks, said:\n${reasons.map(r => `  - ${r}`).join('\n')}\n` : '. '}Call apps_plan with \`examples\`: for each thing the request says the user sees or does in ${app}, one whose \`input\` is what they do there (opening it, when the request says it shows something) and whose \`expect\` is what its screen then shows, in the wording of its \`screen\`. They are added to the examples recorded; those about a connector stay`
 
 /**
+ * What `apps_plan` says of examples an app's screen shows and nothing can check, because the plan
+ * gives no value to type or to expect. Said once for a plan: one that still lacks them goes to the
+ * user with the evaluator's question beside it.
+ */
+export const unclearExamples = (app: string, unclear: readonly { example: string; needs: string }[]): string =>
+  `the evaluator, which writes the checks of ${app}'s screen, could write none for ${unclear.map(u => u.example).join(', ')}, because the plan gives no value to check:\n${unclear.map(u => `  - ${u.example}: ${u.needs}`).join('\n')}\nCall apps_plan with \`replace: true\` and every example, these written with values: what is typed or pressed, on which row, and the count or name the screen then shows, all from the data your stand-in will hold. Give the other examples of the screen such values where they have none. Change no more than that: what the user asked for stays as it is. When an example can have no such value, call apps_plan with no arguments and the plan goes to the user as it is`
+
+/**
  * Why an agreed plan may not change now, or undefined: the user agreed to it at `plan.at` and has had
  * no chance to speak since. A plan changed to get a trial or the evaluator past a failure is no longer
  * what the user agreed to, so it changes only once they have had a turn.

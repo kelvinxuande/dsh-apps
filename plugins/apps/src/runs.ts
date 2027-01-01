@@ -177,6 +177,8 @@ export interface Plan {
   approved?: boolean
   /** When what the plan says last changed (its summary, bundles, needs or examples), as against `at`, which the user's agreement also moves. */
   changedAt?: string
+  /** The version (its `changedAt`) sent back to the agent for values to check, so never shown to the user (unclearExamples in plan.ts). A plan is sent back once. */
+  askedBack?: string
   /** `sent`: the values the outside service must receive when the example runs, word for word; a trial that cites the example checks them against the stand-in's log of requests. */
   examples: { id: string; owner?: string; retry?: { failure: string; button: string; recovery: string; setting?: string }; input: string; expect: string; sent?: string[]; /** The words of the user's request this example shows, quoted as they wrote them. */ from?: string }[]
   /** The number the next example gets: ids are never reused, so a trial cannot cite a replaced example. */

@@ -36,7 +36,7 @@ import { scaffold, serviceName, KINDS, rowId, type Kind } from './scaffold.js'
 import { filesOf, type ScreenStep } from './screen.js'
 import { appOffPage } from './apps-page.js'
 import { dshVersion, expandHome, findDsh, findPackageManager, packageInProfile, profileDir, redact, resolveShipped, shippedDir, toolEnv } from './runtime.js'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { MISPLACED, misplaced, xeroOAuth, xeroRequestFaults } from './requests.js'
 import { gateRecord, nextEntry, noteTrial, seedTrials, planLedger, readRecord, runDir, trialBar, trialLedger, updateRecord, writeJson, BRIEF_PARTS, CONTROL_KINDS, type Plan, type PlanBundle, type RunRecord, type TrialEntry } from './runs.js'
@@ -45,7 +45,7 @@ import { againstDescription, againstRoutes, DISAGREES, routeConflicts } from './
 import { usageOf } from './usage.js'
 import { localOrigins, type Exchange, type Received, type Replay } from './tap.js'
 import { caught, copyRuns, limitAt, limitRun, NOT_WAITED, type CopyRuns, type LimitRun } from './rerun.js'
-import { planForBundle, notionActiveProblem, missingRetry, callsService, isServiceAddress, noScreenExample, AWAITING_AGREEMENT, awaitsAgreement, isRequest, owedHint, BUNDLE_NAME, FAIL_LIMIT, ANY_FAIL_LIMIT, failedSinceUser, serviceBases, THIN_PAGE, bodyWords, briefFromArgs, briefGaps, checklist, entryWithBrief, FOR_USER_CLOSE, FOR_USER_OPEN, pagesFetched, planForUser, quotesUser, renderPlan, ROLES, localAddress, realSettings, screenFromArgs, screenGaps, sentFile, sentMissing, shownExamples, credentialOf, sourcesEmpty, sourcesUnread, trialChecks, userCouldAnswerSince, agreedPlanFrozen, type ChecksForUser } from './plan.js'
+import { planForBundle, notionActiveProblem, missingRetry, unclearExamples, callsService, isServiceAddress, noScreenExample, AWAITING_AGREEMENT, awaitsAgreement, isRequest, owedHint, BUNDLE_NAME, FAIL_LIMIT, ANY_FAIL_LIMIT, failedSinceUser, serviceBases, THIN_PAGE, bodyWords, briefFromArgs, briefGaps, checklist, entryWithBrief, FOR_USER_CLOSE, FOR_USER_OPEN, pagesFetched, planForUser, quotesUser, renderPlan, ROLES, localAddress, realSettings, screenFromArgs, screenGaps, sentFile, sentMissing, shownExamples, credentialOf, sourcesEmpty, sourcesUnread, trialChecks, userCouldAnswerSince, agreedPlanFrozen, type ChecksForUser } from './plan.js'
 import { bundleDir, entryPath, hostsIn, itemHosts, lastAsked, libraryFault, libraryRoot, listLibrary, renderLibrary, reuseState, SHORTENED, shortenedEvidence, unbumped, updates, type Shown, type Updates } from './library.js'
 import { loadPrompts } from './prompts.js'
 import { blameLine, blameOf, StandInMemory, type Blame } from './blame.js'
@@ -56,7 +56,7 @@ import { trialKey, trialNumber, verifyEvidence, writeReceipt } from './evidence.
 import { lookPrompt, lookText, parseFindings, LOOK_SYSTEM, type Look } from './look.js'
 import { showsRetry, checkFault, isolateRefunds, ensureWritten as ensureJourneys, writeAhead, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorText, journeyed, journeyShown, pastOf, setupsText, rewriteJourney, runJourneys, saveWritten, settingsKey, type Journey, type JourneyRun } from './evaluator.js'
 import { runWritten, specRun, verifierDir, verifierPassed, verifierText, verifierTrial, VERIFIER_KEY, VERIFIER_URL, type Ask, type Spec, type SpecRun } from './verifier.js'
-import { countKills, pageMarkers, journeysForCopy, killCounts, killsEnough, killsText, mutantsOf, type Kills, type Mutant } from './mutants.js'
+import { countKills, onlyApart, pageMarkers, journeysForCopy, killCounts, killsEnough, killsText, mutantsOf, type Kills, type Mutant } from './mutants.js'
 import { sandboxProblem, startSandbox } from './sandbox.js'
 import { tmpdir } from 'node:os'
 import { readPage } from './page.js'
@@ -144,11 +144,24 @@ async function onMutant<T>(dir: string, m: Mutant, use: (copy: string) => Promis
 /** How many times a trial whose pass rests on a model's words must pass. */
 const MODEL_JUDGED_RUNS = 3
 
+/** The one file of a bundle with this name, for a plan that names a sample without its folder. Undefined when there is none, or more than one. */
+function sampleNamed(folder: string, name: string): string | undefined {
+  const found: string[] = []
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) { if (!['node_modules', '.git'].includes(e.name)) walk(join(dir, e.name)) }
+      else if (e.isFile() && e.name === name) found.push(join(dir, e.name))
+    }
+  }
+  try { walk(folder) } catch { return undefined }
+  return found.length === 1 ? found[0] : undefined
+}
+
 /** Resolve every selected file relative to the bundle, including a copied bundle. */
-function screenFor(folder: string, steps: readonly ScreenStep[]): ScreenStep[] {
+export function screenFor(folder: string, steps: readonly ScreenStep[]): ScreenStep[] {
   return steps.map(step => {
     if (step.action !== 'upload' || !step.file) return step
-    const paths = filesOf(step).map(file => resolve(folder, file))
+    const paths = filesOf(step).map(file => { const at = resolve(folder, file); return existsSync(at) || basename(file) !== file ? at : sampleNamed(folder, file) ?? at })
     return { ...step, file: Array.isArray(step.file) ? paths : paths[0]! }
   })
 }
@@ -734,7 +747,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         }
         if (given.length && kept?.some(b => b.role === 'connector') && !all.some(e => e.sent?.length)) throw new Error('this plan has a connector, and no example says what its service receives. Give `sent` on each example that sends the user\'s input to the service: the values word for word (every field the user fills in, or the address looked up). A trial that cites the example checks them against the stand-in\'s log, so a field the screen takes and never sends cannot pass')
         const now = new Date().toISOString()
-        plan = { at: now, changedAt: content || !before ? now : before.changedAt ?? before.at, ...(summary ? { summary } : {}), ...(kept?.length ? { bundles: kept } : {}), ...(needs?.length ? { needs } : {}), ...(approved ? { approved: true } : {}), examples: all, next }
+        plan = { at: now, changedAt: content || !before ? now : before.changedAt ?? before.at, ...(summary ? { summary } : {}), ...(kept?.length ? { bundles: kept } : {}), ...(needs?.length ? { needs } : {}), ...(approved ? { approved: true } : {}), ...(before?.askedBack ? { askedBack: before.askedBack } : {}), examples: all, next }
         planLedger.set(id, plan)
         await record(exec, r => { r.plan = plan })
       }
@@ -787,7 +800,8 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       if (args.replace === true && before?.examples.length) {
         const gone = before.examples.filter(e => !plan!.examples.some(x => x.id === e.id))
         const kept = before.examples.filter(e => plan!.examples.some(x => x.id === e.id))
-        if (gone.length) {
+        // A version sent back for values was never shown to the user, so they lose nothing by its rewording.
+        if (gone.length && before.askedBack !== (before.changedAt ?? before.at)) {
           const shown = await shownExamples(trialLedger.get(id) ?? (await readRecord(id))?.trials ?? [], bundleFingerprint, before)
           changed.push(`This plan no longer has ${gone.map(e => `${e.id} (${e.input.slice(0, 80)} → ${e.expect.slice(0, 80)}; ${shown.has(e.id) ? 'a passing trial showed it' : 'no passing trial had shown it'})`).join('; ')}. Tell the user which examples were taken out and why, in those words, before they agree: an example is taken out because the user no longer wants it, never because a check of it would not pass.`)
         }
@@ -804,11 +818,21 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       // The evaluator's journeys are written before the user agrees, so they agree to what the app will be held to (evaluator.ts).
       const checks: ChecksForUser[] = []
       const unseen: string[] = []
+      let sentBack = false
       if (waits && options.evaluator === 'apps') for (const b of plan!.bundles ?? []) {
         if (b.role !== 'app' || !b.build || !b.screen) continue
         const w = await journeysOf(b, plan!)
         if (w && 'unseen' in w && w.unseen) unseen.push(noScreenExample(b.name, w.unseen))
+        else {
+          const unclear = w && ('written' in w ? w.written.unclear : w.unclear)
+          if (unclear?.length && !plan!.askedBack) { sentBack = true; unseen.push(unclearExamples(b.name, unclear)) }
+        }
         if (w && 'written' in w) checks.push({ app: b.name, journeys: w.written.journeys, ...(w.questions?.length ? { questions: w.questions } : {}) })
+      }
+      if (sentBack) {
+        plan = { ...plan!, askedBack: plan!.changedAt ?? plan!.at }
+        planLedger.set(id, plan)
+        await record(exec, r => { r.plan = plan })
       }
       // The user is asked here, with the plan as it reads for them, once nothing about it is owed first: a page still to be read holds
       // the question back in the call that records the plan, and not in one made only to ask.
@@ -1224,7 +1248,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
           return {
             ok: r.ok, steps, ...(setupMismatch ? { setupMismatch } : {}),
             ...(blame && blame.by !== 'app' ? { blame } : {}), ...(picture ? { picture } : {}),
-            ...(!r.loaded || (!own && mismatch) ? { unloadable: true } : {}),
+            ...(!r.loaded ? { unloadable: true } : !own && mismatch ? { unscored: true } : {}),
             ...(r.ok ? {} : { why: r.setupError ?? (r.loaded ? trialWhy(r) : `the app did not load: ${r.loadFailures.join('; ')}`) }),
           }
         }
@@ -1306,7 +1330,8 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
           const parallel = process.env.DSH_APPS_BENCH_COPY_WORKERS === '2' && !settings && !others.length && !usesModel(await bundleSources(dir))
           kills = await countKills(mutantsOf(await sourceFiles(dir, true), APP_MUTANTS), run, m => onMutant(dir, m, async copy => {
             const ran = await runJourneys(journeysForCopy(journeys, m), journeyTrial(copy, false), { stopAtFailure: true })
-            return { unloadable: ran.unloadable, passed: ran.journeys > 0 && ran.passed === ran.journeys, trace: ran.trace }
+            const passed = ran.journeys > 0 && ran.passed === ran.journeys
+            return { unloadable: ran.unloadable, ...(ran.unscored || (passed && onlyApart(journeys, m)) ? { unscored: true } : {}), passed, trace: ran.trace }
           }), parallel ? 2 : 1)
         }
         const unchanged = (await bundleFingerprint(dir)) === fingerprint

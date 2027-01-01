@@ -805,6 +805,36 @@ test('apps_plan holds back an app\'s plan with no example of its screen, and tak
   } finally { if (was === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = was; await rm(home, { recursive: true, force: true }) }
 })
 
+test('apps_plan sends a plan back once for the values a check needs, and then shows it to the user', async () => {
+  const { registerTools } = await import('../lib/tools.js')
+  const home = await mkdtemp(join(tmpdir(), 'apps-plan-'))
+  const was = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const journey = (example, text) => ({ example, steps: [{ action: 'expect', text }] })
+    const ask = async (_system, user) => JSON.stringify({
+      journeys: [journey(/- (E\d+): given open/.exec(user)[1], '12 issues')],
+      questions: [`${/- (E\d+): given type/.exec(user)[1]} names no status`],
+      unclear: [{ example: /- (E\d+): given type/.exec(user)[1], needs: 'the status typed and the count then shown' }],
+    })
+    const tools = new Map()
+    registerTools({ get: () => undefined, on: () => () => {}, effect: () => {}, tools: { register: t => { tools.set(t.name, t); return () => {} } } }, { evaluator: 'apps', ask })
+    const run = (id, args) => tools.get('apps_plan').execute(args, { agent: { id } })
+    const bundles = [{ name: 'desk', role: 'app', screen: { controls: [{ label: 'Status', kind: 'field' }, { label: 'Apply', kind: 'button' }], shows: ['12 issues'] } }]
+    const open = { input: 'open Desk', expect: '"12 issues" above the rows' }
+    const first = { summary: 'A desk.', bundles, examples: [open, { input: 'type a status and press Apply', expect: 'the matching rows' }] }
+    for (const id of ['reworded', 'as-it-is']) {
+      const held = (await run(id, first)).summary
+      assert.match(held, /do not show it to the user yet: the evaluator[\s\S]*E2: the status typed and the count then shown/)
+      assert.ok(!held.includes(FOR_USER_OPEN))
+    }
+    const again = (await run('reworded', { ...first, replace: true, examples: [open, { input: 'type In Progress and press Apply', expect: 'the 4 matching rows' }] })).summary
+    assert.ok(again.includes(FOR_USER_OPEN), 'still unclear to the evaluator, and not sent back twice')
+    assert.doesNotMatch(again, /This plan no longer has/, 'the user never saw the wording that is gone')
+    assert.ok((await run('as-it-is', {})).summary.includes(FOR_USER_OPEN))
+  } finally { if (was === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = was; await rm(home, { recursive: true, force: true }) }
+})
+
 test('an app that calls a service itself is asked for the brief a connector has', () => {
   const app = { name: 'desk', role: 'app', build: true }
   const why = (plan, asked = []) => callsService(plan.bundles[0], plan, asked)
