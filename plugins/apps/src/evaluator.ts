@@ -99,7 +99,7 @@ export interface Written {
   journeys: Journey[]
   /** What the model found the plan leaves unsaid, for the user to settle before they agree. */
   questions?: string[]
-  /** The examples with no journey because the plan gives no value to type or to expect. */
+  /** The examples the plan gives no value to type or to expect for, a journey written for one on a second asking or not. */
   unclear?: Unclear[]
 }
 
@@ -513,6 +513,7 @@ async function writeOnce(opts: { dir: string; bundle: PlanBundle; plan: Plan; as
   const { system, user } = evaluatorPrompt(opts.bundle, opts.plan)
   let problem = ''
   const unseen: (string[] | undefined)[] = []
+  // Kept from an answer that could not be used: asked again, the model fills the gap with a check of little worth.
   let unclear: Unclear[] | undefined
   for (let attempt = 0; attempt < 2; attempt++) {
     let answer: string
@@ -520,9 +521,10 @@ async function writeOnce(opts: { dir: string; bundle: PlanBundle; plan: Plan; as
     try { answer = await opts.ask(system, asked) } catch (e) { await noteAsk(opts.dir, system, { plan: planKey(opts.plan, opts.bundle.screen), user: asked, failed: (e as Error).message }); return { problem: `the model could not be asked: ${(e as Error).message}` } }
     const parsed = parseWritten(answer, opts.plan, opts.bundle.name, opts.bundle.screen)
     await noteAsk(opts.dir, system, { plan: planKey(opts.plan, opts.bundle.screen), user: asked, answer, ...('problem' in parsed ? { problem: parsed.problem } : {}) })
-    if ('problem' in parsed) { problem = parsed.problem; unseen.push(parsed.unseen); unclear = parsed.unclear; continue }
-    await saveWritten(opts.dir, parsed.written)
-    return { written: parsed.written, ...(parsed.questions.length ? { questions: parsed.questions } : {}) }
+    if ('problem' in parsed) { problem = parsed.problem; unseen.push(parsed.unseen); unclear = parsed.unclear ?? unclear; continue }
+    const written: Written = { ...parsed.written, ...(unclear && !parsed.written.unclear ? { unclear } : {}) }
+    await saveWritten(opts.dir, written)
+    return { written, ...(parsed.questions.length ? { questions: parsed.questions } : {}) }
   }
   return { problem, ...(unseen.every(Boolean) ? { unseen: unseen.at(-1)! } : {}), ...(unclear ? { unclear } : {}) }
 }

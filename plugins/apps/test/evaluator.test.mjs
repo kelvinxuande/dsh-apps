@@ -183,6 +183,20 @@ test('an example left out for want of a value is named with what it needs', asyn
   assert.deepEqual(two.unclear.map(u => u.example), ['e3', 'e4'])
 })
 
+test('what an unusable answer says the plan lacks is kept when the next answer fills the gap', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'unclear-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const vague = { ...plan, examples: [...plan.examples, { id: 'e3', input: 'type a status and press Apply', expect: 'only those rows stay' }, { id: 'e4', input: 'press Add note on a row', expect: 'it says Note added' }] }
+  const good = JSON.parse(answer())
+  const unclear = [{ example: 'e3', needs: 'a status and its count' }, { example: 'e4', needs: 'the row' }]
+  const filled = ['e3', 'e4'].map(example => ({ ...good.journeys[0], example }))
+  const answers = [{ ...good, questions: ['e3 and e4 lack values'], unclear }, { ...good, journeys: [...good.journeys, ...filled], unclear: [] }]
+  const ask = async () => JSON.stringify(answers.shift())
+  assert.deepEqual((await ensureWritten({ dir, bundle, plan: vague, ask })).written?.unclear, unclear)
+  assert.equal(answers.length, 0)
+  assert.deepEqual((await readWritten(dir)).unclear, unclear, 'and kept with the journeys')
+})
+
 test('a sample named without its folder is the one file of that name in the bundle', async t => {
   const { screenFor } = await import('../lib/tools.js')
   const dir = await mkdtemp(join(tmpdir(), 'sample-'))

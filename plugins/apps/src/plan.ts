@@ -105,7 +105,7 @@ export const noScreenExample = (app: string, reasons: readonly string[]): string
  * user with the evaluator's question beside it.
  */
 export const unclearExamples = (app: string, unclear: readonly { example: string; needs: string }[]): string =>
-  `the evaluator, which writes the checks of ${app}'s screen, could write none for ${unclear.map(u => u.example).join(', ')}, because the plan gives no value to check:\n${unclear.map(u => `  - ${u.example}: ${u.needs}`).join('\n')}\nCall apps_plan with \`replace: true\` and every example, these written with values: what is typed or pressed, on which row, and the count or name the screen then shows, all from the data your stand-in will hold. Give the other examples of the screen such values where they have none. Change no more than that: what the user asked for stays as it is. When an example can have no such value, call apps_plan with no arguments and the plan goes to the user as it is`
+  `the evaluator, which writes the checks of ${app}'s screen, could write no sound check for ${unclear.map(u => u.example).join(', ')}, because the plan gives no value to check:\n${unclear.map(u => `  - ${u.example}: ${u.needs}`).join('\n')}\nCall apps_plan with \`replace: true\` and every example, these written with values: what is typed or pressed, on which row, and the count or name the screen then shows, all from the data your stand-in will hold. Give the other examples of the screen such values where they have none. Change no more than that: what the user asked for stays as it is. When an example can have no such value, call apps_plan with no arguments and the plan goes to the user as it is`
 
 /**
  * Why an agreed plan may not change now, or undefined: the user agreed to it at `plan.at` and has had
