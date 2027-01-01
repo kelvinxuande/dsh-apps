@@ -1027,3 +1027,18 @@ test('a journey with its own starting point says so when it is shown, and counts
   assert.match(journeyShown(journey, { ok: true, steps: [] }), /It starts from: no note is kept\. This run counts for e3/)
   assert.match(journeyShown(journey, { ok: false, steps: [] }), /First check that the settings you gave put that in place/)
 })
+
+test('the evaluator may check what a step takes away, and the user reads it in words', async () => {
+  const { planForUser } = await import('../lib/plan.js')
+  const plan = { summary: 'Refunds', bundles: [], examples: [{ id: 'E1', input: 'Open it', expect: 'the count reads 12 charges' }, { id: 'E2', input: 'Press Refund, then Cancel', expect: 'the preview shows the Charge ID, and Cancel closes it' }] }
+  const screen = { controls: [{ label: 'Refund', kind: 'button' }, { label: 'Cancel', kind: 'button' }], shows: ['12 charges', 'Charge ID'] }
+  const open = [{ action: 'expect', text: '12 charges' }]
+  const cancel = text => [{ action: 'click', text: 'Refund' }, { action: 'expect', text: 'Charge ID' }, { action: 'click', text: 'Cancel' }, { action: 'gone', text }, { action: 'expect', text: '12 charges' }]
+  const answer = text => parseWritten(JSON.stringify({ journeys: [{ example: 'E1', steps: open }, { example: 'E2', steps: cancel(text) }, { example: 'E1', held: true, joins: ['E1', 'E2'], steps: [...open, ...cancel(text)] }] }), plan, 'refund-desk', screen)
+  const { written } = answer('Charge ID')
+  assert.deepEqual(written.journeys[1].steps, cancel('Charge ID'))
+  assert.match(planForUser(plan, [], [], [{ app: 'refund-desk', journeys: written.journeys }]), /see that "Charge ID" is gone/)
+  assert.match(answer('Receipt').problem, /its steps name "Receipt", which the plan does not say/)
+  assert.match(answer('').problem, /a "gone" needs the "text"/)
+  assert.match(answer('the preview shows the Charge ID, and Cancel closes it').problem, /says what the screen does/, 'left out, the journey would check nothing Cancel did')
+})

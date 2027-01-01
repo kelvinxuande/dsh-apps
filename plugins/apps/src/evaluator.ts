@@ -51,7 +51,7 @@ import { join } from 'node:path'
 import { stepFault, type Blame } from './blame.js'
 import { appsHome } from './runtime.js'
 import type { ControlKind, Plan, PlanBundle, ScreenContract } from './runs.js'
-import { describeStep, filesOf, stepsProblem, type ScreenStep } from './screen.js'
+import { describeStep, filesOf, isCheck, stepsProblem, type ScreenStep } from './screen.js'
 import type { Ask } from './verifier.js'
 
 /**
@@ -142,6 +142,7 @@ The app is already open when a journey starts: the host opens it from its tile. 
      {"action": "upload", "label": "<the file field>", "file": "<the sample file's path>"}
      {"action": "reopen"}
      {"action": "expect", "text": "<text that must be on the screen>"}
+     {"action": "gone", "text": "<text the step before it must have taken off the screen>"}
    For a repeated button or status in a list, use "row" on the click or expect with the visible identifier from the example. Use the same identifier when checking the result.
 
    Name a field by the label the plan gives it and a button by the words the plan gives it. Use only labels, button words and wording the plan states: never invent a field, a button or a message, and never use a CSS selector. If an example needs something the plan does not name, leave that journey out and say so in "questions", naming the example's id there. When what it lacks is a value (what to type, the row to use, the count or name then shown), name the example in "unclear" too, with the value it needs.
@@ -154,7 +155,7 @@ The app is already open when a journey starts: the host opens it from its tile. 
 
    Every step happens inside the app's own panel. Some examples are not about that panel at all: one where the user asks the agent in the chat, and the agent answers through a tool, is shown by the chat and not by a field of the app. Write no journey for such an example; name its id in "questions" and say the example is not one the panel shows. The journeys run against one and the same account with the same data in it, so write most of them for the starting point most examples share. An example that starts from another one (exactly one item where the rest have twelve, or none; a wrong, missing or refused key; a service that is down or slow) gets a journey too, with "setup": what must be in place before the app is opened, in one sentence, from what the plan says of that example ("the space holds exactly one page", "the service refuses the token"). The host runs it apart, on that starting point, so its steps begin with the app open there and are often "expect" steps alone. Give "setup" only to an example that cannot start where the rest do, and never to all of them. Where no journey could show an example even so (nothing of it is seen on the panel), write none, name its id in "questions" with the reason, and name it in "outside" too. Never type into a field the panel does not have, the chat's own box least of all. One example may be left to a question for any other reason and no more: write a journey for every other one, from what the plan does say.
 
-   After each thing a person does, at least one of the "expect" steps that follow it must name something only that step put on the screen: a value the app worked out, or the result it added. The others may name what is still there, such as a row that stayed after a filter. Never the words of the button they pressed, and never the text still standing in the field the user typed it into. The screen refuses a step whose expects show nothing it changed, so after a step that leaves a value as it was (a refresh that finds the same count), expect something else the plan says that step shows, or leave that step out.
+   After each thing a person does, at least one of the "expect" steps that follow it must name something only that step put on the screen: a value the app worked out, or the result it added. The others may name what is still there, such as a row that stayed after a filter. Never the words of the button they pressed, and never the text still standing in the field the user typed it into. Where a step only takes something away (a Cancel that closes a preview, a Delete), follow it with a "gone" that names text only the part that goes was showing, such as a label of the preview, and nothing else on the screen; then an "expect" of something still there, since a screen that went blank has lost that text too. That "gone" is what the step changed. The screen refuses a step whose expects show nothing it changed, so after a step that leaves a value as it was (a refresh that finds the same count), expect something else the plan says that step shows, or leave that step out.
 
    An example about what is still there once the app is closed and opened again is one journey with no "setup": nothing is saved when a journey starts, so do what makes the app save it, expect it, then give the step {"action": "reopen"}, and expect it again. Leave "within" out of the expects after a "reopen": what was saved shows at once.
 
@@ -295,7 +296,7 @@ const screenWording = (screen: ScreenContract): string =>
 const SENTENCE_WORDS = 6
 
 /**
- * An "expect" step that describes the screen rather than quoting it, or undefined: a sentence that is
+ * An "expect" or "gone" step that describes the screen rather than quoting it, or undefined: a sentence that is
  * not the wording the plan says the screen shows. The plan's examples say what a result is in words of
  * their own ("the image appears with 2048x2048 under it"), and every word of such a sentence is the
  * plan's, so grounding alone lets it through; no screen prints it, so the step would wait out its time.
@@ -303,7 +304,7 @@ const SENTENCE_WORDS = 6
  * line of the data), given word for word, so a journey may expect it whatever its length.
  */
 export function describesScreen(step: ScreenStep, screen?: ScreenContract, quoted: readonly string[] = []): string | undefined {
-  if (step.action !== 'expect' || !screen || !step.text) return undefined
+  if (!isCheck(step) || !screen || !step.text) return undefined
   const text = step.text.toLowerCase().replace(/\s+/g, ' ').trim()
   if (text.split(' ').length < SENTENCE_WORDS) return undefined
   const bare = text.replace(/[.!]+$/, '')
@@ -319,10 +320,10 @@ export function describesScreen(step: ScreenStep, screen?: ScreenContract, quote
  */
 export function withoutDescriptions(steps: readonly ScreenStep[], describes: (step: ScreenStep) => boolean): ScreenStep[] {
   const checked = (from: number, by: number): boolean => {
-    for (let i = from + by; steps[i]?.action === 'expect'; i += by) if (!describes(steps[i]!)) return true
+    for (let i = from + by; steps[i] && isCheck(steps[i]!); i += by) if (!describes(steps[i]!)) return true
     return false
   }
-  return steps.filter((s, i) => !describes(s) || !(checked(i, -1) || checked(i, 1)))
+  return steps.filter((s, i) => s.action === 'gone' || !describes(s) || !(checked(i, -1) || checked(i, 1)))
 }
 
 /** The spans the plan's examples put in quotes ("…", '…', “…”, ‘…’): values given word for word. An apostrophe inside a word opens none. */
@@ -349,7 +350,7 @@ export function ungrounded(step: ScreenStep, words: string): string[] {
   return grounds(step).filter(v => !words.includes(v.trim().toLowerCase()))
 }
 
-const ACTIONS = new Set(['type', 'click', 'upload', 'reopen', 'expect'])
+const ACTIONS = new Set(['type', 'click', 'upload', 'reopen', 'expect', 'gone'])
 const str = (x: unknown) => (typeof x === 'string' ? x.trim() : '')
 function uploadFiles(value: unknown): string | string[] | undefined {
   if (Array.isArray(value)) {
@@ -364,9 +365,9 @@ const shortStep = (s: Record<string, unknown>): boolean => {
   const a = str(s?.action)
   // A "type" of no text clears the field, which a journey needs to take a filter off again: the
   // field is still named, and the screen selects what it holds and deletes it (screen.ts).
-  return ACTIONS.has(a) && (a === 'type' ? !(str(s?.label) && typeof s?.text === 'string') : a === 'click' ? !(str(s?.text) || str(s?.label)) : a === 'upload' ? !(str(s?.label) && uploadFiles(s?.file)) : a === 'expect' && !str(s?.text))
+  return ACTIONS.has(a) && (a === 'type' ? !(str(s?.label) && typeof s?.text === 'string') : a === 'click' ? !(str(s?.text) || str(s?.label)) : a === 'upload' ? !(str(s?.label) && uploadFiles(s?.file)) : isCheck({ action: a }) && !str(s?.text))
 }
-const SHORT = 'is missing its parts: a "type" needs "label" (the field) and "text" (what is typed, "" to clear the field), a "click" needs the button\'s "text", an "upload" needs "label" (the file field) and "file" (one sample path or a list of sample paths), an "expect" needs the "text" that must be on the screen'
+const SHORT = 'is missing its parts: a "type" needs "label" (the field) and "text" (what is typed, "" to clear the field), a "click" needs the button\'s "text", an "upload" needs "label" (the file field) and "file" (one sample path or a list of sample paths), an "expect" needs the "text" that must be on the screen, a "gone" needs the "text" that must no longer be'
 const stepsOf = (raw: unknown): ScreenStep[] => (Array.isArray(raw) ? raw as Record<string, unknown>[] : []).map(s => {
   const within = Number(s?.within)
   const file = str(s?.action) === 'upload' ? uploadFiles(s.file) : undefined
@@ -377,7 +378,7 @@ const stepsOf = (raw: unknown): ScreenStep[] => (Array.isArray(raw) ? raw as Rec
     // A "type" keeps its text even when it is empty: that is the step that clears the field.
     ...(str(s?.text) || (str(s?.action) === 'type' && typeof s?.text === 'string') ? { text: str(s.text) } : {}),
     ...(file ? { file } : {}),
-    ...(str(s?.action) === 'expect' && within >= 1 && within <= 180 ? { within: Math.round(within) } : {}),
+    ...(isCheck({ action: str(s?.action) }) && within >= 1 && within <= 180 ? { within: Math.round(within) } : {}),
   }
 }).filter(s => ACTIONS.has(s.action))
 
@@ -570,7 +571,7 @@ export const checkFault = (f: { detail?: string; why?: string }): string | undef
  */
 export async function rewriteJourney(opts: { dir: string; bundle: PlanBundle; plan: Plan; ask: Ask; journey: Journey; step?: string; fault: string }): Promise<Journey | undefined> {
   const { system, user } = evaluatorPrompt(opts.bundle, opts.plan)
-  const asked = `${user}\n\nYou wrote this journey${opts.journey.held ? ' (the held-out one)' : ` for ${opts.journey.example}`}:\n${JSON.stringify({ example: opts.journey.example, ...(opts.journey.held ? { held: true, joins: opts.journey.joins } : {}), ...(opts.journey.setup ? { setup: opts.journey.setup } : {}), steps: opts.journey.steps })}\n\nIt failed on a screen for a reason of its own${opts.step ? `, at the step "${opts.step}"` : ''}: ${opts.fault}. Nothing the app's builder can do answers that. Write this one journey again so that every "expect" names text only the step before it puts on the screen${opts.journey.held ? '; you may join two other examples' : ''}. Answer with one JSON object: {"journeys": [<the one journey>]}`
+  const asked = `${user}\n\nYou wrote this journey${opts.journey.held ? ' (the held-out one)' : ` for ${opts.journey.example}`}:\n${JSON.stringify({ example: opts.journey.example, ...(opts.journey.held ? { held: true, joins: opts.journey.joins } : {}), ...(opts.journey.setup ? { setup: opts.journey.setup } : {}), steps: opts.journey.steps })}\n\nIt failed on a screen for a reason of its own${opts.step ? `, at the step "${opts.step}"` : ''}: ${opts.fault}. Nothing the app's builder can do answers that. Write this one journey again so that every "expect" names text only the step before it puts on the screen, or, where that step only takes something away, a "gone" names what went and an "expect" after it what is still there${opts.journey.held ? '; you may join two other examples' : ''}. Answer with one JSON object: {"journeys": [<the one journey>]}`
   let answer: string
   try { answer = await opts.ask(system, asked) } catch (e) { await noteAsk(opts.dir, system, { plan: planKey(opts.plan, opts.bundle.screen), rewrite: opts.journey.example, user: asked, failed: (e as Error).message }); return undefined }
   const problem = ((): string | Journey => {

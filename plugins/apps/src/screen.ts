@@ -16,7 +16,7 @@ import { basename, join } from 'node:path'
 /** One thing a user does or sees. An element is named by `selector` (CSS), or as a user would: a field by its `label`, a button or link by its visible `text`. */
 export interface ScreenStep {
   /** reopen: leave the app, load the page afresh and open the app from its tile again. What the app saved is still there. */
-  action: 'open' | 'reopen' | 'click' | 'type' | 'upload' | 'expect'
+  action: 'open' | 'reopen' | 'click' | 'type' | 'upload' | 'expect' | 'gone'
   /** open: a path in the app (`/`, `/settings`). */
   path?: string
   selector?: string
@@ -24,11 +24,11 @@ export interface ScreenStep {
   row?: string
   /** type, click: the field's label, placeholder or aria-label. */
   label?: string
-  /** click: the visible text of what to click. type: the text the field is left holding, in place of what it held. expect: text that must be shown (in `selector` when given, else anywhere on the page). */
+  /** click: the visible text of what to click. type: the text the field is left holding, in place of what it held. expect: text that must be shown (in `selector` when given, else anywhere on the page). gone: text the act before it must have taken off the page. */
   text?: string
   /** upload: the file to choose, an absolute path, or several of them for a field that takes more than one. The file field is named by `selector` or `label` (dsh's own page has a file field, so it is seldom the only one). */
   file?: string | string[]
-  /** expect: how many seconds the text may take to show (default 10, at most MAX_WITHIN), for a result a model or a service takes time over. */
+  /** expect, gone: how many seconds the text may take to show, or to go (default 10, at most MAX_WITHIN), for a result a model or a service takes time over. */
   within?: number
   /** What the step is, in words, for a step whose selector says little to a reader. Set by the trial for its own steps. */
   says?: string
@@ -43,6 +43,9 @@ export const openAppSteps = (id: string): ScreenStep[] => [
   { action: 'click', selector: `[data-apps-app=${JSON.stringify(id)}]`, says: `open the app from its tile on the Apps page` },
 ]
 
+/** The steps that check the screen; every other is something the user does. */
+export const isCheck = (s: { action?: string }): boolean => s.action === 'expect' || s.action === 'gone'
+
 /** How many seconds an "expect" that names none waits in an app whose own model call may write what it looks for. */
 const MODEL_WITHIN = 120
 
@@ -52,7 +55,7 @@ const MODEL_WITHIN = 120
  * has it written again is not.
  */
 export const withModelTime = (steps: readonly ScreenStep[]): ScreenStep[] => steps.map((s, i) =>
-  s.action !== 'expect' || s.within !== undefined || steps.slice(0, i).findLast(x => x.action !== 'expect')?.action === 'reopen' ? s : { ...s, within: MODEL_WITHIN })
+  !isCheck(s) || s.within !== undefined || steps.slice(0, i).findLast(x => !isCheck(x))?.action === 'reopen' ? s : { ...s, within: MODEL_WITHIN })
 
 /**
  * How often a page's text shows a wanted text, whatever its case. Text that runs on into a longer
@@ -137,7 +140,7 @@ export const describeStep = (s: ScreenStep) => s.says ? s.says : s.action === 'o
   : s.action === 'type' ? (s.text ? `type "${s.text.slice(0, 60)}" into ` : 'clear ') + (s.selector ?? `the field "${s.label ?? ''}"`)
   : s.action === 'click' ? `click ${s.selector ?? `"${s.text ?? s.label ?? ''}"`}${s.row ? ` in the row "${s.row}"` : ''}`
   : s.action === 'upload' ? `upload ${filesOf(s).map(f => basename(f)).join(', ')} to ${s.selector ?? (s.label ? `the file field "${s.label}"` : 'the file field')}`
-  : `expect "${(s.text ?? '').slice(0, 80)}"${s.selector ? ` in ${s.selector}` : ''}${s.within ? ` within ${s.within} s` : ''}`
+  : `${s.action} "${(s.text ?? '').slice(0, 80)}"${s.selector ? ` in ${s.selector}` : ''}${s.within ? ` within ${s.within} s` : ''}`
 
 /**
  * Why a list of steps cannot be a screen trial, or undefined when it can.
@@ -150,14 +153,24 @@ export const describeStep = (s: ScreenStep) => s.says ? s.says : s.action === 'o
 export function stepsProblem(steps: readonly ScreenStep[] | undefined, opts: { opened?: boolean; task?: boolean } = {}): string | undefined {
   if (!steps?.length) return `kind "app" needs \`screen\`: the steps a user takes and what the screen must then show${opts.task ? '. To run a task with no screen (an example the user asks for in the chat), give `kind: "task"` with the same task, `expect_tool` and `expect_text`: it counts for the example it names' : ''}`
   for (const s of steps) {
-    if (!['open', 'reopen', 'click', 'type', 'upload', 'expect'].includes(s.action)) return `screen step action "${String(s.action)}" is not one of open, reopen, click, type, upload, expect`
+    if (!['open', 'reopen', 'click', 'type', 'upload', 'expect', 'gone'].includes(s.action)) return `screen step action "${String(s.action)}" is not one of open, reopen, click, type, upload, expect, gone`
     if (s.action === 'reopen' && !opts.opened) return 'a "reopen" step is for an app on the Apps page, which the trial opens from its tile'
     if (s.action === 'upload' && (!filesOf(s).length || filesOf(s).some(f => !f?.trim()) || (!s.label && !s.selector))) return 'an "upload" step needs `file` (the path of the file to choose, or a list of paths for a field that takes several: small samples kept with the bundle\'s tests) and `label` or `selector` (the file field: dsh\'s own page has one too, so it must be named)'
-    if (s.within !== undefined && (s.action !== 'expect' || !(s.within > 0 && s.within <= MAX_WITHIN))) return `\`within\` is for an "expect" step: the seconds its text may take to show, up to ${MAX_WITHIN}`
+    if (s.within !== undefined && (!isCheck(s) || !(s.within > 0 && s.within <= MAX_WITHIN))) return `\`within\` is for an "expect" step or a "gone" one: the seconds its text may take to show or to go, up to ${MAX_WITHIN}`
     if (s.action === 'type' && ((!s.selector && !s.label) || typeof s.text !== 'string')) return 'a "type" step needs `selector` or `label` (the field), and `text` (what to type)'
     if (s.row !== undefined && (!['click', 'expect'].includes(s.action) || !s.row.trim() || !s.text?.trim() || s.selector || s.label)) return 'a row needs a click or expect with visible text and a nonempty row identifier'
     if (s.action === 'click' && !s.selector && !s.text && !s.label) return 'a "click" step needs `selector`, or `text` (the visible text of what to click)'
     if (s.action === 'expect' && !s.text?.trim()) return 'an "expect" step needs `text`: what the screen must show'
+    if (s.action === 'gone' && (!s.text?.trim() || s.selector || s.label)) return 'a "gone" step needs `text` and nothing else to name it: what the step before it must take off the screen'
+  }
+  // A screen that went blank shows nothing either, so text that went proves something only beside text that is there.
+  for (const [i, s] of steps.entries()) if (s.action === 'gone') {
+    const act = steps.slice(0, i).findLast(x => !isCheck(x))
+    if (!act || act.action === 'open' || act.action === 'reopen') return 'a "gone" step says what a click, type or upload took off the screen: put it after one'
+    const rest = steps.slice(i + 1), next = rest.findIndex(x => !isCheck(x))
+    const after = (next < 0 ? rest : rest.slice(0, next)).filter(x => x.action === 'expect')
+    if (!after.length) return `the "gone" step for "${s.text!.trim()}" needs an "expect" after it, before the next step: what the screen still shows, since a screen that went blank has lost that text too`
+    if (after.some(x => timesShown(x.text ?? '', s.text!) > 0)) return `"${s.text!.trim()}" cannot be both gone and shown after the same step`
   }
   // A screen trial that only clicks proves nothing: something a user did must change what is shown.
   // Opening the app is such a thing, so steps that only read what the opened app shows are a trial of that.
@@ -166,9 +179,9 @@ export function stepsProblem(steps: readonly ScreenStep[] | undefined, opts: { o
   if (lastAct < 0 && !steps.some(s => s.action === 'expect')) return 'the screen steps check nothing: add an "expect" step that says what the screen must show'
   if (!steps.slice(lastAct + 1).some(s => s.action === 'expect')) return 'the screen steps end without an "expect" after the last click, type, upload or reopen: say what the screen must show once the user has acted'
   // What the page shows before anyone acts is no result.
-  const own = steps.flatMap(s => [s.action === 'click' ? s.text : undefined, s.action !== 'expect' ? s.label : undefined]).filter((t): t is string => Boolean(t?.trim())).map(t => t.toLowerCase())
+  const own = steps.flatMap(s => [s.action === 'click' ? s.text : undefined, !isCheck(s) ? s.label : undefined]).filter((t): t is string => Boolean(t?.trim())).map(t => t.toLowerCase())
   const idle = steps.slice(lastAct + 1).filter(s => s.action === 'expect' && !s.selector).find(s => own.some(t => t.includes(s.text!.trim().toLowerCase())))
-  if (idle && !steps.slice(lastAct + 1).some(s => s.action === 'expect' && s !== idle && !own.some(t => t.includes(s.text!.trim().toLowerCase())))) return `the "expect" step's text "${idle.text!.trim()}" is part of a button's or a field's own text in these steps, so the page shows it before anything is done. Expect text that only the result shows (a count's label, a saved name, an error's wording)`
+  if (idle && !steps.slice(lastAct + 1).some(s => s.action === 'gone' || s.action === 'expect' && s !== idle && !own.some(t => t.includes(s.text!.trim().toLowerCase())))) return `the "expect" step's text "${idle.text!.trim()}" is part of a button's or a field's own text in these steps, so the page shows it before anything is done. Expect text that only the result shows (a count's label, a saved name, an error's wording)`
   return undefined
 }
 
@@ -273,7 +286,7 @@ const ROW_OF = `(pairs, row) => {
  * What the page shows, kept just before a user acts, so that an "expect" after it can tell what the
  * act changed: each shown element and the text it shows. Kept in the page, which a later step reads.
  */
-const SNAPSHOT = `(() => { window.__appsBefore = [...document.body.querySelectorAll('*')].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && el.checkVisibility?.() !== false).map(el => [el, el.innerText ?? '', ![...el.children].some(c => (c.innerText ?? '').trim()), el.closest(${JSON.stringify(ROWS)})]); return true })()`
+const SNAPSHOT = `(() => { window.__appsBeforeText = document.body.innerText; window.__appsBefore = [...document.body.querySelectorAll('*')].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && el.checkVisibility?.() !== false).map(el => [el, el.innerText ?? '', ![...el.children].some(c => (c.innerText ?? '').trim()), el.closest(${JSON.stringify(ROWS)})]); return true })()`
 
 /**
  * Whether the act before an "expect" changed what shows its text: the smallest elements that hold the
@@ -551,7 +564,7 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
       let detail: string | undefined
       let note: string | undefined
       if (s.action === 'open' || s.action === 'reopen') acted = false
-      else if (s.action !== 'expect') { acted = Boolean(await evaluate(SNAPSHOT).catch(() => false)); shownSince = false }
+      else if (!isCheck(s)) { acted = Boolean(await evaluate(SNAPSHOT).catch(() => false)); shownSince = false }
       if (s.action === 'open') await open(new URL(s.path ?? '/', origin).href)
       else if (s.action === 'reopen') {
         await open(new URL('/', origin).href)
@@ -580,7 +593,7 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
         const changed = `(${CHANGED})(${want}, ${row ?? 'undefined'})`
         // A selector names where the result goes, so what it holds is taken as the result.
         const owed = acted && !s.selector && !shownSince
-        const last = options.steps[i + 1]?.action !== 'expect'
+        const last = !options.steps[i + 1] || !isCheck(options.steps[i + 1]!)
         const notShown = async () => {
           const shown = String(await evaluate(`(${where}).trim().split(/\\s*\\n\\s*/).filter(Boolean).join(' | ').slice(-400)`).catch(() => '') ?? '')
           return s.selector && !await evaluate(`!!document.querySelector(${JSON.stringify(s.selector)})`).catch(() => false) ? `nothing on the page matches ${s.selector}` : `not shown within ${waitMs / 1000} s${await evaluate(`!(${present}) && (${where}).toLowerCase().includes(${want})`).catch(() => false) ? ' as words of its own: the page has it only as part of a longer word or number' : ''}. Shown instead: ${shown || '(nothing)'}`
@@ -595,6 +608,17 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
         else if (mismatch()) detail = mismatch()
         else if (await evaluate(present).catch(() => false)) detail = `"${s.text!.trim()}" was already on the page before the step that came before this one, in the same words and as often, and no "expect" since that step shows anything it changed, so nothing shows what that step did. Expect text that only the result shows${await newTexts()}`
         else detail = await notShown()
+      } else if (s.action === 'gone') {
+        const want = JSON.stringify(s.text!.trim().toLowerCase())
+        const waitMs = s.within ? Math.min(s.within, MAX_WITHIN) * 1000 : stepMs
+        const count = async (text: string) => Number(await evaluate(`(${timesShown})(${text}, ${want})`).catch(() => 0))
+        const was = acted ? await count(`window.__appsBeforeText ?? ''`) : 0
+        if (!was) detail = `"${s.text!.trim()}" was not on the page before the step that came before this one, so that step cannot have taken it away`
+        else if (await until(`(${timesShown})(document.body.innerText, ${want}) === 0`, waitMs)) shownSince = true
+        else {
+          const left = await count('document.body.innerText')
+          detail = left < was ? `"${s.text!.trim()}" is on the page in other places too: that step took away ${was - left} of ${was}, so it does not say what went` : `still shown after ${waitMs / 1000} s: the step before this one did not take "${s.text!.trim()}" off the page`
+        }
       } else if (s.action === 'upload') {
         const files = filesOf(s)
         const missing = files.find(f => { try { statSync(f); return false } catch { return true } })

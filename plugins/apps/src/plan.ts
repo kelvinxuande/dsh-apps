@@ -17,6 +17,7 @@ import { isLocalAddress } from './lint.js'
 import { BRIEF_PARTS, CONTROL_KINDS, patchFiles, type Brief, type BriefPart, type BriefSource, type ControlKind, type Plan, type PlanBundle, type RunRecord, type ScreenContract } from './runs.js'
 import { isIntegrationSource } from './integrations.js'
 import { xeroOAuth } from './requests.js'
+import { isCheck } from './screen.js'
 
 /** The parts of a build, in the order they are worked. Every item of the checklist belongs to one. */
 const PHASES = ['Discover', 'Plan', 'Connectors', 'App', 'Plugin', 'Hand over'] as const
@@ -131,9 +132,9 @@ export function failedSinceUser(dir: string, trials: readonly { at: string; dir:
   return { app: failed.filter(t => !t.blame).length, any: failed.length }
 }
 
-/** How many things a trial checks: the answer's text, each "expect" step on the screen, and the service's log for each example that names what is sent. */
+/** How many things a trial checks: the answer's text, each "expect" and "gone" step on the screen, and the service's log for each example that names what is sent. */
 export const trialChecks = (args: { expect_text?: string; screen?: { action?: string }[] }, cited: Plan['examples']): number =>
-  (args.expect_text?.trim() ? 1 : 0) + (args.screen ?? []).filter(s => s?.action === 'expect').length + cited.filter(e => e.sent?.length).length
+  (args.expect_text?.trim() ? 1 : 0) + (args.screen ?? []).filter(s => s && isCheck(s)).length + cited.filter(e => e.sent?.length).length
 
 /**
  * The name a connector keeps the user's credential under in dsh's credential store, read from its
@@ -667,7 +668,7 @@ export interface ChecksForUser { app: string; journeys: { example: string; steps
 
 /** One journey's steps in the user's words. */
 const stepWords = (s: ChecksForUser['journeys'][number]['steps'][number]): string =>
-  s.action === 'type' ? `type "${s.text ?? ''}" in ${s.label ?? ''}` : s.action === 'click' ? `press ${s.text ?? s.label ?? ''}` : s.action === 'upload' ? `choose ${s.file ?? ''} in ${s.label ?? ''}` : s.action === 'reopen' ? 'open the app again' : `see "${s.text ?? ''}"`
+  s.action === 'type' ? `type "${s.text ?? ''}" in ${s.label ?? ''}` : s.action === 'click' ? `press ${s.text ?? s.label ?? ''}` : s.action === 'upload' ? `choose ${s.file ?? ''} in ${s.label ?? ''}` : s.action === 'reopen' ? 'open the app again' : s.action === 'gone' ? `see that "${s.text ?? ''}" is gone` : `see "${s.text ?? ''}"`
 
 export function planForUser(plan: Plan, tools: RunRecord['tools'] = [], asked: readonly string[] = [], checks: readonly ChecksForUser[] = []): string {
   const bundles = ordered(plan.bundles ?? [])

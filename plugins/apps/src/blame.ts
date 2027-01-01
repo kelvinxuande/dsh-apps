@@ -58,6 +58,8 @@ export class StandInMemory {
 /** Why a step failed that no app could have passed, in the screen's own words for it (screen.ts). Undefined when the step was a fair one. */
 export const stepFault = (said: string): string | undefined =>
   /was already on the page before the step/.test(said) ? 'its expects after a step name only text the screen already showed before it, so nothing shows what the step did'
+    : /was not on the page before the step that came before this one/.test(said) ? 'it says a step took away text that the screen did not show before it'
+    : /is on the page in other places too: that step took away/.test(said) ? 'it says a step took away text that the screen shows in other places too'
     : /is a file field: nothing can be typed into it/.test(said) ? 'it types into a field that takes a file'
     : /there is no file at /.test(said) ? 'it uploads a file that is not there'
     : undefined

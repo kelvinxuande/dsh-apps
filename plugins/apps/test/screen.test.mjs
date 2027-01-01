@@ -8,6 +8,7 @@ import { contractProblems, CONTRACT_STEP, describeStep, driveScreen, findChrome,
 import { screensDir, SHOTS_NEXT, trialText, trialWhy } from '../lib/tools.js'
 import { lookedAt } from '../lib/plan.js'
 import { explainLoadFailure } from '../lib/lint.js'
+import { stepFault } from '../lib/blame.js'
 
 const good = [{ action: 'type', selector: '#words', text: 'a b c' }, { action: 'click', text: 'Count' }, { action: 'expect', selector: '#out', text: '3 words' }]
 
@@ -21,7 +22,7 @@ test('screen steps must act as a user would and end by saying what is shown', ()
   assert.match(stepsProblem([{ action: 'type', selector: '#words' }, ...good]), /"type" step needs/)
   assert.match(stepsProblem([{ action: 'click' }, ...good]), /"click" step needs/)
   assert.match(stepsProblem([...good, { action: 'expect', text: ' ' }]), /"expect" step needs `text`/)
-  assert.match(stepsProblem([{ action: 'hover', selector: '#x' }, ...good]), /not one of open, reopen, click, type, upload, expect/)
+  assert.match(stepsProblem([{ action: 'hover', selector: '#x' }, ...good]), /not one of open, reopen, click, type, upload, expect, gone/)
   assert.equal(stepsProblem([{ action: 'open', path: '/settings' }, ...good]), undefined)
   assert.equal(stepsProblem([{ action: 'type', label: 'Words to count', text: 'a b' }, { action: 'click', text: 'Count' }, { action: 'expect', text: '2 words' }]), undefined, 'a field is named by its label, as a user would')
   assert.equal(describeStep({ action: 'type', label: 'Bill', text: '80' }), 'type "80" into the field "Bill"')
@@ -479,4 +480,39 @@ test('a screen that shows the wanted text only inside a longer word fails, and t
     assert.match(wrong.steps[1].detail, /not shown within 1 s as words of its own: the page has it only as part of a longer word or number\. Shown instead: .*1 charges/)
     assert.equal(right.ok, true, JSON.stringify(right.steps))
   } finally { await new Promise(r => server.close(r)) }
+})
+
+test('a "gone" step follows an act, names only text, and is followed by what the screen still shows', () => {
+  const cancel = [{ action: 'click', text: 'Refund' }, { action: 'expect', text: 'Charge ID' }, { action: 'click', text: 'Cancel' }]
+  const gone = { action: 'gone', text: 'Charge ID' }, still = { action: 'expect', text: '12 charges' }
+  const problem = steps => stepsProblem(steps, { opened: true })
+  assert.equal(problem([...cancel, gone, still]), undefined)
+  assert.equal(problem([...cancel, gone, { action: 'expect', text: 'Refund' }]), undefined, 'what the step did is shown by the text that went, so a button still there may be expected')
+  assert.match(problem([...cancel, still, gone]), /needs an "expect" after it/)
+  assert.match(problem([...cancel, gone, { action: 'click', text: 'Refund' }, still]), /needs an "expect" after it, before the next step/)
+  assert.match(problem([...cancel, gone, { action: 'expect', text: 'Charge ID' }]), /cannot be both gone and shown/)
+  assert.match(problem([gone, still]), /put it after one/)
+  assert.match(problem([{ action: 'reopen' }, gone, still]), /put it after one/)
+  assert.match(problem([...cancel, { action: 'gone', selector: '#preview', text: 'Charge ID' }, still]), /nothing else to name it/)
+  assert.equal(describeStep({ ...gone, within: 20 }), 'gone "Charge ID" within 20 s')
+  assert.deepEqual(withModelTime([...cancel, gone, still]).map(s => s.within), [undefined, 120, undefined, 120, 120])
+})
+
+test('a "gone" step passes only when the act before it took the text off a screen that is still there', { skip: !findChrome() }, async () => {
+  const site = await serve(`<p>12 charges</p><p>$45.00</p><button onclick="preview.hidden = false">Refund</button><section id="preview" hidden><p>Charge ID</p><p>$45.00</p>
+    <button onclick="setTimeout(() => { preview.hidden = true }, 400)">Cancel</button><button>Dead</button><button onclick="document.body.textContent = ''">Blank</button></section>`)
+  try {
+    const run = async (press, text, before = []) => (await driveScreen({ chrome: findChrome(), url: site.url, stepMs: 1200,
+      steps: [{ action: 'click', text: 'Refund' }, { action: 'expect', text: 'Charge ID' }, { action: 'click', text: press }, ...before, { action: 'gone', text }, { action: 'expect', text: '12 charges' }] })).steps.at(-1)
+    const [closed, first, dead, blank, never, twice] = await Promise.all([run('Cancel', 'Charge ID'), run('Cancel', 'Charge ID', [{ action: 'expect', text: '12 charges' }]), run('Dead', 'Charge ID'), run('Blank', 'Charge ID'), run('Cancel', 'Refund preview'), run('Cancel', '$45.00')])
+    assert.deepEqual(closed, { step: 'expect "12 charges"', ok: true })
+    assert.equal(first.ok, true, 'an expect before it need not show what changed')
+    assert.equal(dead.step, 'gone "Charge ID"')
+    assert.match(dead.detail, /still shown after 1.2 s/)
+    assert.equal(stepFault(dead.detail), undefined, 'a dead button is the app\'s fault')
+    assert.equal(blank.step, 'expect "12 charges"')
+    assert.equal(blank.ok, false)
+    assert.match(stepFault(never.detail), /did not show before it/)
+    assert.match(stepFault(twice.detail), /in other places too/)
+  } finally { await site.close() }
 })

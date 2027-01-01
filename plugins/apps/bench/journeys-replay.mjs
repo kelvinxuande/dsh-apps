@@ -26,7 +26,7 @@ export function stepOf(said) {
   if ((m = /^click "([\s\S]*)"$/.exec(said))) return { action: 'click', text: m[1] }
   // A field that takes several files is given them in one step, named in order.
   if ((m = /^upload (\S+(?:, \S+)*) to the file field "([\s\S]*)"$/.exec(said))) { const files = m[1].split(', '); return { action: 'upload', label: m[2], file: files.length > 1 ? files : files[0] } }
-  if ((m = /^expect "([\s\S]*?)"(?: within (\d+) s)?$/.exec(said))) return { action: 'expect', text: m[1], ...(m[2] ? { within: Number(m[2]) } : {}) }
+  if ((m = /^(expect|gone) "([\s\S]*?)"(?: within (\d+) s)?$/.exec(said))) return { action: m[1], text: m[2], ...(m[3] ? { within: Number(m[3]) } : {}) }
   return undefined
 }
 

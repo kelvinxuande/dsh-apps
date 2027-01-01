@@ -30,6 +30,7 @@
  */
 
 import type { Written } from './evaluator.js'
+import { isCheck } from './screen.js'
 import type { Exchange } from './tap.js'
 
 export interface Mutant { control?: Change['control']; site?: string; paging?: boolean; op: string; file: string; text: string; /** The change, for the record: never shown to the builder. */ what: string; /** A break in a screen, which a user would meet: a copy that passes is a miss, never left out. */ seen?: true }
@@ -269,7 +270,7 @@ export function pageMarkers(recorded: readonly Exchange[]): string[] {
 export function journeysForCopy(written: Written, mutant: Mutant): Written {
   if (!mutant.seen || mutant.op === 'stale-screen') return written
   const priority = (j: Written['journeys'][number]) => {
-    const actions = j.steps.filter(s => s.action !== 'expect')
+    const actions = j.steps.filter(s => !isCheck(s))
     const label = mutant.control?.label?.toLowerCase()
     if (label && actions.some(s => [s.label, s.text].some(t => t?.toLowerCase() === label))) return 3
     const field = actions.some(s => s.action === 'type' || s.action === 'upload')
@@ -283,7 +284,7 @@ export function journeysForCopy(written: Written, mutant: Mutant): Written {
 export function onlyApart(written: Written, mutant: Mutant): boolean {
   const label = mutant.control?.label?.toLowerCase()
   if (!label) return false
-  const uses = written.journeys.filter(j => j.steps.some(s => s.action !== 'expect' && [s.label, s.text].some(t => t?.toLowerCase() === label)))
+  const uses = written.journeys.filter(j => j.steps.some(s => !isCheck(s) && [s.label, s.text].some(t => t?.toLowerCase() === label)))
   return uses.length > 0 && uses.every(j => j.setup)
 }
 
