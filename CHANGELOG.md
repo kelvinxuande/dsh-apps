@@ -8,6 +8,10 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: a check that an app keeps what it saved can run. A new screen step, `reopen`, leaves the app and opens it again; before, the check waited for saved data that a fresh trial never has.
+- **dsh-apps**: a check of an app whose own model call writes the result waits up to 120 seconds when it names no time, and no longer fails after 10.
+- **dsh-apps**: a plan whose retry example describes the result in place of quoting what the screen shows is refused at once. It used to be agreed, and then no check of it could be written.
+- **Benchmark**: a broken copy that leaves out what only one button sends is not scored when that button's check is not run on copies.
 - **dsh-apps**: every check of an app that logs in with a refresh token can run. The evaluator took the login for a change to the data, so the checks after the first were left to be run one by one and the held-out one was set aside.
 - **dsh-apps**: the held-out check that does one example and then another that changes something, such as a filter and then a new note, runs on the recordings of both and is no longer set aside.
 - **dsh-apps**: a plan whose example names no value to check, such as "type a status", goes back to the agent for one before you are asked to agree, so that the app's check of it can be written.

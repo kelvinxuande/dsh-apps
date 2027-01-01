@@ -115,5 +115,5 @@ Not the user's key, which belongs in the credential store (`apps_scaffold` kind 
 - **A trial, not a reading.** A service's README is how it is called; that the app uses it right is
   shown by a passing `apps_trial` of the bundle, as for anything else. [decided]
 - **State that outlives a restart is proven across one**: a trial that writes through the screen,
-  then reads the value back after the app is opened again, is what shows the record was durable and
+  then reads the value back after a `reopen` step, is what shows the record was durable and
   not held in memory. A trial that only writes and reads in one go proves nothing about storage. [decided]

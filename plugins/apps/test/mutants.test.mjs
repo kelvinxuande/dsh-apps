@@ -172,6 +172,19 @@ test('a break no user would meet is not made, and one that shows a failure comes
   assert.match(mutantsOf([{ file: 'client.js', text: text.replace('view.rows.length', 'values.name') }], 9).find(x => x.op === 'stale-screen').what, /^setValues at line 4/)
 })
 
+test('a field only one button sends is not scored when no journey run on copies presses that button', () => {
+  const text = `function App() {
+  const retry = postId => fetch('/run', { method: 'POST', body: JSON.stringify({ action: 'Retry summary', postId }) })
+  return h('button', { onClick: () => retry(1) }, 'Retry summary')
+}`
+  const unsent = mutantsOf([{ file: 'client.js', text }], 9).find(m => m.op === 'unsent-field')
+  const click = { action: 'click', text: 'Retry summary' }
+  assert.equal(onlyApart({ journeys: [{ example: 'E2', setup: 'one summary fails', steps: [click] }] }, unsent), true)
+  assert.equal(onlyApart({ journeys: [{ example: 'E2', steps: [click] }] }, unsent), false)
+  const any = mutantsOf([{ file: 'client.js', text: text.replace("'Retry summary', postId", 'action, postId') }], 9).find(m => m.op === 'unsent-field')
+  assert.equal(any.control, undefined, 'a field more than one button may send is scored')
+})
+
 test('a copy that could not be scored is neither caught, missed nor said not to load', async () => {
   const text = "function App() { return h('button', { onClick: () => retry(1) }, Icon('refresh-cw'), 'Retry summary') }"
   const [dead] = mutantsOf([{ file: 'client.js', text }], 1)

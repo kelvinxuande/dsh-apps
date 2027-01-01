@@ -15,7 +15,8 @@ import { basename, join } from 'node:path'
 
 /** One thing a user does or sees. An element is named by `selector` (CSS), or as a user would: a field by its `label`, a button or link by its visible `text`. */
 export interface ScreenStep {
-  action: 'open' | 'click' | 'type' | 'upload' | 'expect'
+  /** reopen: leave the app, load the page afresh and open the app from its tile again. What the app saved is still there. */
+  action: 'open' | 'reopen' | 'click' | 'type' | 'upload' | 'expect'
   /** open: a path in the app (`/`, `/settings`). */
   path?: string
   selector?: string
@@ -41,6 +42,17 @@ export const openAppSteps = (id: string): ScreenStep[] => [
   { action: 'click', selector: 'button[aria-label="Apps"]', says: 'open the Apps page from the sidebar' },
   { action: 'click', selector: `[data-apps-app=${JSON.stringify(id)}]`, says: `open the app from its tile on the Apps page` },
 ]
+
+/** How many seconds an "expect" that names none waits in an app whose own model call may write what it looks for. */
+const MODEL_WITHIN = 120
+
+/**
+ * The steps of an app that calls the Harness's model, with time for the model in each "expect" that
+ * names none. After a "reopen" the usual wait stays: what was saved is there at once, and a screen that
+ * has it written again is not.
+ */
+export const withModelTime = (steps: readonly ScreenStep[]): ScreenStep[] => steps.map((s, i) =>
+  s.action !== 'expect' || s.within !== undefined || steps.slice(0, i).findLast(x => x.action !== 'expect')?.action === 'reopen' ? s : { ...s, within: MODEL_WITHIN })
 
 /**
  * How often a page's text shows a wanted text, whatever its case. Text that runs on into a longer
@@ -121,6 +133,7 @@ export const NO_CHROME = 'no Chrome, Chromium, Edge or Brave was found on this m
 export const filesOf = (s: ScreenStep): string[] => (s.file === undefined ? [] : Array.isArray(s.file) ? s.file : [s.file])
 
 export const describeStep = (s: ScreenStep) => s.says ? s.says : s.action === 'open' ? `open ${s.path ?? '/'}`
+  : s.action === 'reopen' ? 'leave the app and open it again'
   : s.action === 'type' ? (s.text ? `type "${s.text.slice(0, 60)}" into ` : 'clear ') + (s.selector ?? `the field "${s.label ?? ''}"`)
   : s.action === 'click' ? `click ${s.selector ?? `"${s.text ?? s.label ?? ''}"`}${s.row ? ` in the row "${s.row}"` : ''}`
   : s.action === 'upload' ? `upload ${filesOf(s).map(f => basename(f)).join(', ')} to ${s.selector ?? (s.label ? `the file field "${s.label}"` : 'the file field')}`
@@ -137,7 +150,8 @@ export const describeStep = (s: ScreenStep) => s.says ? s.says : s.action === 'o
 export function stepsProblem(steps: readonly ScreenStep[] | undefined, opts: { opened?: boolean; task?: boolean } = {}): string | undefined {
   if (!steps?.length) return `kind "app" needs \`screen\`: the steps a user takes and what the screen must then show${opts.task ? '. To run a task with no screen (an example the user asks for in the chat), give `kind: "task"` with the same task, `expect_tool` and `expect_text`: it counts for the example it names' : ''}`
   for (const s of steps) {
-    if (!['open', 'click', 'type', 'upload', 'expect'].includes(s.action)) return `screen step action "${String(s.action)}" is not one of open, click, type, upload, expect`
+    if (!['open', 'reopen', 'click', 'type', 'upload', 'expect'].includes(s.action)) return `screen step action "${String(s.action)}" is not one of open, reopen, click, type, upload, expect`
+    if (s.action === 'reopen' && !opts.opened) return 'a "reopen" step is for an app on the Apps page, which the trial opens from its tile'
     if (s.action === 'upload' && (!filesOf(s).length || filesOf(s).some(f => !f?.trim()) || (!s.label && !s.selector))) return 'an "upload" step needs `file` (the path of the file to choose, or a list of paths for a field that takes several: small samples kept with the bundle\'s tests) and `label` or `selector` (the file field: dsh\'s own page has one too, so it must be named)'
     if (s.within !== undefined && (s.action !== 'expect' || !(s.within > 0 && s.within <= MAX_WITHIN))) return `\`within\` is for an "expect" step: the seconds its text may take to show, up to ${MAX_WITHIN}`
     if (s.action === 'type' && ((!s.selector && !s.label) || typeof s.text !== 'string')) return 'a "type" step needs `selector` or `label` (the field), and `text` (what to type)'
@@ -147,10 +161,10 @@ export function stepsProblem(steps: readonly ScreenStep[] | undefined, opts: { o
   }
   // A screen trial that only clicks proves nothing: something a user did must change what is shown.
   // Opening the app is such a thing, so steps that only read what the opened app shows are a trial of that.
-  const lastAct = steps.findLastIndex(s => s.action === 'click' || s.action === 'type' || s.action === 'upload')
+  const lastAct = steps.findLastIndex(s => s.action === 'reopen' || s.action === 'click' || s.action === 'type' || s.action === 'upload')
   if (lastAct < 0 && !opts.opened) return 'the screen steps do nothing a user would do: add a "click", "type" or "upload" step before the "expect"'
   if (lastAct < 0 && !steps.some(s => s.action === 'expect')) return 'the screen steps check nothing: add an "expect" step that says what the screen must show'
-  if (!steps.slice(lastAct + 1).some(s => s.action === 'expect')) return 'the screen steps end without an "expect" after the last click, type or upload: say what the screen must show once the user has acted'
+  if (!steps.slice(lastAct + 1).some(s => s.action === 'expect')) return 'the screen steps end without an "expect" after the last click, type, upload or reopen: say what the screen must show once the user has acted'
   // What the page shows before anyone acts is no result.
   const own = steps.flatMap(s => [s.action === 'click' ? s.text : undefined, s.action !== 'expect' ? s.label : undefined]).filter((t): t is string => Boolean(t?.trim())).map(t => t.toLowerCase())
   const idle = steps.slice(lastAct + 1).filter(s => s.action === 'expect' && !s.selector).find(s => own.some(t => t.includes(s.text!.trim().toLowerCase())))
@@ -380,6 +394,8 @@ export function contractProblems(found: readonly ControlOnScreen[], controls: re
 
 type DriveOptions = {
   chrome: string; url: string; steps: readonly ScreenStep[]; stepMs?: number; screenshot?: string
+  /** The app's id on the Apps page, for a "reopen". */
+  app?: string
   /** A folder for pictures of the screen as the steps left it (SHOTS), for the builder to look at. */
   shots?: string
   /** The controls the plan names, checked on the screen once `after` steps have been taken (the steps that open the app). */
@@ -534,9 +550,23 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
       await dismiss()
       let detail: string | undefined
       let note: string | undefined
-      if (s.action === 'open') acted = false
+      if (s.action === 'open' || s.action === 'reopen') acted = false
       else if (s.action !== 'expect') { acted = Boolean(await evaluate(SNAPSHOT).catch(() => false)); shownSince = false }
       if (s.action === 'open') await open(new URL(s.path ?? '/', origin).href)
+      else if (s.action === 'reopen') {
+        await open(new URL('/', origin).href)
+        for (const press of openAppSteps(options.app ?? '')) {
+          await dismiss()
+          // What the app shows once it is open again is the step's result, so the page is kept before its tile is pressed.
+          acted = Boolean(await evaluate(SNAPSHOT).catch(() => false))
+          shownSince = false
+          const at = await centre(press)
+          if (!at) { detail = `could not ${press.says}: it is not on the page`; break }
+          await until(`(${onElement(press, COVERED)}) === ''`, 2_000)
+          await click(await centre(press) ?? at)
+          await evaluate(SETTLED).catch(() => undefined)
+        }
+      }
       else if (s.action === 'expect') {
         const want = JSON.stringify(s.text!.trim().toLowerCase())
         const row = s.row ? JSON.stringify(s.row) : undefined

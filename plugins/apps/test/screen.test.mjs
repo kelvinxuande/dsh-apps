@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { contractProblems, CONTRACT_STEP, describeStep, driveScreen, findChrome, SHOTS, stepsProblem } from '../lib/screen.js'
+import { contractProblems, CONTRACT_STEP, describeStep, driveScreen, findChrome, SHOTS, stepsProblem, withModelTime } from '../lib/screen.js'
 import { screensDir, SHOTS_NEXT, trialText, trialWhy } from '../lib/tools.js'
 import { lookedAt } from '../lib/plan.js'
 import { explainLoadFailure } from '../lib/lint.js'
@@ -21,7 +21,7 @@ test('screen steps must act as a user would and end by saying what is shown', ()
   assert.match(stepsProblem([{ action: 'type', selector: '#words' }, ...good]), /"type" step needs/)
   assert.match(stepsProblem([{ action: 'click' }, ...good]), /"click" step needs/)
   assert.match(stepsProblem([...good, { action: 'expect', text: ' ' }]), /"expect" step needs `text`/)
-  assert.match(stepsProblem([{ action: 'hover', selector: '#x' }, ...good]), /not one of open, click, type, upload, expect/)
+  assert.match(stepsProblem([{ action: 'hover', selector: '#x' }, ...good]), /not one of open, reopen, click, type, upload, expect/)
   assert.equal(stepsProblem([{ action: 'open', path: '/settings' }, ...good]), undefined)
   assert.equal(stepsProblem([{ action: 'type', label: 'Words to count', text: 'a b' }, { action: 'click', text: 'Count' }, { action: 'expect', text: '2 words' }]), undefined, 'a field is named by its label, as a user would')
   assert.equal(describeStep({ action: 'type', label: 'Bill', text: '80' }), 'type "80" into the field "Bill"')
@@ -107,6 +107,41 @@ test('a trial of an app on the Apps page first does what a user does to reach it
   assert.equal(steps[1].selector, '[data-apps-app="word-app"]')
   assert.deepEqual(steps.map(describeStep), ['open the Apps page from the sidebar', 'open the app from its tile on the Apps page'])
   assert.equal(describeStep({ action: 'click', text: 'Count' }), 'click "Count"', 'a step without `says` reads from its text')
+})
+
+test('an expect in an app that calls the model has time for it, but not after the app is opened again', () => {
+  const steps = [{ action: 'expect', text: 'a' }, { action: 'expect', text: 'b', within: 5 }, { action: 'reopen' }, { action: 'expect', text: 'c' }, { action: 'expect', text: 'd' }, { action: 'click', text: 'Go' }, { action: 'expect', text: 'e' }]
+  assert.deepEqual(withModelTime(steps).map(s => s.within), [120, 5, undefined, undefined, undefined, undefined, 120])
+  assert.equal(stepsProblem(steps, { opened: true }), undefined)
+  assert.match(stepsProblem(steps), /"reopen" step is for an app on the Apps page/)
+  assert.match(stepsProblem([{ action: 'expect', text: 'a' }, { action: 'reopen' }], { opened: true }), /end without an "expect"/)
+})
+
+test('a reopen shows what the app saved, and not what it only held on the screen', { skip: !findChrome() }, async () => {
+  let saved = ''
+  const html = `<!doctype html><html><body><button aria-label="Apps" onclick="tile.hidden = false">Apps</button><button id="tile" hidden data-apps-app="notes">Notes</button>
+  <div id="panel" hidden><button id="save">Save</button><button id="hold">Hold</button><p id="out"></p></div><script>
+    tile.onclick = async () => { panel.hidden = false; out.textContent = await (await fetch('/saved')).text() || 'nothing yet' }
+    save.onclick = async () => { await fetch('/save'); out.textContent = 'kept note' }
+    hold.onclick = () => { out.textContent = 'kept note' }
+  </script></body></html>`
+  const server = createServer((req, res) => {
+    if (req.url === '/save') { saved = 'kept note'; return res.end() }
+    if (req.url === '/saved') return res.end(saved)
+    res.setHeader('content-type', 'text/html'); res.end(html)
+  })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  try {
+    const { openAppSteps } = await import('../lib/screen.js')
+    const run = press => driveScreen({ chrome: findChrome(), url: `http://127.0.0.1:${server.address().port}/`, app: 'notes', stepMs: 1500,
+      steps: [...openAppSteps('notes'), { action: 'click', text: press }, { action: 'expect', text: 'kept note' }, { action: 'reopen' }, { action: 'expect', text: 'kept note' }] })
+    const held = await run('Hold')
+    assert.equal(held.ok, false)
+    assert.match(held.steps.at(-1).detail, /not shown within 1.5 s[\s\S]*nothing yet/)
+    const kept = await run('Save')
+    assert.equal(kept.ok, true, JSON.stringify(kept.steps))
+    assert.equal(kept.steps.at(-2).step, 'leave the app and open it again')
+  } finally { await new Promise(r => server.close(r)) }
 })
 
 test('a row click selects its own control and refuses missing or ambiguous identifiers', { skip: !findChrome() }, async () => {

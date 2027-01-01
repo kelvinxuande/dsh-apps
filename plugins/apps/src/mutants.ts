@@ -213,7 +213,9 @@ function unsentField(text: string): Change[] {
     const last = topCommas(text, open + 1, close).at(-1)
     if (last === undefined || !text.slice(last + 1, close).trim()) continue
     const name = /^\s*['"]?([\w$]+)/.exec(text.slice(last + 1, close))?.[1] ?? 'the last one'
-    out.push({ text: `${text.slice(0, last)} ${text.slice(close)}`, what: `the field ${name} is left out of what is sent at line ${lineOf(text, open)}` })
+    // An object that names the button pressed is sent by that button alone.
+    const label = /\baction\s*:\s*(['"`])([^'"`]+)\1/.exec(text.slice(open, close))?.[2]
+    out.push({ ...(label ? { control: { change: false, label } } : {}), text: `${text.slice(0, last)} ${text.slice(close)}`, what: `the field ${name} is left out of what is sent at line ${lineOf(text, open)}` })
   }
   return out
 }

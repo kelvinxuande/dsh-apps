@@ -1087,7 +1087,7 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
         approval = await trialApproval(web.url)
       }
       const screenStart = Date.now()
-      screen = await driveScreen({ expectIssue: options.expectIssue, onBrowserReady: ms => { t.timing.browserMs = ms }, beforeStep: step => { approval?.beforeStep(step); options.beforeStep?.(step) }, afterStep, chrome: options.chrome ?? findChrome()!, url: web.url, steps: screenSteps, signal: options.signal, ...(options.evidenceDir ? { screenshot: join(options.evidenceDir, 'screen.png') } : {}), ...(options.screensDir ? { shots: options.screensDir } : {}), ...(options.contract?.length ? { contract: { controls: options.contract, after: viaApps ? openAppSteps(packageName).length : 0 } } : {}) })
+      screen = await driveScreen({ expectIssue: options.expectIssue, onBrowserReady: ms => { t.timing.browserMs = ms }, beforeStep: step => { approval?.beforeStep(step); options.beforeStep?.(step) }, afterStep, chrome: options.chrome ?? findChrome()!, url: web.url, steps: screenSteps, ...(viaApps ? { app: packageName } : {}), signal: options.signal, ...(options.evidenceDir ? { screenshot: join(options.evidenceDir, 'screen.png') } : {}), ...(options.screensDir ? { shots: options.screensDir } : {}), ...(options.contract?.length ? { contract: { controls: options.contract, after: viaApps ? openAppSteps(packageName).length : 0 } } : {}) })
       t.timing.screenMs = Date.now() - screenStart - (t.timing.browserMs ?? 0)
     }
     if (options.screenFirst) { await runScreen(); await runSession() } else { await runSession(); await runScreen() }

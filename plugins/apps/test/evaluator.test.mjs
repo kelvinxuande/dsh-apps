@@ -184,6 +184,16 @@ for (const [form, encode, decode] of [
   assert.equal((await run({ example: 'E4' }, 3, { keeps: false })).said, 'refused', 'an app that does not keep its new token is refused')
 })
 
+test('a retry whose texts the example does not quote is refused: no screen shows a description', async () => {
+  const { unquotedRetry } = await import('../lib/evaluator.js')
+  const example = { id: 'E4', input: 'press "Retry summary"', expect: 'shows "Summary failed", then the header reads “20 of 20 summarised”' }
+  const retry = { failure: 'Summary failed', button: 'Retry summary', recovery: '20 of 20 summarised' }
+  assert.equal(unquotedRetry({ ...example, retry }), undefined)
+  assert.equal(unquotedRetry(example), undefined)
+  assert.match(unquotedRetry({ ...example, retry: { ...retry, recovery: 'The header reads "20 of 20 summarised".' } }), /^E4: retry\.recovery/)
+  assert.match(unquotedRetry({ ...example, retry: { ...retry, failure: 'Failed' } }), /^E4: retry\.failure/)
+})
+
 test('only a granted token request is a login that changes nothing', async () => {
   const { JourneyFixtures } = await import('../lib/fixtures.js')
   const login = { origin: 'http://127.0.0.1:4321', method: 'POST', url: '/token', headers: {}, body: 'grant_type=client_credentials', status: 200, answerHeaders: {}, answer: Buffer.from('{"access_token":"a"}') }

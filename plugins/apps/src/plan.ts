@@ -667,7 +667,7 @@ export interface ChecksForUser { app: string; journeys: { example: string; steps
 
 /** One journey's steps in the user's words. */
 const stepWords = (s: ChecksForUser['journeys'][number]['steps'][number]): string =>
-  s.action === 'type' ? `type "${s.text ?? ''}" in ${s.label ?? ''}` : s.action === 'click' ? `press ${s.text ?? s.label ?? ''}` : s.action === 'upload' ? `choose ${s.file ?? ''} in ${s.label ?? ''}` : `see "${s.text ?? ''}"`
+  s.action === 'type' ? `type "${s.text ?? ''}" in ${s.label ?? ''}` : s.action === 'click' ? `press ${s.text ?? s.label ?? ''}` : s.action === 'upload' ? `choose ${s.file ?? ''} in ${s.label ?? ''}` : s.action === 'reopen' ? 'open the app again' : `see "${s.text ?? ''}"`
 
 export function planForUser(plan: Plan, tools: RunRecord['tools'] = [], asked: readonly string[] = [], checks: readonly ChecksForUser[] = []): string {
   const bundles = ordered(plan.bundles ?? [])
