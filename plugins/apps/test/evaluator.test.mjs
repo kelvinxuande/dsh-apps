@@ -73,6 +73,17 @@ test('a Notion data-source query reads the fixture while other POSTs still isola
   }
 })
 
+test('a Jira search and a Dropbox listing leave the fixture as it was; a comment and an upload do not', async () => {
+  const { JourneyFixtures } = await import('../lib/fixtures.js')
+  const after = url => {
+    const fixture = new JourneyFixtures()
+    fixture.remember({ example: 'E1' }, [{ method: 'POST', url, headers: {}, body: '{"jql":"project = HSP"}', answerHeaders: {} }], false)
+    return fixture.replay({ example: 'E2' }, false)
+  }
+  for (const url of ['/rest/api/3/search/jql', '/rest/api/2/search?x=1', '/rest/api/3/search/approximate-count', '/2/files/list_folder', '/2/files/list_folder/continue']) assert.equal(after(url), undefined, url)
+  for (const url of ['/rest/api/3/issue/HSP-1/comment', '/rest/api/3/issue', '/2/files/upload', '/2/files/list_folder/longpoll']) assert.equal(after(url)?.strict, true, url)
+})
+
 test('a starting count is checked only against a complete, unfiltered first page', async () => {
   const { startingCount } = await import('../lib/fixtures.js')
   const step = { action: 'expect', text: '520 products' }
@@ -121,10 +132,21 @@ test('a proven starting mismatch stops the shared run and gives no credit to ski
   assert.deepEqual(journeyed(written, run), ['E1'])
   assert.match(evaluatorText(run), /stand-in has the wrong starting data/)
   assert.doesNotMatch(evaluatorText(run), /Make the screen/)
-  const missing = await runJourneys(written, async () => ({ ok: false, setupMismatch: 'recording', steps: [] }))
-  assert.equal(missing.unloadable, false)
-  assert.match(evaluatorText(missing), /recorded fixture could not answer/)
-  assert.doesNotMatch(evaluatorText(missing), /app did not load|Make the screen/)
+})
+
+test('a journey the recording cannot answer is owed to a run by itself, and the others go on', async () => {
+  const written = { journeys: [...['E1', 'E2', 'E3'].map(example => ({ example, steps: [] })), { example: 'E1', held: true, joins: ['E1', 'E2'], steps: [] }] }
+  const lacks = j => j.held || j.example === 'E2'
+  const trial = async j => lacks(j) ? { ok: false, setupMismatch: 'recording', steps: [] } : { ok: true, steps: [] }
+  const run = await runJourneys(written, trial)
+  assert.equal(evaluatorPassed(run), true)
+  assert.deepEqual([run.journeys, run.passed, run.notRun, run.setupMismatch], [2, 2, undefined, undefined])
+  assert.deepEqual(journeyed(run.written, run), ['E1', 'E3'], 'the run shows nothing of E2')
+  assert.match(setupsText(run.written.journeys), /- E2: .*fresh stand-in/)
+  assert.match(evaluatorText(run), /held-out check was set aside: the recording/)
+  const ran = []
+  await runJourneys(run.written, async j => { ran.push(j.example); return { ok: true, steps: [] } })
+  assert.deepEqual(ran, ['E1', 'E3'], 'the next run leaves it out too')
 })
 
 test('a retry names the data service even when different services share a local server', async () => {

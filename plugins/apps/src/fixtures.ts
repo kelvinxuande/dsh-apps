@@ -27,6 +27,8 @@ function independent(request: Exchange) {
   // Notion queries use POST for filters and cursors. A path alone is insufficient to identify one.
   const path = request.url.split('?')[0]!
   if (request.headers['notion-version'] && /^\/(?:v1\/)?data_sources\/[^/]+\/query$/.test(path)) return true
+  // Nor do these change anything: a search in Jira, and a listing of a Dropbox folder.
+  if (/^\/rest\/api\/\d+\/search(?:\/jql|\/approximate-count)?$/.test(path) || /^\/2\/files\/list_folder(?:\/continue)?$/.test(path)) return true
   try {
     const query = JSON.parse(request.body).query
     if (typeof query !== 'string') return false

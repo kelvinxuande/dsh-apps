@@ -81,11 +81,16 @@ export interface Journey {
   held?: boolean
   /** What must be in place before the app is opened, for an example that does not start where the others do. It is run by itself, with the settings that give it that (`example`), and such a run counts for its example. */
   setup?: string
+  /** Its `setup` is the host's (ALONE): it starts where the others do, and the recording of their run could not answer it. */
+  alone?: boolean
   /** The held-out journey: the examples it does in one run. */
   joins?: string[]
   /** Set aside: it failed twice for a reason of its own (checkFault), so no run counts it. Why, in words. */
   aside?: string
 }
+
+/** What a journey the recording could not answer starts from, once it is run by itself. */
+export const ALONE = 'the data the other examples start from, on a fresh stand-in that no earlier run has changed'
 
 /** The evaluator's checks for one app, as they are kept. */
 export interface Written {
@@ -549,7 +554,7 @@ export async function rewriteJourney(opts: { dir: string; bundle: PlanBundle; pl
     const retry = opts.plan.examples.find(e => e.id === opts.journey.example)?.retry
     if (!opts.journey.held && retry && !showsRetry(steps, retry)) return 'the rewritten journey dropped the required retry sequence'
     if (JSON.stringify(steps) === JSON.stringify(opts.journey.steps)) return 'it is the same journey'
-    return { example: opts.journey.held ? joins![0]! : opts.journey.example, steps, ...(opts.journey.held ? { held: true, joins } : opts.journey.setup ? { setup: opts.journey.setup } : {}) }
+    return { example: opts.journey.held ? joins![0]! : opts.journey.example, steps, ...(opts.journey.held ? { held: true, joins } : opts.journey.setup ? { setup: opts.journey.setup, ...(opts.journey.alone ? { alone: true } : {}) } : {}) }
   })()
   await noteAsk(opts.dir, system, { plan: planKey(opts.plan, opts.bundle.screen), rewrite: opts.journey.example, user: asked, answer, ...(typeof problem === 'string' ? { problem } : {}) })
   return typeof problem === 'string' ? undefined : problem
@@ -638,6 +643,11 @@ export async function runJourneys(written: Written, trial: (journey: Journey) =>
       // Twice for a reason of its own, or no second writing: no run counts it, and its example is owed to a trial of the builder's.
       faults.push({ example: first.example, ...(first.held ? { held: true } : {}), ...fault, outcome: 'set aside' })
       after.push({ ...journey, aside: fault.fault })
+      continue
+    }
+    // The recording says nothing of the app here: the example is owed to a run by itself, and the others go on.
+    if (r.setupMismatch === 'recording') {
+      after.push(journey.held ? { ...journey, aside: 'the recording of the earlier journeys could not answer it' } : { ...journey, setup: ALONE, alone: true })
       continue
     }
     setupMismatch = r.setupMismatch
@@ -742,11 +752,6 @@ export function evaluatorText(run: EvaluatorRun): string {
   for (const f of run.failures.filter(f => !f.held)) lines.push(`✗ ${f.example}\n  the screen stopped at: ${f.step ?? f.why ?? 'it could not be opened'}${f.detail ? `\n  ${f.detail}` : ''}${beforeIt(f)}`)
   if (run.unloadable) lines.push('✗ the app did not load, so its screen could not be used.')
   if (run.setupMismatch === 'count') lines.push('The stand-in has the wrong starting data. Select the fixture for this example and run the evaluator again before changing the app.')
-  if (run.setupMismatch === 'recording') {
-    const example = run.failures.find(f => !f.held)?.example
-    lines.push('The recorded fixture could not answer this journey. Run it with a fresh stand-in before changing the app.' +
-      (example ? ` Use apps_trial with evaluator: true and example: "${example}" to inspect it alone. A shared journey run alone is diagnostic. Show the example in a passing trial before installation.` : ''))
-  }
   if (run.notRun && run.setupMismatch) lines.push(`– ${run.notRun} remaining ${run.notRun === 1 ? 'journey' : 'journeys'} skipped because they share this starting state.`)
   if (run.notRun && !run.setupMismatch) lines.push(`– ${run.notRun} other journey${run.notRun === 1 ? ' was' : 's were'} not run: the journeys that failed last time ran first, and one failed again. Once the app is changed, the next run tries them first again, then all the others.`)
   for (const f of run.faults.filter(f => f.outcome === 'disputed')) lines.push(`– the journey for ${f.example} was set aside: ${f.fault}. ${f.example} is owed to a trial of your own that names it in \`examples\`. Say in your report that the evaluator's check of ${f.example} never passed, and what the screen showed at that step.`)

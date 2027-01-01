@@ -8,6 +8,8 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: an app with two examples that each change something different can pass the evaluator. An example the recording of the others cannot answer no longer fails the run: it is run by itself on a fresh stand-in, and the install waits for it.
+- **dsh-apps**: the evaluator takes a Jira search and a Dropbox folder listing, which are sent by POST, as reads. It used to take them for writes, so the journeys after the first were refused for the lack of a recorded answer, one and then another, whatever the app did.
 - **dsh-apps**: a connector with its own key form, or an app, is installed when its tools were shown by trials of kind `task`; the gate used to refuse it again and again, counting only trials of kind `app`.
 - **dsh-apps**: a trial reads its stand-in's answers right when they are compressed or a file such as .docx, reaches one on `localhost` or `[::1]`, accepts list parameters sent with commas or brackets, sees a plugin that fails to load late, and stops when approval is simulated with no local stand-in.
 - **dsh-apps**: an `expect` with a `row` passes only on what the step changed in that row, and a dropped check on the connectors an app is trialled with is now caught for evaluator runs.

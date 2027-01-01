@@ -215,6 +215,30 @@ test('a journey the screen answered shows no example when the service did not re
   } finally { two.close(); none.close() }
 })
 
+test('two examples that each write something different: the second is run by itself, and a pass shows it', { skip: !findChrome() }, async () => {
+  const [two, used] = await Promise.all([account(2), account(2, true)])
+  try {
+    const written = JSON.parse(journeys())
+    written.journeys[3] = { example: 'E4', steps: [...type('call the bank'), expect('3 notes')] }
+    const s = await session('writes', JSON.stringify(written))
+    const settings = { ...two.settings, pass: 'wrong-pass' }
+    const all = await s.trial(settings)
+    assert.equal(all.ok, true, JSON.stringify(all).slice(0, 3000))
+    assert.deepEqual((await s.trials()).at(-1).examples, ['E1', 'E2'], 'E4 is still owed')
+    assert.match(all.evaluator.text, /- E4: .*fresh stand-in/)
+    assert.equal(two.writes(), 1, 'the second write never reached the stand-in the first one changed')
+    const fourth = await s.trial(settings, { example: 'E4' })
+    assert.equal(fourth.ok, true, JSON.stringify(fourth).slice(0, 3000))
+    assert.deepEqual((await s.trials()).at(-1).examples, ['E4'])
+    assert.doesNotMatch((fourth.hints ?? []).join('\n'), /the host saw nothing in this run/)
+    // From data an earlier run changed, it does not pass.
+    await s.trial({ ...used.settings, pass: 'wrong-pass' }, { example: 'E4' })
+    const stale = await s.trial({ ...used.settings, pass: 'wrong-pass' }, { example: 'E4' })
+    assert.equal(stale.ok, false)
+    assert.equal((await s.trials()).at(-1).examples, undefined)
+  } finally { two.close(); used.close() }
+})
+
 test('a stand-in that kept what an earlier run wrote is said to be at fault, not the app', { skip: !findChrome() }, async () => {
   const kept = await account(2, true)
   try {

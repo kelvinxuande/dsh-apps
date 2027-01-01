@@ -1220,7 +1220,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
           const blame = r.ok || !own ? undefined : blameOf(r, { changed: took?.changed, down: await downNow() })
           const steps = (r.screen ?? []).map(x => ({ step: x.step, ok: x.ok, ...(x.detail ? { detail: x.detail } : {}), ...(x.note ? { note: x.note } : {}) }))
           const picture = at && !unread && existsSync(join(at, 'screen.png')) ? join(at, 'screen.png') : undefined
-          const setupMismatch = reason ? 'count' : mismatch && own && !journey.held ? 'recording' : undefined
+          const setupMismatch = reason ? 'count' : mismatch && own ? 'recording' : undefined
           return {
             ok: r.ok, steps, ...(setupMismatch ? { setupMismatch } : {}),
             ...(blame && blame.by !== 'app' ? { blame } : {}), ...(picture ? { picture } : {}),
@@ -1251,7 +1251,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
           if (!shown.ok && ran.blame) shown.blame = ran.blame
           if (journey.setup) {
             // Given the settings of a run that began where the others do, and answered as the stand-in always was: nothing shows that this example's own start was in place.
-            const sameStart = same && earlier.some(t => t.evaluator?.given !== undefined && t.evaluator.given === settingsKey(settings, others))
+            const sameStart = same && !journey.alone && earlier.some(t => t.evaluator?.given !== undefined && t.evaluator.given === settingsKey(settings, others))
             if (sameStart && !shown.ok && !shown.blame) shown.blame = { by: 'check', why: `${one} starts from something of its own (${journey.setup}), and this run was given the settings of the run of the others and answered just as that one was`, next: 'Put its starting point in place first (another stand-in address, a key it refuses), then run it again. Change the app only if it fails from there.' }
             if (sameStart && shown.ok) shown.hints = [...(shown.hints ?? []), `${one} starts from something of its own (${journey.setup}), and the host saw nothing in this run that the run of the others had not seen. If the settings do not put that in place, this pass shows nothing of ${one}: give the ones that do and run it again`]
             const unsent = shown.ok ? await notReceived(scopedPlan!.examples.filter(e => e.id === one), receivedText([...heard, ...dropped], (await loggedSince()).logged), dir) : []
@@ -1294,7 +1294,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const past = pastOf(earlier, { plan: written.written.plan, fingerprint, with: beside, given }, written.written.journeys.filter(j => !j.held && !j.setup).map(j => j.example))
         const run = await runJourneys(written.written, async j => { const x = await own(j); if (!j.held) { if (x.blame) blamed.set(j.example, x.blame); else blamed.delete(j.example) } return x }, { ...(failedBefore.length ? { failedBefore } : {}), ...past, repair: (journey, stopped) => rewriteJourney({ dir: evaluatorHome, bundle, plan: scopedPlan!, ask: options.ask ?? askModel(exec, 'evaluator'), journey, ...stopped }) })
         const ranAt = Date.now()
-        if (run.faults.length) await saveWritten(evaluatorHome, run.written).catch(() => undefined)
+        if (run.written.journeys.some((j, i) => j !== written.written.journeys[i])) await saveWritten(evaluatorHome, run.written).catch(() => undefined)
         const journeys = run.written
         // Can the journeys fail? The host breaks the app, its screen first, and runs them on each copy (mutants.ts).
         // The count is reported, and nothing is held to it (evaluator.ts), so a build does not wait for it: up to
