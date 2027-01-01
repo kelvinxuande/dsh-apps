@@ -295,11 +295,12 @@ export const UNLABELLED_JSON = 'this bundle sends a JSON request body and its so
 export function runsToolsDirectly(sources: readonly string[]): boolean {
   return sources.some(s => /\bexecutable\s*\??\.?\s*\(/.test(s) || /\btools\s*\??\.\s*get\s*\??\.?\s*\([^)]*\)[\s\S]{0,200}?\.\s*execute\s*\(/.test(s))
 }
-export const RUNS_TOOLS_DIRECTLY = 'this bundle looks a tool up in dsh\'s tool registry and runs it itself. The registry is there for the model\'s calls: its shape changes between dsh versions, and a call made this way has no approval and no record. Use the connector through a service instead: the connector provides one beside its tool (`ctx.provide`), both calling one function, and this bundle names it in `inject` and calls it.'
+export const RUNS_TOOLS_DIRECTLY = 'this bundle looks a tool up in dsh\'s tool registry and runs it itself. The registry is there for the model\'s calls: its shape changes between dsh versions, and a call made this way has no approval and no record. Use the connector through a service instead: the connector provides one beside its tool (`ctx.provide`), both calling one function, and this bundle asks for it with `ctx.inject([...], scoped => …)` and calls it.'
 
 /** Text with its comments taken out, line for line, so a rule reads code and not prose. */
-function withoutComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' '))
+export function withoutComments(source: string): string {
+  // `image/*` and '/*' in a string open no comment.
+  return source.replace(/(?<![\w'"`*/])\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' '))
     .split('\n').map(l => l.replace(/(^|[^:'"`\\])\/\/.*$/, '$1')).join('\n')
 }
 

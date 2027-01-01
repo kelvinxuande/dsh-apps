@@ -3,12 +3,61 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { againstDescription, parseDescription } from '../lib/spec.js'
+import { againstRoutes, againstDescription, parseDescription, routeConflicts } from '../lib/spec.js'
 import { keepDescription, keptDescription, specAddress } from '../lib/spec-store.js'
 
 const parsed = v => { const d = parseDescription(typeof v === 'string' ? v : JSON.stringify(v)); assert.ok(!('problem' in d), d.problem); return d }
 const faults = (d, r) => againstDescription(d, [{ headers: { 'content-type': 'application/json' }, ...r }]).faults.flatMap(f => f.faults).join('\n')
 const json = schema => ({ required: true, content: { 'application/json': { schema } } })
+
+test('a Xero refresh uses Basic auth and the published tenant lookup path', async () => {
+  const { xeroOAuth, xeroRequestFaults } = await import('../lib/requests.js')
+  const { briefGaps } = await import('../lib/plan.js')
+  const brief = { service: 'GET https://api.xero.com/Connections', auth: 'client secret and refresh token',
+    spec: 'https://raw.githubusercontent.com/XeroAPI/Xero-OpenAPI/master/xero-identity.yaml',
+    sources: [{ at: 'https://developer.xero.com/documentation/guides/oauth2/auth-flow/', covers: ['service', 'auth'] }] }
+  assert.equal(xeroOAuth(brief), true)
+  assert.match(briefGaps(brief).join(' '), /Basic.*GET \/connections/)
+  const token = { method: 'POST', url: '/connect/token', body: 'grant_type=refresh_token&refresh_token=opaque',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' } }
+  const wrong = xeroRequestFaults([{ ...token, body: token.body + '&client_secret=private' }, { method: 'GET', url: '/Connections' }])
+  assert.match(wrong.join(' '), /Basic/)
+  assert.match(wrong.join(' '), /GET \/connections/)
+  assert.doesNotMatch(wrong.join(' '), /private|opaque/)
+  assert.deepEqual(xeroRequestFaults([{ ...token, headers: { ...token.headers, authorization: 'Basic dGVzdDp0ZXN0' } }]), [])
+  const d = parsed({ openapi: '3.0.0', paths: { '/Connections': { 'x-basepath': 'https://api.xero.com', get: {} } } })
+  assert.equal(faults(d, { method: 'GET', url: '/connections' }), '')
+  assert.match(faults(d, { method: 'GET', url: '/Connections' }), /expected GET \/connections/)
+  const identity = parsed({ openapi: '3.0.0', servers: [{ url: 'https://api.xero.com' }], paths: {
+    '/Connections': { get: { operationId: 'getConnections', 'x-basepath': 'https://api.xero.com' } },
+    '/Connections/{id}': { delete: { 'x-basepath': 'https://api.xero.com' } },
+  } })
+  assert.equal(faults(identity, { method: 'GET', url: '/connections' }), '')
+  assert.match(faults(identity, { method: 'GET', url: '/Connections' }), /expected GET \/connections/)
+  assert.equal(faults(identity, { method: 'DELETE', url: '/Connections/123' }), '')
+  const other = parsed({ openapi: '3.0.0', paths: { '/Connections': { get: { 'x-basepath': 'https://other.test' } } } })
+  assert.match(faults(other, { method: 'GET', url: '/connections' }), /expected GET \/Connections/)
+})
+
+test('a declared route conflict is reported once before the build', () => {
+  const d = parsed({ openapi: '3.0.0', paths: { '/connections': { get: {} } } })
+  assert.deepEqual(routeConflicts(d, ['GET /connections', 'GET /unlisted', 'POST /Connections']), [])
+  assert.deepEqual(routeConflicts(d, ['GET /Connections', 'GET /Connections']), ['GET /Connections conflicts with GET /connections'])
+  const repeated = [{ method: 'GET', url: '/Connections' }, { method: 'GET', url: '/Connections' }]
+  assert.equal(againstRoutes(['GET /connections'], repeated).length, 1)
+})
+
+test('literal paths retain case while parameters and declared aliases still match', () => {
+  const d = parsed({ openapi: '3.0.0', paths: {
+    '/connections': { get: {} }, '/v2/Invoices/{id}': { get: {} }, '/alias': { get: {} },
+  } })
+  const get = url => ({ method: 'GET', url })
+  assert.match(faults(d, get('/Connections')), /expected GET \/connections/)
+  assert.match(faults(d, get('/v2/invoices/AbCd')), /expected GET \/v2\/Invoices/)
+  for (const path of ['/connections', '/v2/Invoices/AbCd', '/Invoices/AbCd', '/alias']) assert.equal(faults(d, get(path)), '')
+  assert.equal(againstRoutes(['GET /connections'], [get('/Connections')]).length, 1)
+  assert.equal(againstRoutes(['GET /connections', 'GET /Connections'], [get('/Connections')]).length, 0)
+})
 
 test('a Google discovery document holds an enum to its own spelling, and a path to its operations', () => {
   const d = parsed({

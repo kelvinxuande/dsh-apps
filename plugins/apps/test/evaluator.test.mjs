@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { readFile } from 'node:fs/promises'
-import { checkFault, describesScreen, ensureWritten, writeAhead, quotedSpans, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorPrompt, evaluatorText, journeyProblem, journeyShown, journeyed, parseWritten, pastOf, planKey, planWords, readWritten, rewriteJourney, runJourneys, settingsKey, ungrounded, setupsText } from '../lib/evaluator.js'
+import { isolateRefunds, checkFault, describesScreen, ensureWritten, writeAhead, quotedSpans, evaluatedPlan, evaluatorDir, evaluatorPassed, evaluatorPrompt, evaluatorText, journeyProblem, journeyShown, journeyed, parseWritten, pastOf, planKey, planWords, readWritten, rewriteJourney, runJourneys, settingsKey, ungrounded, setupsText } from '../lib/evaluator.js'
 
 const plan = {
   at: '2026-12-10T09:00:00.000Z',
@@ -32,6 +32,150 @@ const answer = (more = {}) => JSON.stringify({
     },
   ],
   ...more,
+})
+
+test('independent image generation can use new prompts while broken copies use their own exact recording', async () => {
+  const { JourneyFixtures } = await import('../lib/fixtures.js')
+  const first = { example: 'E1' }
+  const next = { example: 'E2' }
+  const generated = {
+    origin: 'http://127.0.0.1:4321', method: 'POST', url: '/api/v3/images/generations',
+    headers: { authorization: 'Bearer fixture' }, body: JSON.stringify({ model: 'fixture', prompt: 'a lake' }),
+    status: 200, answerHeaders: {}, answer: Buffer.from(JSON.stringify({ data: [{ b64_json: 'AA==' }] })),
+  }
+  const fixtures = new JourneyFixtures()
+  fixtures.remember(first, [generated], false)
+  assert.equal(fixtures.replay(next, false), undefined)
+  const another = { ...generated, body: JSON.stringify({ model: 'fixture', prompt: 'a mountain' }) }
+  fixtures.remember(next, [another], false)
+  assert.deepEqual(fixtures.replay(next, true).exchanges, [another])
+  assert.equal(fixtures.replay(next, true).strict, true)
+  for (const change of [{ origin: 'https://service.test' }, { status: 403 }, { url: '/posts' }, { answer: Buffer.from('{}') }]) {
+    const changed = new JourneyFixtures()
+    changed.remember(first, [{ ...generated, ...change }], false)
+    assert.equal(changed.replay(next, false).strict, true)
+  }
+})
+
+test('a Notion data-source query reads the fixture while other POSTs still isolate later journeys', async () => {
+  const { JourneyFixtures } = await import('../lib/fixtures.js')
+  const first = { example: 'E1' }
+  const next = { example: 'E2' }
+  const request = { method: 'POST', url: '/v1/data_sources/tasks/query?filter_properties=title', headers: { 'notion-version': '2026-12-01' }, body: '{}', answerHeaders: {} }
+  const fixture = new JourneyFixtures()
+  fixture.remember(first, [request], false)
+  assert.equal(fixture.replay(next, false), undefined)
+  assert.equal(fixture.replay(first, true).strict, true)
+  for (const change of [{ headers: {} }, { url: '/v1/pages' }, { method: 'PATCH' }]) {
+    const changed = new JourneyFixtures()
+    changed.remember(first, [{ ...request, ...change }], false)
+    assert.equal(changed.replay(next, false).strict, true)
+  }
+})
+
+test('a starting count is checked only against a complete, unfiltered first page', async () => {
+  const { startingCount } = await import('../lib/fixtures.js')
+  const step = { action: 'expect', text: '520 products' }
+  const request = (pageInfo, after = null, field = 'products(first: 250, after: $after)') => ({
+    method: 'POST', status: 200,
+    body: JSON.stringify({ query: `query Catalog($after: String) { ${field} { nodes { id } pageInfo { hasNextPage } } }`, variables: { after } }),
+    answer: Buffer.from(JSON.stringify({ data: { products: { nodes: Array(12).fill({ id: 1 }), pageInfo } } })),
+  })
+  const check = e => startingCount('Open a catalog holding 520 products', [step], [e])(step)
+  assert.match(check(request({ hasNextPage: false })), /12 products.*520 products/)
+  assert.equal(check(request({ hasNextPage: true })), undefined)
+  assert.equal(check(request({ hasNextPage: false }, 'cursor')), undefined)
+  assert.equal(check(request({ hasNextPage: false }, null, 'products(first: 250, query: "active")')), undefined)
+  assert.equal(startingCount('Filter items', [step], []), undefined)
+  assert.equal(startingCount('Open 520 products', [{ action: 'click', text: 'Filter' }, step], []), undefined)
+})
+
+test('separate confirmations use fresh simulator runs and never count as shared evidence', async () => {
+  const write = example => ({ example, steps: [{ action: 'click', text: 'Confirm refund' }] })
+  const read = { example: 'E1', steps: [{ action: 'expect', text: 'Charges' }] }
+  const held = { ...write('E2'), held: true, joins: ['E2', 'E3'] }
+  const written = { plan: 'p', journeys: [read, write('E2'), write('E3'), held] }
+  const isolated = isolateRefunds(written)
+  const ran = []
+  const result = await runJourneys(isolated, async j => {
+    ran.push(j.example)
+    return { ok: true, steps: [] }
+  })
+  assert.deepEqual(ran, ['E1'])
+  assert.deepEqual(journeyed(isolated, result), ['E1'])
+  assert.match(setupsText(isolated.journeys), /E2: a fresh.*\n  - E3: a fresh/)
+  assert.match(evaluatorText(result), /held-out check was set aside/)
+  assert.equal(written.journeys[1].setup, undefined)
+  assert.equal(isolateRefunds({ plan: 'p', journeys: [write('E2'), write('E3')] }).journeys[0].setup, undefined)
+  const independent = { plan: 'p', journeys: [read, { ...write('E2'), setup: 'one pending charge' }] }
+  assert.deepEqual(isolateRefunds(independent), independent)
+})
+
+test('a proven starting mismatch stops the shared run and gives no credit to skipped examples', async () => {
+  const written = { journeys: ['E1', 'E2', 'E3'].map(example => ({ example, steps: [] })) }
+  const run = await runJourneys(written, async j => ({
+    ok: j.example === 'E1', setupMismatch: j.example === 'E2' ? 'count' : undefined, steps: [],
+  }))
+  assert.equal(run.notRun, 1)
+  assert.equal(evaluatorPassed(run), false)
+  assert.deepEqual(journeyed(written, run), ['E1'])
+  assert.match(evaluatorText(run), /stand-in has the wrong starting data/)
+  assert.doesNotMatch(evaluatorText(run), /Make the screen/)
+  const missing = await runJourneys(written, async () => ({ ok: false, setupMismatch: 'recording', steps: [] }))
+  assert.equal(missing.unloadable, false)
+  assert.match(evaluatorText(missing), /recorded fixture could not answer/)
+  assert.doesNotMatch(evaluatorText(missing), /app did not load|Make the screen/)
+})
+
+test('a retry names the data service even when different services share a local server', async () => {
+  const { retryService } = await import('../lib/evaluator.js')
+  const origin = 'http://127.0.0.1:1234'
+  const settings = [{ trialSummaryUrl: origin + '/summary' }, { baseUrl: origin + '/api/v1/', recordsUrl: origin + '/records' }]
+  const primary = retryService('baseUrl', settings)
+  assert.equal(primary({ origin, url: '/api/v1/items/9?detail=true' }), true)
+  assert.equal(primary({ origin, url: '/api/v1?key=5' }), true)
+  assert.equal(primary({ origin, url: '/api/v10/items/9' }), false)
+  assert.equal(primary({ origin, url: '/summary?id=9' }), false)
+  assert.equal(primary({ origin: 'http://127.0.0.1:9999', url: '/api/v1/items/9' }), false)
+  assert.equal(retryService('recordsUrl', settings)({ origin, url: '/records/9' }), true)
+  assert.equal(retryService('absent', settings), undefined)
+  const shared = retryService('baseUrl', [{ baseUrl: origin, trialSummaryUrl: origin + '/summary' }])
+  assert.equal(shared({ origin, url: '/summary?id=9' }), false)
+  assert.equal(shared({ origin, url: '/api/v1/items/9' }), true)
+})
+
+test('a retry must recover the same failed read after the click', async () => {
+  const { retryEvidence } = await import('../lib/evaluator.js')
+  const retry = { failure: 'Failed', button: 'Retry', recovery: 'Saved' }
+  const check = (before, after) => {
+    const requests = []
+    const proof = retryEvidence(retry, requests)
+    const get = (status, url = '/item/1') => ({ method: 'GET', url, origin: 'service', status })
+    requests.push(get(503))
+    proof.afterStep({ action: 'expect', text: 'Failed' })
+    requests.push(...before.map(status => get(status)))
+    proof.beforeStep({ action: 'click', text: 'Retry' })
+    requests.push(...after.map(url => get(200, url)))
+    proof.afterStep({ action: 'expect', text: 'Saved' })
+    return proof.passed()
+  }
+  assert.equal(check([], ['/item/1']), true)
+  assert.equal(check([200], []), false)
+  assert.equal(check([], ['/item/2']), false)
+  assert.equal(check([], ['/item/1', '/item/1']), false)
+  assert.equal(check([], []), false)
+})
+
+test('a user-controlled retry needs the failure, a single click and the recovered result in order', async () => {
+  const { showsRetry } = await import('../lib/evaluator.js')
+  const retry = { failure: 'Failed', button: 'Retry', recovery: 'Saved' }
+  const failed = { action: 'expect', text: 'Failed' }
+  const clicked = { action: 'click', text: 'Retry' }
+  const saved = { action: 'expect', text: 'Saved' }
+  assert.equal(showsRetry([failed, clicked, saved], retry), true)
+  assert.equal(showsRetry([clicked, failed, saved], retry), false)
+  assert.equal(showsRetry([failed, clicked, clicked, saved], retry), false)
+  assert.equal(showsRetry([failed, clicked], retry), false)
 })
 
 test('the prompt shows the app and the examples, and never the workspace', () => {
@@ -356,6 +500,14 @@ test('a journey may choose a sample file the plan names and wait longer for a sl
   assert.deepEqual(ok.written.journeys[1].steps[0], { action: 'upload', label: 'Reference images', file: 'test/sample.png' })
   assert.equal(ok.written.journeys[0].steps.at(-1).within, 60)
   assert.equal(ok.written.journeys[1].steps.at(-1).within, undefined, 'a wait past the limit is left at the default')
+  const list = ['test/sample.png', 'test/second.png']
+  studio.examples[1].sent = list.map(file => 'file: ' + file)
+  const multi = JSON.parse(text)
+  multi.journeys[1].steps[0].file = list
+  const parsed = parseWritten(JSON.stringify(multi), studio, 'image-studio')
+  assert.deepEqual(parsed.written.journeys[1].steps[0].file, list)
+  multi.journeys[1].steps[0].file = [list[0], 2]
+  assert.match(parseWritten(JSON.stringify(multi), studio, 'image-studio').problem, /missing its parts/)
   // A file the plan does not name is an invention like any other.
   assert.match(parseWritten(text.replaceAll('test/sample.png', 'photos/cat.png'), studio, 'image-studio').problem, /"photos\/cat.png", which the plan does not say/)
   assert.match(parseWritten(text.replace('"file":"test/sample.png"', '"file":""'), studio, 'image-studio').problem, /this step of its answer is missing its parts/)

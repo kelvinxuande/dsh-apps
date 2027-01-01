@@ -56,7 +56,10 @@ function openapi(root: Json): Operation[] {
     const type = content && Object.keys(content).find(t => /json/.test(t)) || content && Object.keys(content).find(t => /x-www-form-urlencoded/.test(t))
     const inBody = given.find(p => p.in === 'body')
     const body = type ? { required: deref(root, op.requestBody).required === true, schema: content![type].schema ?? {}, form: /form/.test(type) } : inBody ? { required: inBody.required === true, schema: inBody.schema ?? {}, form: false } : undefined
-    const full = `${base.replace(/\/+$/, '')}${path}`
+    // Prefer the OAuth guide's tenant lookup spelling over the identity document's capital C.
+    const service = op['x-basepath'] ?? item['x-basepath'] ?? root.servers?.[0]?.url
+    const canonical = service === 'https://api.xero.com' && path === '/Connections' && method === 'get' ? '/connections' : path
+    const full = `${base.replace(/\/+$/, '')}${canonical}`
     out.push({ method: method.toUpperCase(), path: full, segments: segmentsOf(full), params, ...(body ? { body } : {}) })
   }
   return out
@@ -93,7 +96,7 @@ export function parseDescription(text: string): Description | { problem: string 
 }
 
 /** Whether a path is an operation's, from the end: a stand-in's address may hold less of the base than the service's. */
-function fits(op: Operation, path: string[]): number {
+function fits(op: Operation, path: string[], ignoreCase = false): number {
   const want = op.segments
   let words = 0
   let i = want.length - 1
@@ -102,9 +105,9 @@ function fits(op: Operation, path: string[]): number {
     const [a, b] = [want[i]!, path[j]!]
     if (isTemplate(a)) {
       // `{id}:batchClear` and `root:/{path}:` hold a fixed part beside the template.
-      const re = new RegExp(`^${a.split(/\{[^}]*\}/).map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+')}$`)
+      const re = new RegExp(`^${a.split(/\{[^}]*\}/).map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+')}$`, ignoreCase ? 'i' : '')
       if (!re.test(b)) return 0
-    } else if (a.toLowerCase() !== b.toLowerCase()) return 0
+    } else if (ignoreCase ? a.toLowerCase() !== b.toLowerCase() : a !== b) return 0
     else words++
   }
   // The service's own base may be missing from a stand-in's address; a request holds nothing the operation lacks but a prefix.
@@ -186,13 +189,53 @@ export function againstDescription(d: Description, requests: readonly SentReques
     const ops = at.filter(o => o.method === method)
     if (!ops.length) {
       if (at.length) found([`the service has no ${method} there: it takes ${[...new Set(at.map(o => o.method))].join(', ')}`])
-      else unknown.add(name)
+      else {
+        const near = d.operations.filter(op => op.method === method && fits(op, path, true) > 0)
+        if (near.length) found([`wrong path case: sent ${name}, expected ${method} ${near.map(op => op.path).join(' or ')}`])
+        else unknown.add(name)
+      }
       continue
     }
     const tried = ops.map(op => requestBreaks(d.root, op, url, r))
     found(tried.sort((a, b) => a.length - b.length)[0]!)
   }
   return { faults: [...faults.values()], unknown: [...unknown], held }
+}
+
+/** A declared operation can disagree with its source before the first request is made. */
+export function routeConflicts(d: Description, routes: readonly string[]) {
+  const problems = new Set<string>()
+  for (const route of routes) {
+    const [method, path] = route.split(' ')
+    if (!path) continue
+    const parts = segmentsOf(path)
+    const ops = d.operations.filter(op => op.method === method)
+    if (ops.some(op => fits(op, parts))) continue
+    const near = ops.filter(op => fits(op, parts, true))
+    if (near.length) problems.add(`${route} conflicts with ${method} ${near.map(op => op.path).join(' or ')}`)
+  }
+  return [...problems]
+}
+
+/** Check explicitly sourced routes on a named service, even when its description omits them. */
+export function againstRoutes(routes: readonly string[], requests: readonly SentRequest[]): Finding[] {
+  const faults = new Map<string, Finding>()
+  for (const r of requests) {
+    const url = new URL(r.url, 'http://stand-in')
+    const name = r.method.toUpperCase() + ' ' + url.pathname
+    const candidates = routes.filter(route => route.startsWith(r.method.toUpperCase() + ' '))
+    const matches = (route: string, loose: boolean) => {
+      const path = route.split(' ')[1]!
+      const parts = segmentsOf(path)
+      const sent = segmentsOf(url.pathname)
+      if (parts.length > sent.length) return false
+      return parts.every((part, i) => isTemplate(part) || (loose ? part.toLowerCase() === sent[sent.length - parts.length + i]!.toLowerCase() : part === sent[sent.length - parts.length + i]))
+    }
+    if (candidates.some(route => matches(route, false))) continue
+    const near = candidates.find(route => matches(route, true))
+    if (near) faults.set(near, { request: name, faults: [`wrong path case: expected ${near}`] })
+  }
+  return [...faults.values()]
 }
 
 /** What a trial says of requests the description refuses. `at` is where the description is. */
@@ -207,10 +250,15 @@ function requestBreaks(root: Json, op: Operation, url: URL, r: SentRequest): str
   const bodyProps = body && !Array.isArray(body) ? body as Json : {}
   for (const p of query) {
     const values = url.searchParams.getAll(p.name)
-    if (!values.length && p.name in bodyProps && !hasProperty(root, op.body?.schema, p.name)) out.push(`\`${p.name}\` travels in the address, and was sent in the body`)
-    else if (!values.length && p.required) out.push(`the address lacks \`${p.name}\`, which the service requires`)
+    // `filter[a]=x` and `ids[]=1` give the parameter too.
+    const given = values.length > 0 || [...url.searchParams.keys()].some(k => k.startsWith(`${p.name}[`))
+    if (!given && p.name in bodyProps && !hasProperty(root, op.body?.schema, p.name)) out.push(`\`${p.name}\` travels in the address, and was sent in the body`)
+    else if (!given && p.required) out.push(`the address lacks \`${p.name}\`, which the service requires`)
     const schema = deref(root, p.schema)
-    for (const v of values) out.push(...breaks(root, typesOf(schema).includes('array') && schema.items ? schema.items : schema, v, `\`${p.name}\` in the address`, true))
+    const list = typesOf(schema).includes('array') && schema.items
+    const check = (v: string) => breaks(root, list ? schema.items : schema, v, `\`${p.name}\` in the address`, true)
+    // A list may travel as one value with commas: it is right when each part is.
+    for (const v of values) if (!(list && v.includes(',') && v.split(',').every(part => !check(part).length))) out.push(...check(v))
   }
   // A value of the body sent in the address, where the service has no such name in the address.
   for (const k of new Set(url.searchParams.keys())) if (!query.some(p => p.name === k || p.name === `${k}[]` || k.startsWith(`${p.name}[`)) && hasProperty(root, op.body?.schema, k)) out.push(`\`${k}\` travels in the body, and was sent in the address`)

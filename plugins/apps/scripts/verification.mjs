@@ -12,6 +12,7 @@ import { listLibrary } from '../lib/library.js'
 import { startSandbox, sandboxProblem } from '../lib/sandbox.js'
 import { runTrial } from '../lib/trial.js'
 import { checkScreen } from '../bench/app-check.mjs'
+import { standInSources } from '../bench/task-hash.mjs'
 import { dependencies } from './library-dependencies.mjs'
 import { fileURLToPath } from 'node:url'
 
@@ -74,14 +75,15 @@ export async function inventory(root, runtime) {
     const subjects = order(graph).filter(n => closure(graph, app.name).has(n)).map(n => graph[n])
     const screen = structuredClone(task.check.screen)
     const files = [join(base,'bench/app-check.mjs'),fileURLToPath(import.meta.url)]
-    if (screen.standIn) files.push(join(base,'bench/stand-ins',screen.standIn+'.mjs'))
     for (const step of screen.steps) {
       if (step.file) for (const f of [step.file].flat()) files.push(join(base,'bench/stand-ins',f))
       if (step.action === 'expect' && subjects.some(s=>s.twin[2]===step.text)) step.within=20
     }
     for (const s of subjects) if (!screen.steps.some(step => step.action==='expect' && step.text===s.twin[2]))
       throw Error('Missing twin assertion for '+s.name)
-    const key = hash([app.key, screen, await Promise.all(files.map(f => readFile(f).then(hash)))])
+    // A stand-in's answers may come from one it imports.
+    const standIn = screen.standIn ? await standInSources(screen.standIn) : []
+    const key = hash([app.key, screen, standIn, await Promise.all(files.map(f => readFile(f).then(hash)))])
     cases.push({name:app.name, id:app.case, key, subjects, screen})
   }
   for (const name of Object.keys(graph)) if (!cases.some(c=>c.subjects.some(s=>s.name===name))) throw Error('No trial for '+name)

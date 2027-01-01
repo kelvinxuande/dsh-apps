@@ -14,8 +14,9 @@ import { installs } from './continue.js'
 import { evaluatedPlan } from './evaluator.js'
 import { droppedChecks, twinProblem } from './evidence.js'
 import { isLocalAddress } from './lint.js'
-import { BRIEF_PARTS, CONTROL_KINDS, type Brief, type BriefPart, type BriefSource, type ControlKind, type Plan, type PlanBundle, type RunRecord, type ScreenContract } from './runs.js'
+import { BRIEF_PARTS, CONTROL_KINDS, patchFiles, type Brief, type BriefPart, type BriefSource, type ControlKind, type Plan, type PlanBundle, type RunRecord, type ScreenContract } from './runs.js'
 import { isIntegrationSource } from './integrations.js'
+import { xeroOAuth } from './requests.js'
 
 /** The parts of a build, in the order they are worked. Every item of the checklist belongs to one. */
 const PHASES = ['Discover', 'Plan', 'Connectors', 'App', 'Plugin', 'Hand over'] as const
@@ -140,24 +141,54 @@ export const credentialOf = (sources: readonly string[]): string | undefined => 
  * that left out a check earlier trials of its folder asked does not count, as the install gate
  * does not count it (evidence.ts, droppedChecks): what is ticked here is what the gate takes.
  */
-export async function shownExamples(trials: RunRecord['trials'], fingerprint: PlanFacts['fingerprint']): Promise<Set<string>> {
+export async function shownExamples(trials: RunRecord['trials'], fingerprint: PlanFacts['fingerprint'], plan?: Plan): Promise<Set<string>> {
   const shown = new Set<string>()
   const now = new Map<string, string>()
+  const current = async (dir: string) => {
+    if (!now.has(dir)) now.set(dir, await fingerprint(dir))
+    return now.get(dir)!
+  }
   for (const t of trials) {
     if (!t.ok || !t.examples?.length || !t.fingerprint) continue
-    if (!now.has(t.dir)) now.set(t.dir, await fingerprint(t.dir))
-    if (now.get(t.dir) === t.fingerprint && !droppedChecks(t, trials.filter(x => resolve(x.dir) === resolve(t.dir))).length) t.examples.forEach(id => shown.add(id))
+    if (await current(t.dir) !== t.fingerprint || droppedChecks(t, trials.filter(x => resolve(x.dir) === resolve(t.dir)), true).length) continue
+    const name = basename(t.dir)
+    const bundle = plan?.bundles?.find(b => b.name === name)
+    if (plan?.examples.some(e => e.owner)) {
+      if (bundle?.role === 'app' && missingConnectors(plan, t).length) continue
+      if (t.evaluator && !evaluatedPlan(t, planForBundle(plan, name), bundle?.screen)) continue
+      if (t.verifier && t.verifier.plan !== (plan.changedAt ?? plan.at)) continue
+      if (!(await currentDependencies(t, current))) continue
+    }
+    for (const id of t.examples) {
+      const owner = plan?.examples.find(e => e.id === id)?.owner
+      if (!owner || owner === name) shown.add(id)
+    }
   }
   return shown
 }
 
+/** Older plans have no owners and retain their original shared coverage. */
+export function planForBundle(plan: Plan, name: string): Plan {
+  return { ...plan, examples: plan.examples.filter(e => !e.owner || e.owner === name) }
+}
+
+export function missingConnectors(plan: Plan, trial: RunRecord['trials'][number]): string[] {
+  const tested = new Set((trial.with ?? []).map(w => basename(w.dir)))
+  return (plan.bundles ?? []).filter(b => b.role === 'connector' && !tested.has(b.name)).map(b => b.name)
+}
+
+async function currentDependencies(trial: RunRecord['trials'][number], fingerprint: PlanFacts['fingerprint']): Promise<boolean> {
+  for (const w of trial.with ?? []) if (await fingerprint(w.dir) !== w.fingerprint) return false
+  return true
+}
+
 /** For each example a passing trial of a bundle as it is now was given and does not count for: what that trial left out. */
-export async function shortExamples(trials: RunRecord['trials'], fingerprint: PlanFacts['fingerprint']): Promise<Map<string, string[]>> {
+export async function shortExamples(trials: RunRecord['trials'], fingerprint: PlanFacts['fingerprint'], plan?: Plan): Promise<Map<string, string[]>> {
   const short = new Map<string, string[]>()
-  const shown = await shownExamples(trials, fingerprint)
+  const shown = await shownExamples(trials, fingerprint, plan)
   for (const t of trials) {
     if (!t.ok || !t.examples?.length || !t.fingerprint || (await fingerprint(t.dir)) !== t.fingerprint) continue
-    const left = droppedChecks(t, trials.filter(x => resolve(x.dir) === resolve(t.dir)))
+    const left = droppedChecks(t, trials.filter(x => resolve(x.dir) === resolve(t.dir)), true)
     if (left.length) for (const id of t.examples) if (!shown.has(id)) short.set(id, left)
   }
   return short
@@ -274,7 +305,7 @@ export function sourcesRead(brief: Brief, tools: RunRecord['tools'], asked: read
   const bases = serviceBases(brief)
   const opened = tools.filter(t => t.tool === 'read' && !t.isError).flatMap(t => strings(t.args)).map(p => p.replace(/\\/g, '/'))
   // A file this session wrote is the agent's own words, not a source about the service.
-  const written = tools.filter(t => WRITERS.includes(t.tool)).flatMap(t => strings(t.args)).map(p => p.replace(/\\/g, '/'))
+  const written = tools.filter(t => WRITERS.includes(t.tool)).flatMap(t => strings(t.args)).flatMap(s => [s, ...patchFiles(s)]).map(p => p.replace(/\\/g, '/'))
   const names = (list: string[], at: string) => { const want = at.replace(/\\/g, '/').replace(/^\.\//, ''); return want.length > 3 && list.some(p => p === want || p.endsWith(`/${want}`)) }
   return brief.sources.filter(({ at, quote }) => isRequest(at) ? fromRequest(quote, asked) : isUrl(at) ? !isServiceAddress(at, bases) && fetched.has(page(at)) : names(opened, at) && !names(written, at))
 }
@@ -306,6 +337,7 @@ const SERVICE_NEED = /\b(?:api[ -]?key|(?:access|refresh|api|bearer|personal|sec
  * service by an address.
  */
 export function callsService(b: PlanBundle, plan: { bundles: readonly PlanBundle[]; needs?: readonly string[]; summary?: string }, asked: readonly string[]): string | undefined {
+  if (b.build && !b.brief && b.protectedWrites?.length) return 'the protected host calls Stripe directly'
   if (!b.build || b.brief || b.role === 'connector' || plan.bundles.some(x => x.role === 'connector') || /\bcalls no outside service\b/i.test(plan.summary ?? '')) return undefined
   const need = [...(b.needs ?? []), ...(plan.needs ?? [])].find(n => SERVICE_NEED.test(n))
   if (need) return `it needs "${need.slice(0, 120)}" from the user`
@@ -322,9 +354,12 @@ export function briefGaps(brief: Brief | undefined): string[] {
   const written = partsOf(brief)
   const leaning = [...new Set(sources.filter(s => isIntegrationSource(s.at)).flatMap(s => s.covers))].filter(p => written.includes(p) && !covered.has(p) && !(p !== 'stand_in' && noneFound(textOf(brief, p))))
   return [
+    ...(brief.surfaces ?? []).flatMap(s => !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(s.setting) || (s.spec && !/^https:\/\/\S+$/.test(s.spec)) || (!s.spec && !s.routes.length) || s.routes.some(route => !/^(GET|POST|PATCH|PUT|DELETE|HEAD) \/[^?#\s]*$/.test(route)) ? ['each surface needs a setting and a description URL or documented routes such as GET /items'] : []),
+    ...(xeroOAuth(brief) && !/\bBasic\b/i.test(brief.auth) ? ['the token exchange in auth: use HTTP Basic for the client ID and secret, with grant_type and refresh_token in the form. Check https://developer.xero.com/documentation/guides/oauth2/token-types/'] : []),
+    ...(xeroOAuth(brief) && /\/Connections\b/.test([brief.service, ...(brief.surfaces ?? []).flatMap(s => s.routes)].join(' ')) ? ['the tenant lookup in service and routes: use GET /connections as shown in https://developer.xero.com/documentation/best-practices/managing-connections/connections/. The identity schema uses a different case'] : []),
     ...leaning.map(p => `a page of the service's own reference that covers \`${p}\`: an integration's code (Activepieces or n8n) told you what to look for, and is named as a source only beside the page that confirms it`),
     // The stand-in shares the connector's mistakes; the service's own description does not. Its address, or that none was found and where.
-    ...(/^https:\/\/\S+$/.test(brief.spec?.trim() ?? '') || (noneFound(brief.spec) && words(brief.spec!).split(' ').length >= 5) ? [] : ['`spec`: the https address of the service\'s own machine-readable description (an OpenAPI document, a Google discovery document or a GraphQL schema), or "None found:" and where you looked (the research guide, *The description*, says where they are)']),
+    ...(brief.surfaces?.some(s => s.spec) || /^https:\/\/\S+$/.test(brief.spec?.trim() ?? '') || (noneFound(brief.spec) && words(brief.spec!).split(' ').length >= 5) ? [] : ['`spec`: the https address of the service\'s own machine-readable description (an OpenAPI document, a Google discovery document or a GraphQL schema), or "None found:" and where you looked (the research guide, *The description*, says where they are)']),
     ...(brief.service.trim() ? [] : ['`service`']), ...(brief.auth.trim() ? [] : ['`auth`']),
     // What the service does and how a call is let in are never assumed: a connector built on a guess of either passes every trial against its own stand-in and fails at the user's first call.
     ...CORE.filter(p => noneFound(brief[p as 'service' | 'auth'])).map(p => `\`${p}\` from a page that tells it: it cannot be assumed. End your turn and ask the user for the address of the service's reference page, or a saved copy of it`),
@@ -384,11 +419,14 @@ export function briefFromArgs(v: unknown): Brief | undefined {
   const r = v as Record<string, unknown>
   const opt = (k: string) => String(r[k] ?? '').trim()
   const list = (x: unknown) => (Array.isArray(x) ? x : []).map(y => String(y).trim()).filter(Boolean)
+  const surfaces = (Array.isArray(r.surfaces) ? r.surfaces : []).map((item: { setting?: string; spec?: string; routes?: string[] }) => ({
+    setting: String(item?.setting ?? '').trim(), ...(item?.spec ? { spec: String(item.spec).trim() } : {}), routes: list(item?.routes),
+  }))
   const sources = (Array.isArray(r.sources) ? r.sources : [])
     .map(x => typeof x === 'string' ? { at: x, covers: [] as BriefPart[] } : { at: String((x as { at?: unknown } | null)?.at ?? ''), covers: list((x as { covers?: unknown } | null)?.covers).filter((c): c is BriefPart => (BRIEF_PARTS as readonly string[]).includes(c)), ...(String((x as { quote?: unknown } | null)?.quote ?? '').trim() ? { quote: String((x as { quote?: unknown }).quote).trim() } : {}) })
     // The address alone: a note after it would match no fetch.
     .map(x => ({ ...x, at: x.at.trim().split(/\s+/)[0] ?? '' })).filter(x => x.at)
-  return { service: opt('service'), auth: opt('auth'), ...(opt('limits') ? { limits: opt('limits') } : {}), ...(opt('webhook') ? { webhook: opt('webhook') } : {}), ...(opt('stand_in') ? { standIn: opt('stand_in') } : {}), ...(opt('spec') ? { spec: opt('spec') } : {}), sources }
+  return { ...(surfaces.length ? { surfaces } : {}), service: opt('service'), auth: opt('auth'), ...(opt('limits') ? { limits: opt('limits') } : {}), ...(opt('webhook') ? { webhook: opt('webhook') } : {}), ...(opt('stand_in') ? { standIn: opt('stand_in') } : {}), ...(opt('spec') ? { spec: opt('spec') } : {}), sources }
 }
 
 /** A brief as it is kept beside its connector in the library, between two markers so that apps_plan can replace it. */
@@ -400,6 +438,7 @@ export function briefBlock(brief: Brief, date: string): string {
     BRIEF_OPEN, '## Brief', '',
     `As found on ${date}, before the build. What the build then proved is under the headings below.`, '',
     ...row('Service', brief.service), ...row('Auth', brief.auth), ...row('Limits', brief.limits), ...row('Webhook', brief.webhook), ...row('Stand-in', brief.standIn), ...row('Description', brief.spec),
+    ...(brief.surfaces ?? []).map(s => `- **${s.setting}:** ${[s.spec, ...s.routes].filter(Boolean).join(', ')}`),
     '- **Sources:**', ...brief.sources.map(s => `  - ${s.at}${s.covers.length ? ` (${s.covers.join(', ')})` : ''}`),
     BRIEF_CLOSE,
   ].join('\n')
@@ -487,13 +526,13 @@ export async function checklist(plan: Plan, record: RunRecord, facts: PlanFacts)
     // Checks its builder did not write: the verifier's, on the folder as it is now (the gate holds the install to it).
     if (facts.verifier && b.role === 'connector') {
       let verified = false
-      for (const t of trials) if (t.ok && t.verifier && t.fingerprint && (await facts.fingerprint(t.dir)) === t.fingerprint) verified = true
+      for (const t of trials) if (t.ok && t.verifier && (!plan.examples.some(e => e.owner) || t.verifier.plan === (plan.changedAt ?? plan.at)) && t.fingerprint && (await facts.fingerprint(t.dir)) === t.fingerprint) verified = true
       items.push({ phase, text: `${b.name}: the verifier's checks passed on it as it is now (apps_trial with \`verifier: true\`, its address setting given as "$VERIFIER_URL" and its credential setting as "$VERIFIER_KEY")`, done: verified })
     }
     // Journeys its builder did not write: the evaluator's, on the folder as it is now (the gate holds the install to it).
     if (facts.evaluator && b.role === 'app') {
       let evaluated = false
-      for (const t of trials) if (t.ok && t.evaluator && evaluatedPlan(t, plan, b.screen) && t.fingerprint && (await facts.fingerprint(t.dir)) === t.fingerprint) evaluated = true
+      for (const t of trials) if (t.ok && t.evaluator && evaluatedPlan(t, planForBundle(plan, b.name), b.screen) && t.fingerprint && (await facts.fingerprint(t.dir)) === t.fingerprint) evaluated = true
       items.push({ phase, text: `${b.name}: the evaluator's journeys passed on its screen as it is now, for the plan as it is now (apps_trial with \`evaluator: true\`)`, done: evaluated })
     }
     // A trial that cannot fail proves nothing: the same trial, run on a broken copy, loaded and failed.
@@ -505,7 +544,7 @@ export async function checklist(plan: Plan, record: RunRecord, facts: PlanFacts)
       const twin = twins.some(t => passes.some(p => !twinProblem(record, p, t)))
       // The last twin's shortcoming, said once a twin was tried: an agent is otherwise left guessing why the item stays open.
       const short = !twin && passes.length && twins.length ? twinProblem(record, passes.filter(p => p.at <= twins.at(-1)!.at).at(-1) ?? passes[0]!, twins.at(-1)!) : undefined
-      items.push({ phase, text: passes.length && !own ? `${b.name}: the same trial (matching inputs and settings) failed on a broken copy in ${facts.folder ? where.replace(/[^\\/]+$/, twinName(b.name)) : `./${twinName(b.name)}`}, before the install${short ? `. The last trial of the copy does not count: ${short}` : ''}` : `${b.name}: a trial of it was shown to fail on a broken copy. The host makes the copies itself when a trial against the stand-in passes: nothing to do unless its result says none failed`, done: own || twin })
+      items.push({ phase, ...(inside ? { optional: true } : {}), text: passes.length && !own ? `${b.name}: the same trial (matching inputs and settings) failed on a broken copy in ${facts.folder ? where.replace(/[^\\/]+$/, twinName(b.name)) : `./${twinName(b.name)}`}, before the install${short ? `. The last trial of the copy does not count: ${short}` : ''}` : `${b.name}: a trial of it was shown to fail on a broken copy. The host makes the copies itself when a trial against the stand-in passes: nothing to do unless its result says none failed`, done: own || twin })
     }
     // A screen is looked at, not only driven: the trial's pictures, read after the trial that took them.
     if (b.role === 'app' && passed && !facts.blind) {
@@ -514,10 +553,17 @@ export async function checklist(plan: Plan, record: RunRecord, facts: PlanFacts)
     }
     items.push({ phase, text: `${b.name}: installed with plugin_manager`, done: inside })
   }
-  const shown = await shownExamples(record.trials, facts.fingerprint)
+  const shown = await shownExamples(record.trials, facts.fingerprint, plan)
   const last: Phase = bundles.some(b => b.role === 'app') ? 'App' : bundles.length ? phaseOf(bundles.at(-1)!) : 'Plugin'
-  const short = await shortExamples(record.trials, facts.fingerprint)
-  for (const e of plan.examples) items.push({ phase: last, text: `${e.id} shown by a passing trial: ${e.input.slice(0, 100)} → ${e.expect.slice(0, 100)}${short.has(e.id) ? `. Its passing trial does not count: it left out ${short.get(e.id)!.join(', ')}, which earlier trials of the folder asked. Run it again with that put back` : ''}`, done: shown.has(e.id) })
+  const short = await shortExamples(record.trials, facts.fingerprint, plan)
+  for (const e of plan.examples) {
+    const owner = bundles.find(b => b.name === e.owner)
+    const phase = owner ? phaseOf(owner) : last
+    const item = { phase, text: `${e.owner ? `${e.owner}: ` : ''}${e.id} shown by a passing trial: ${e.input.slice(0, 100)} → ${e.expect.slice(0, 100)}${short.has(e.id) ? `. Its passing trial does not count: it left out ${short.get(e.id)!.join(', ')}, which earlier trials of the folder asked. Run it again with that put back` : ''}`, done: shown.has(e.id) }
+    const install = owner && items.findIndex(i => i.text === `${owner.name}: installed with plugin_manager`)
+    if (install !== undefined && install >= 0) items.splice(install, 0, item)
+    else items.push(item)
+  }
   // Trials run against stand-ins, so the report says which connectors met the real service and which did not.
   const built = bundles.filter(b => b.build && b.role === 'connector')
   // A stand-in is written from the documentation, so it shares the connector's mistakes about the service. Only a call to the service shows them.
@@ -548,6 +594,43 @@ export const FOR_USER_CLOSE = '----- to here -----'
 
 /** Text compared as words: case, quotes, dashes and spacing aside. */
 const words = (t: string) => t.toLowerCase().replace(/[‘’“”"'`]/g, '').replace(/[–—-]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+/** The archive state of a Notion page and its workflow status are independent.
+ * https://developers.notion.com/reference/query-a-data-source#archived-pages
+ */
+export function notionActiveProblem(bundles: readonly PlanBundle[], examples: Plan['examples'], asked: readonly string[]) {
+  const request = words(asked.join(' '))
+  if (!/\bactive (?:tasks|pages)\b/.test(request)) return undefined
+  if (/\b(?:exclude|excluding|omit|without|except|ignore|hide|leave out|skip|no|not) (?:the )?(?:done|complete|completed|closed|finished)\b/.test(request)) return undefined
+  if (/\b(?:unfinished|incomplete|open tasks)\b/.test(request)) return undefined
+  const notion = bundles.find(b => b.build && b.brief && /\bnotion(?:\.com|[ -]version)\b/i.test([b.brief.service, b.brief.auth, ...b.brief.sources.map(s => s.at)].join(' ')))
+  if (!notion) return undefined
+  const brief = notion.brief!
+  const service = words(brief.service)
+  const fields = [service, words(brief.standIn ?? ''), ...examples.map(e => words(e.expect))]
+  const exclusion = /\b(?:exclude[sd]?|excluding|omit[st]?|omitting|leave[sd]? out|filter(?:s|ed)? out|without|no|not|never|absent) (?:any |the |a |all |tasks with |status |a status of )?(?:done|complete|completed|closed)\b/
+  const missing = /\b(?:done|complete|completed|closed) (?:tasks? |pages? |rows? )?(?:are |is )?(?:absent|excluded|omitted|left out|not shown|not included)\b/
+  const excludesStatus = fields.some(field => exclusion.test(field) || missing.test(field))
+  const hasArchiveRule = /\b(?:archive status|archive_status|non archived|unarchived|not archived)\b/.test(service) || /\bis_archived\b/i.test(brief.service)
+  const doneExample = examples.some(e => /\bdone\b/i.test(e.expect) && !/\b(?:none|no|without) done\b/i.test(e.expect) && !/\b(?:0|zero|no) tasks\b/i.test(e.expect))
+  if (hasArchiveRule && !excludesStatus && doneExample) return undefined
+  return `${notion.name}: Notion's active pages are non-archived pages. See https://developers.notion.com/reference/query-a-data-source#archived-pages. Use archive_status "active" or its default. Keep all statuses, including Done, unless the user specifies a filter. Describe that rule in the service brief and use a stand-in with both a non-archived Done task and an archived task. Give an example that shows the Done task in the list. Apply any requested Status filter only when the user selects it.`
+}
+
+/** A service retry needs an example that proves the failure, the click and the recovery together. */
+export function missingRetry(bundles: readonly PlanBundle[], examples: Plan['examples']) {
+  const hasConnector = bundles.some(b => b.role === 'connector')
+  for (const app of bundles) {
+    if (app.role !== 'app' || !app.build || app.protectedWrites?.length || !(app.brief || hasConnector)) continue
+    for (const control of app.screen?.controls ?? []) {
+      if (control.kind !== 'button' || !/\b(?:retry|try again)\b/.test(words(control.label))) continue
+      if (!examples.some(e => e.owner === app.name && e.retry?.button === control.label)) {
+        return `${app.name}: the "${control.label}" button needs one example with retry.failure, retry.button and retry.recovery. Fail an input read from the data service once without Retry-After, then repeat that read only after the click. Keep the model healthy.`
+      }
+    }
+  }
+  return undefined
+}
 
 /** Whether `from` is the user's own words: found, as words, in something they typed. */
 export const quotesUser = (from: string, asked: readonly string[]): boolean => Boolean(words(from)) && asked.some(t => ` ${words(t)} `.includes(` ${words(from)} `))
@@ -584,7 +667,7 @@ export function planForUser(plan: Plan, tools: RunRecord['tools'] = [], asked: r
   // A connector whose brief says a call carries no credential has no key form, so the user is not asked for a key.
   const keyless = built.filter(b => takesNoKey(b.brief?.auth))
   const keyed = built.filter(b => !keyless.includes(b))
-  const described = built.filter(b => /^https:/.test(b.brief?.spec?.trim() ?? ''))
+  const described = built.filter(b => /^https:/.test(b.brief?.spec?.trim() ?? '') || b.brief?.surfaces?.some(s => s.spec))
   const research = (b: PlanBundle): string => {
     if (!b.brief) return ''
     const back = backing(b.brief, tools, asked)
@@ -609,10 +692,12 @@ export function planForUser(plan: Plan, tools: RunRecord['tools'] = [], asked: r
     ...bundles.filter(b => b.build && b.screen && (b.screen.controls.length || b.screen.shows.length)).flatMap(b => ['', `**The screen of ${b.name}**`,
       ...b.screen!.controls.map(c => `- ${c.label}: ${c.kind === 'field' ? 'a box you type in' : c.kind === 'list' ? `a list you choose from (${(c.options ?? []).join(', ')})` : c.kind === 'checkbox' ? 'a box you tick' : c.kind === 'file' ? (c.multiple ? 'files you choose, one or more' : 'a file you choose') : 'a button you press'}`),
       ...(b.screen!.shows.length ? [`- It shows: ${b.screen!.shows.join('; ')}`] : [])]),
+    ...bundles.flatMap(b => (b.protectedWrites ?? []).map(w => `- ${b.name} will preview ${w.preview.join(', ')} for each ${w.resource}. The host asks you to approve each ${w.operation} separately before sending it.`)),
     ...(needs.length ? ['', '**What I need from you**', ...needs.map(n => `- ${n}`)] : []),
     // A table: one row an example, so four or five of them can be compared at a glance. The values a
     // service must receive have a column of their own, shown only when an example names any.
-    ...(plan.examples.length ? ['', '**It is done when each of these works**', '', `| | You do | You get |${anySent ? ' The service receives |' : ''}`, `|---|---|---|${anySent ? '---|' : ''}`, ...plan.examples.map(e => `| ${[e.id, cell(e.input), cell(e.expect), ...(anySent ? [e.sent?.length ? cell(e.sent.map(v => `"${v}"`).join(', ')) : ''] : [])].join(' | ').trimEnd()} |`)] : []),
+    ...(plan.examples.length ? ['', '**It is done when each of these works**', '', `| | You do | You get |${anySent ? ' The service receives |' : ''}`, `|---|---|---|${anySent ? '---|' : ''}`, ...plan.examples.map(e => `| ${[e.owner ? `${e.id} (${e.owner})` : e.id, cell(e.input), cell(e.expect), ...(anySent ? [e.sent?.length ? cell(e.sent.map(v => `"${v}"`).join(', ')) : ''] : [])].join(' | ').trimEnd()} |`)] : []),
+    ...plan.examples.flatMap(e => e.retry ? [`- ${e.id}: see “${e.retry.failure}”, press “${e.retry.button}” once, then see “${e.retry.recovery}”.${e.retry.setting ? ` Retry the read from ${e.retry.setting}.` : ''}`] : []),
     // What the user asked for that no example shows: no trial will check it unless an example does.
     ...(() => { const left = plan.examples.length ? unshownAsks(asked, plan.examples) : []; return left.length ? ['', '**From your request, not shown by an example** (say if any of these must be checked too)', ...left.slice(0, 8).map(x => `- "${x}"`)] : [] })(),
     '',
@@ -655,7 +740,7 @@ export function renderPlan(plan: Plan, items: readonly ChecklistItem[], tools: R
     `Plan${plan.approved ? ' (agreed by the user)' : ''}: ${plan.summary ?? '(no summary given)'}`,
     ...(bundles.length ? ['Bundles:', ...bundles.flatMap(b => [`  - ${b.name}: ${b.role}, ${b.build ? `to build (kind ${scaffoldKind(b)})` : 'reused as built'}`, ...brief(b)])] : []),
     ...(plan.needs?.length ? ['Needed from the user:', ...plan.needs.map(n => `  - ${n}`)] : []),
-    ...(plan.examples.length ? ['Acceptance examples:', ...plan.examples.map(e => `  ${e.id}: ${e.input} → ${e.sent?.length ? e.expect.replace(/\.+$/, '') : e.expect}${e.sent?.length ? `. The service receives: ${e.sent.map(v => `"${v}"`).join(', ')}` : ''}${e.from ? ` (from the request: "${e.from}")` : ''}`)] : []),
+    ...(plan.examples.length ? ['Acceptance examples:', ...plan.examples.map(e => `  ${e.owner ? `${e.owner} ` : ''}${e.id}: ${e.input} → ${e.sent?.length ? e.expect.replace(/\.+$/, '') : e.expect}${e.sent?.length ? `. The service receives: ${e.sent.map(v => `"${v}"`).join(', ')}` : ''}${e.from ? ` (from the request: "${e.from}")` : ''}`)] : []),
     'Checklist:',
     ...lines,
     next ? `Next: ${next.text}` : 'Every item is done.',
@@ -697,7 +782,7 @@ export const awaitsAgreement = (plan: Plan | undefined): boolean => Boolean(plan
 export const AWAITING_AGREEMENT = 'the plan recorded in this session waits for the user\'s agreement, and nothing of it is built or installed before they give it: a change they ask for would throw the work away, and an install would put into their Harness what they have not agreed to. Call apps_plan with no arguments: it shows the user the plan, asks whether they agree and returns their answer. Start once it says they agreed'
 
 /** Whether a brief's `auth` says the service takes calls with no credential ("None: every endpoint is public"). */
-export const takesNoKey = (auth: string | undefined): boolean => /^\s*(none|no (credential|key|auth\w*|token))\b(?!\s+(was\s+)?(found|documented|stated|given))/i.test(auth ?? '')
+export const takesNoKey = (auth: string | undefined): boolean => /^\s*(none|no ((api |access )?(credential|key|token)s?|auth\w*))\b(?!\s+((was|were)\s+)?(found|documented|stated|given))/i.test(auth ?? '')
 
 /**
  * What a passing trial says about the plan's examples no passing trial has shown yet. For an app

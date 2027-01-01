@@ -90,9 +90,21 @@ export async function checkScreen(screen, bundles, { dsh, resolveKey, sourceProf
     for (const b of bundles.toReversed()) {
       standIn?.reset()
       exchanges.length = 0
-      const r = await trial({ dir: b.dir, dsh, resolveKey, kind: 'app', screen: steps, screenFirst: screen.screenFirst === true, task: screen.task ?? '', expectTool: screen.expectTool, expectText: screen.expectText, settings: given.get(b), with: bundles.filter(x => x !== b).map(x => ({ dir: x.dir, settings: given.get(x) })), sourceProfileDir, baseEnv, evidenceDir: evidenceDir?.(last ? `trial-${b.name}` : 'trial') })
-      const service = r.ok && standIn ? standIn.problems() : []
-      const result = { pass: r.ok && !service.length, ...scored(r), bundle: b.name, bundles: bundles.map(x => x.name), loaded: r.loaded, loadFailures: (r.loadFailures ?? []).slice(0, 3), screen: r.screen, pageErrors: r.pageErrors, setupError: r.setupError, ...(standIn ? { standIn: screen.standIn, settingsGivenTo: [...given.keys()].map(x => x.name), serviceProblems: service, serviceRequests: (standIn.requests ?? standIn.received.map(x => `${x.status} ${x.path}`)).slice(0, 40) } : {}), ...(screen.task ? { toolsCalled: r.toolsCalled, expectTextFound: r.expectTextFound, finalText: (r.finalText ?? '').slice(0, 400) } : {}) }
+      const stepRequests = []
+      const observed = () => standIn?.requests ? exchanges : standIn?.received ?? exchanges
+      const afterStep = (step, index) => {
+        standIn?.afterStep?.(step, index)
+        stepRequests.push({ step: index + 1, requests: observed().length })
+      }
+      const r = await trial({ dir: b.dir, dsh, resolveKey, kind: 'app', screen: steps, beforeStep: standIn?.beforeStep, afterStep, simulateRefund: screen.standIn === 'stripe' && Boolean(standIn?.checkpoints), screenFirst: screen.screenFirst === true, task: screen.task ?? '', expectTool: screen.expectTool, expectText: screen.expectText, settings: given.get(b), with: bundles.filter(x => x !== b).map(x => ({ dir: x.dir, settings: given.get(x) })), sourceProfileDir, baseEnv, evidenceDir: evidenceDir?.(last ? `trial-${b.name}` : 'trial') })
+      const service = standIn ? standIn.problems() : []
+      const requestSummary = observed().map(x => {
+        const path = (x.originalPath ?? x.path ?? x.url ?? '').split('?')[0]
+        return { method: x.method, status: x.status, path, ...(x.path && x.path !== path ? { fixturePath: x.path } : {}) }
+      })
+      const failures = requestSummary.filter(x => x.status >= 400 || x.status === 0)
+      const result = { pass: r.ok && !service.length, ...scored(r), bundle: b.name, bundles: bundles.map(x => x.name), loaded: r.loaded, loadFailures: (r.loadFailures ?? []).slice(0, 3), screen: r.screen, pageErrors: r.pageErrors, setupError: r.setupError, ...(standIn ? { standIn: screen.standIn, settingsGivenTo: [...given.keys()].map(x => x.name), serviceProblems: service, serviceRequests: (standIn.requests ?? requestSummary.map(x => `${x.status} ${x.path}`)).slice(-40).map(line => line.split('?')[0]), requestCount: requestSummary.length, stepRequests, serviceFailures: failures.slice(0, 8) } : {}), ...(screen.task ? { toolsCalled: r.toolsCalled, expectTextFound: r.expectTextFound, finalText: (r.finalText ?? '').slice(0, 400) } : {}) }
+      if (standIn?.checkpoints) result.writeChecks = [...standIn.checkpoints]
       // Steps that only look are a user's steps on an app, whose trial opens its screen; a bundle with no screen has none to open.
       if (/^the screen steps do nothing a user would do/.test(r.setupError ?? '')) Object.assign(result, { why: `${b.name} is not an app: it has no screen on the Apps page to put the steps to`, setupError: undefined })
       if (!result.pass && standIn) {

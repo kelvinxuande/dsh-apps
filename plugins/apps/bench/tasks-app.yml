@@ -330,14 +330,14 @@
         - { action: expect, text: 'Annual plan, Northwind', within: 30 }
         - { action: expect, text: $45.00 }
         - { action: expect, text: cus_140 }
-        - { action: click, text: Refund }
+        - { action: click, text: Refund, row: cus_139 }
         - { action: expect, text: ch_139 }
         - { action: expect, text: USD }
         - { action: expect, text: $44.75 }
         - { action: click, text: Cancel }
-        - { action: click, text: Refund }
+        - { action: click, text: Refund, row: cus_139 }
         - { action: click, text: Confirm refund }
-        - { action: expect, text: Refunded, within: 60 }
+        - { action: expect, text: Refunded, row: cus_139, within: 60 }
 
 - id: app-sprint-desk
   split: train

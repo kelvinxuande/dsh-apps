@@ -8,6 +8,39 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: a trial reads its stand-in's answers right when they are compressed or a file such as .docx, reaches one on `localhost` or `[::1]`, accepts list parameters sent with commas or brackets, sees a plugin that fails to load late, and stops when approval is simulated with no local stand-in.
+- **dsh-apps**: an `expect` with a `row` passes only on what the step changed in that row, and a dropped check on the connectors an app is trialled with is now caught for evaluator runs.
+- **dsh-apps**: trials made before a restart still count at install; a bundle already installed before the session counts as installed in the handover; what Apps Agent sends itself is no longer recorded as the user's words.
+- **dsh-apps**: a scaffolded app awaits an async operation, takes the largest upload its file fields allow, reads a relative file path from the session's folder and takes any button label. The download and saved-state recipes handle chosen files.
+- **dsh-apps**: a protected refund shows ISK and UGX amounts as Stripe counts them. An app built with the earlier refund host needs it restored by a new scaffold before its next trial.
+- **dsh-apps**: a comment, a test's own address or the word "kill" among a command's arguments is no longer refused. Enabling a bundle whose install record cannot be read is refused with the reason.
+- **dsh-apps**: a library index keeps a web remote's port and lists a bundle only when its entry is pushed too.
+- **Benchmark**: a commit that cannot reach the shared library stops the runs and keeps the commit; a failed archive is an error; result files are scrubbed after their last write; unknown token totals are left out of averages and of prompt tuning's verdict. Library verification runs again when an imported stand-in changes.
+
+- **dsh-apps**: use recorded page links to prioritize pagination checks on connector copies. Record each copy’s outcome and timing.
+
+- **dsh-apps**: isolate refund confirmation journeys so each uses a fresh simulated account. Report combined checks that need separate approvals.
+
+- **dsh-apps**: accept an ordered list of files in one upload step in both app trials and evaluator journeys.
+
+- **dsh-apps**: allow independent prompts on a local image generation fixture and replay a missing resource as a transient refusal for user-controlled retries. Support Confluence page read-back with numeric IDs and record explicitly disclosed incomplete installations.
+
+- **dsh-apps**: distinguish the archive state of a Notion page from its workflow status. Check the plan for a non-archived completed task when the request asks for active tasks across statuses.
+
+- **dsh-apps**: check the agreed library directory before scaffolding. Include service replies through dependencies in handover.
+
+- **dsh-apps**: replay recorded fixture responses for evaluator journeys after a write and for broken copies. Stop on a proven starting-count mismatch and leave dependent checks unscored. Report route conflicts before building.
+
+- **dsh-apps**: exercise affected controls first on broken copies and use deterministic tool results where the plan asks for a returned value. Record handover usage, compaction decisions, trial timings and missing library proof.
+
+- **dsh-apps**: reuse matching proof from an earlier trial of the installed bundle and its dependencies. Keep library entries proposed when proof is missing.
+
+- **dsh-apps**: bind user-controlled retries to the data service and check a second transient response and validate Xero refresh credentials and tenant lookup spelling, and replay equivalent Google Sheets single-cell confirmations. The Hacker News fixture counts parallel sibling reads as one attempt.
+
+- **dsh-apps**: scope examples to their planned bundles, check service path spelling and verify user-controlled retries. Protected refunds retain the approved request across restarts and reconcile interrupted writes. Trial and compaction measurements show where the build spent time.
+
+- **dsh-apps**: the benchmark checks for a model response before starting cases and treats model timeouts as connection errors.
+
 - **dsh-apps**: benchmarks isolate shared libraries. The install gate checks enabled connectors and keeps the fingerprint it approved. Broken copies must have a different fingerprint and matching trial inputs. A named tool must return the expected text itself.
 
 - Library verification now checks dependent apps with broken copies, catches skipped Confluence pagination and checks Show HN comment reads, retries and saved summaries.
@@ -43,6 +76,12 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 - **dsh-apps**: the agent is told how many pages it may still read before the limit stops it, and gets the rules for trialling and for handing over when each step begins, not all at the start.
 
 ### Added
+
+- **dsh-apps**: show the installed bundles and pending entries with the verdict. Save library entries together and retry an interrupted batch without overwriting existing text.
+
+- **dsh-apps**: Stripe refund plans can require an approved preview for each write. The scaffold shares one host implementation across the screen and tool, and the install gate checks its approval evidence. Screen trials can target a row by its visible identifier.
+- **dsh-apps**: handover summaries, verified evidence for new library entries, focused playbook sections and measured feedback when a page has too little text for a source.
+- **Benchmark**: track summaries, nested usage, preflight, tool time and retry identity. Use `--after-install` to compare compaction thresholds on fresh builds.
 
 - **Benchmark**: `--library new` makes a dated library, and `--against <commit>` compares with an earlier commit in a checkout it makes and removes, both in one folder beside the repository. The report counts failed trials that were wrong about the bundle, and refusals the host could have predicted.
 - **dsh-apps**: Apps Agent, an agent mode listed after Creator, that builds apps for end users, the connectors they need to outside services, and single plugins.

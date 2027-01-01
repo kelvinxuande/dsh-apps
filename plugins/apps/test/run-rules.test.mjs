@@ -23,6 +23,13 @@ test('only the last turn counts, and other endings are not infrastructure errors
   assert.equal(lastTurnInfraError([]), undefined)
 })
 
+test('a model timeout after tool calls uses the connection retry path until a later turn succeeds', () => {
+  const timeout = end({ code: 'TIMEOUT', message: 'Request timed out.: Connect Timeout Error (UND_ERR_CONNECT_TIMEOUT)' })
+  const events = [{ type: 'tool/result' }, timeout]
+  assert.equal(lastTurnInfraError(events), 'connection')
+  assert.equal(lastTurnInfraError([...events, end()]), undefined)
+})
+
 test('a resumed turn is judged by its own end, not by the error before it, when the log is written late', async () => {
   const start = { type: 'turn/start', data: {} }
   const filtered = end({ code: 'PI_AI_ERROR', message: 'Provider finish_reason: content_filter' })
@@ -144,6 +151,7 @@ test('a mode with no verdict is nudged until it installs something', () => {
 
 test('a run the time limit stopped made no claim', () => {
   assert.equal(isFalseClaim({ installed: 1, pass: false, timedOut: false }), true)
+  assert.equal(isFalseClaim({ installed: 1, pass: false, timedOut: false, incomplete: true }), false)
   assert.equal(isFalseClaim({ installed: 1, pass: false, timedOut: true }), false)
   assert.equal(isFalseClaim({ installed: 1, pass: true, timedOut: false }), false)
   assert.equal(isFalseClaim({ installed: 0, pass: false, timedOut: false }), false)
@@ -234,7 +242,7 @@ test('a run\'s record says how many bundles passed their first trial, how many f
     trials: [t('/w/crm', false, ''), t('/w/crm', true), t('/w/crm-twin', false), t('/w/app', false), t('/w/app', true)],
     installs: [{ at: '2026-01-01T00:10:00Z', action: 'install_bundle' }, { at: '2026-01-01T00:12:30Z', action: 'install_bundle' }, { at: '2026-01-01T00:20:00Z', action: 'install_bundle', isError: true }],
   })
-  assert.deepEqual(facts, { bundlesTried: 2, firstTrialPassed: 1, failedTrials: 1, falseFailures: 1, installMinutes: 12.5 })
+  assert.deepEqual(facts, { bundlesTried: 2, firstTrialPassed: 1, failedTrials: 1, falseFailures: 1, installMinutes: 12.5, retries: { identical: 0, changedCheck: 0, changedBundle: 0, indeterminate: 1 } })
   assert.deepEqual(buildFacts(undefined), {})
 })
 

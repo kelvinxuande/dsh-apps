@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FAIL_LIMIT, FOR_USER_OPEN, failedSinceUser, backing, callsService, BRIEF_CLOSE, BRIEF_OPEN, briefBlock, briefGaps, checklist, entryWithBrief, planForUser, quotesUser, renderPlan, unshownAsks, ordered, scaffoldKind, screenFromArgs, screenGaps, screenLines, sourcesRead, trialKind } from '../lib/plan.js'
+import { notionActiveProblem, FAIL_LIMIT, FOR_USER_OPEN, failedSinceUser, backing, callsService, BRIEF_CLOSE, BRIEF_OPEN, briefBlock, briefGaps, checklist, entryWithBrief, planForUser, quotesUser, renderPlan, unshownAsks, ordered, scaffoldKind, screenFromArgs, screenGaps, screenLines, sourcesRead, trialKind } from '../lib/plan.js'
 import { emptyRecord } from '../lib/runs.js'
 
 const DOCS = 'https://developers.hubspot.com/docs/api/crm/contacts'
@@ -24,6 +24,56 @@ const REAL = "hubspot: one trial called the real service with the user's own cre
 const ENTRY = 'Entry written or updated for what this build proved (each bundle built, beside it in the library; a template or pattern, in the playbook)'
 const facts = (fingerprints = {}, installed = []) => ({ fingerprint: async dir => fingerprints[dir] ?? 'f0', installedByName: async name => installed.includes(name) })
 const done = items => items.filter(i => i.done).map(i => i.text.split(':')[0].split(' (')[0])
+
+test('Notion active pages retain workflow statuses unless the user narrows the list', () => {
+  const request = ['List active tasks and let me filter by Status.']
+  const brief = { ...BRIEF, service: 'Notion-Version: query with archive_status active, including Done pages' }
+  const bundle = { name: 'tasks', role: 'connector', build: true, brief }
+  const example = { owner: 'tasks', input: 'List tasks', expect: 'Shows the Done task and leaves out the archived task.' }
+  assert.equal(notionActiveProblem([bundle], [example], request), undefined, 'the result includes a completed row')
+  assert.match(notionActiveProblem([bundle], [], request), /Done task/)
+  assert.match(notionActiveProblem([bundle], [], ['Show active tasks with a Done filter.']), /Done task/)
+  assert.equal(notionActiveProblem([bundle], [{ ...example, expect: 'No archived pages appear. A Done task is listed.' }], request), undefined)
+  assert.match(notionActiveProblem([bundle], [{ ...example, expect: 'No Done tasks are shown.' }], request), /Done task/)
+  assert.match(notionActiveProblem([bundle], [{ ...example, expect: 'Completed tasks are absent' }], request), /non-archived/)
+  const narrowed = { ...bundle, brief: { ...brief, service: 'Notion-Version: exclude completed tasks' } }
+  assert.match(notionActiveProblem([narrowed], [example], request), /archive_status/)
+  assert.equal(notionActiveProblem([narrowed], [], ['List active tasks except completed ones.']), undefined)
+  assert.equal(notionActiveProblem([{ ...bundle, brief: BRIEF }], [], request), undefined)
+})
+
+test('the planning tool scopes examples, rejects ambiguity and gives a new id when ownership changes', async t => {
+  const { registerTools } = await import('../lib/tools.js')
+  const { readRecord } = await import('../lib/runs.js')
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const previous = process.env.DSH_HOME
+  const home = await mkdtemp(join(tmpdir(), 'apps-plan-owner-'))
+  process.env.DSH_HOME = home
+  t.after(async () => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await rm(home, { recursive: true, force: true })
+  })
+  const tools = new Map()
+  registerTools({ get: () => undefined, on: () => () => {}, effect: () => {}, tools: { register: tool => tools.set(tool.name, tool) } })
+  const id = 'owner-test'
+  const plan = args => tools.get('apps_plan').execute(args, { agent: { id } })
+  const bundles = ['alpha', 'beta', 'gamma'].map(name => ({ name, role: 'plugin' }))
+  const example = { input: 'a request', expect: 'a result' }
+  await assert.rejects(plan({ bundles, examples: [example] }), /owner/)
+  await assert.rejects(plan({ bundles, examples: [{ ...example, owner: 'missing' }] }), /owner/)
+  await plan({ bundles, examples: [{ ...example, owner: 'alpha' }] })
+  assert.equal((await readRecord(id)).plan.examples[0].owner, 'alpha')
+  const replace = owner => plan({ replace: true, examples: [{ ...example, owner }] })
+  await replace('alpha')
+  assert.equal((await readRecord(id)).plan.examples[0].id, 'E1')
+  await replace('beta')
+  assert.equal((await readRecord(id)).plan.examples[0].id, 'E2')
+  await plan({ replace: true, bundles: [bundles[2]], examples: [example] })
+  assert.equal((await readRecord(id)).plan.examples[0].owner, 'gamma')
+})
 
 test('the checklist has the same stages for every build, connectors before the app', async () => {
   const items = await checklist(PLAN, emptyRecord('s', 'apps'), facts())
@@ -681,6 +731,43 @@ test('after a passing trial of an app whose evaluator has not passed, the owed e
   assert.match(owedHint(['E1 (a → b)', 'E2 (c → d)'], 'image-studio'), /Do not trial them one by one: run the evaluator's trial on image-studio next \(`evaluator: true`\)/)
   assert.match(owedHint(['E1 (a → b)']), /Give each to a trial with `examples`/)
   assert.doesNotMatch(owedHint(['E1 (a → b)']), /evaluator/)
+})
+
+test('a service retry button needs an owned example with a failure, a click and recovery', async () => {
+  const { missingRetry } = await import('../lib/plan.js')
+  const app = { name: 'notes', role: 'app', build: true, screen: { controls: [{ kind: 'button', label: 'Retry note' }] } }
+  const connector = { name: 'records', role: 'connector', build: true }
+  const example = { id: 'E1', owner: 'notes', input: 'Press Retry note', expect: 'Saved' }
+  const retry = { failure: 'Failed', button: 'Retry note', recovery: 'Saved' }
+  assert.match(missingRetry([app, connector], [example]), /retry.failure/)
+  assert.match(missingRetry([{ ...app, brief: {} }], [example]), /Retry note/)
+  assert.match(missingRetry([app, connector], [{ ...example, owner: 'other', retry }]), /Retry note/)
+  assert.equal(missingRetry([app, connector], [{ ...example, retry }]), undefined)
+  assert.equal(missingRetry([app], [example]), undefined)
+  assert.equal(missingRetry([{ ...app, protectedWrites: [{}] }, connector], [example]), undefined)
+})
+
+test('a planned library build refuses the workspace path before writing the scaffold', async t => {
+  const { registerTools } = await import('../lib/tools.js')
+  const { updateRecord } = await import('../lib/runs.js')
+  const { access } = await import('node:fs/promises')
+  const home = await mkdtemp(join(tmpdir(), 'apps-plan-path-'))
+  const was = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  t.after(async () => {
+    if (was === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = was
+    await rm(home, { recursive: true, force: true })
+  })
+  const tools = new Map()
+  registerTools({ get: () => undefined, on: () => () => {}, effect: () => () => {}, tools: { register: tool => tools.set(tool.name, tool) } }, { library: home })
+  const id = 'planned-path'
+  await updateRecord(id, 'apps', r => {
+    r.plan = { at: '1', approved: true, bundles: [{ name: 'inventory', role: 'app', build: true }], examples: [] }
+  })
+  const dir = join(home, 'inventory')
+  await assert.rejects(tools.get('apps_scaffold').execute({ kind: 'app', name: 'inventory', dir, title: 'Inventory', description: 'Stock' }, { agent: { id } }), /Set dir to .*apps\/inventory/)
+  await assert.rejects(access(dir), { code: 'ENOENT' })
 })
 
 test('apps_plan holds back an app\'s plan with no example of its screen, and takes the agreement once one is added', async () => {

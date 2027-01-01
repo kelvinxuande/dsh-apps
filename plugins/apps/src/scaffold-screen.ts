@@ -101,6 +101,10 @@ const toolNote = (c: NamedControl) =>
       : c.kind === 'checkbox' ? `"${c.label}": on or off.`
         : `What the user types in "${c.label}".`
 
+/** What the route takes in one request: each file control's most (1 MB a file, ten files for one that takes several) as base64, and the other values. */
+const bodyLimit = (files: readonly NamedControl[]) =>
+  Math.max(2_000_000, files.reduce((n, c) => n + (c.multiple ? 15_400_000 : 1_400_000), 600_000)).toLocaleString('en-US').replaceAll(',', '_')
+
 export interface ScreenSource {
   /** The host half: the operation, the route the screen calls and the tool the agent calls. */
   index: string
@@ -164,7 +168,7 @@ ${owes.map(s => ` *   ${s}`).join('\n') || ' *   (the plan names no wording of i
  * the playbook's recipes guide). Never copy its code.
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
-${files.length ? "import { readFile } from 'node:fs/promises'\nimport { basename } from 'node:path'\n" : ''}
+${files.length ? "import { readFile } from 'node:fs/promises'\nimport { basename, isAbsolute, resolve } from 'node:path'\n" : ''}
 export const name = '${o.name}'
 export const inject = ['tools']
 export const ROUTE = '${route}'
@@ -189,10 +193,10 @@ export async function handle(req, res) {
   const reply = (status, body) => { res.statusCode = status; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body)) }
   try {
     if (req.method !== 'POST') return reply(405, { error: 'use POST' })
-    ${requestBody(files.some(c => c.multiple) ? '16_000_000' : '2_000_000', "return reply(413, { error: 'the request is too large' })", '    ')}
+    ${requestBody(bodyLimit(files), "return reply(413, { error: 'the request is too large' })", '    ')}
     const sent = JSON.parse(body || '{}')
     const bytesOf = file => ({ name: String(file?.name ?? 'file'), bytes: Buffer.from(String(file?.base64 ?? ''), 'base64') })
-    reply(200, run({ ...sent${files.map(c => c.multiple ? `, ${c.key}: (Array.isArray(sent.${c.key}) ? sent.${c.key} : []).map(bytesOf)` : `, ${c.key}: sent.${c.key} ? bytesOf(sent.${c.key}) : null`).join('')} }))
+    reply(200, await run({ ...sent${files.map(c => c.multiple ? `, ${c.key}: (Array.isArray(sent.${c.key}) ? sent.${c.key} : []).map(bytesOf)` : `, ${c.key}: sent.${c.key} ? bytesOf(sent.${c.key}) : null`).join('')} }))
   } catch (error) {
     reply(400, { error: String(error?.message ?? error) })
   }
@@ -211,8 +215,13 @@ ${given.map(c => `      ${c.key}: ${toolParam(c)},`).join('\n')}${actions.length
       schema: { type: 'object', additionalProperties: false, properties: { summary: { type: 'string' }, rows: { type: 'array', items: { type: 'object', additionalProperties: true } } } },
       render: (_args, value) => [{ type: 'text', text: value.summary }],
     },
-    async execute(args) {
-      return run({ ...args${files.map(c => c.multiple ? `, ${c.key}: await Promise.all((args.${c.key} ?? []).map(async path => ({ name: basename(path), bytes: await readFile(path) })))` : `, ${c.key}: args.${c.key} ? { name: basename(args.${c.key}), bytes: await readFile(args.${c.key}) } : null`).join('')} })
+    async execute(args${files.length ? ', exec' : ''}) {${files.length ? `
+      // A relative path is taken from the session's working directory: the host's own folder is not the user's workspace.
+      const read = async path => {
+        const file = isAbsolute(path) ? path : resolve(await ctx.get('workingDirectory').ensure(exec.agent, exec.signal), path)
+        return { name: basename(file), bytes: await readFile(file) }
+      }` : ''}
+      return run({ ...args${files.map(c => c.multiple ? `, ${c.key}: await Promise.all((args.${c.key} ?? []).map(read))` : `, ${c.key}: args.${c.key} ? await read(args.${c.key}) : null`).join('')} })
     },
   })), '${o.id}.tool')
   // dsh's web server serves the page and this route from one origin. Headless dsh has no web
@@ -295,7 +304,7 @@ ${indent(pressed.length ? pressed.map((c, i) => `h('button', { type: ${i === 0 ?
             result?.summary ? h(CopyButton, { text: result.summary, label: 'Copy' }) : null),
           h('output', { 'aria-live': 'polite', className: 'k-result' }, result?.summary ?? ''),
           result?.rows?.length ? Rows(result.rows) : null,
-          ${shown ? `busy ? h('progress', { 'aria-label': 'Working' }) : null` : `result ? null : h('div', { className: 'k-empty' }, Icon('sparkles'), h('strong', null, 'Nothing yet'), 'Fill the form above, then press ${pressed[0]?.label ?? 'Go'}.')`}));
+          ${shown ? `busy ? h('progress', { 'aria-label': 'Working' }) : null` : `result ? null : h('div', { className: 'k-empty' }, Icon('sparkles'), h('strong', null, 'Nothing yet'), ${q(`Fill the form above, then press ${pressed[0]?.label ?? 'Go'}.`)})`}));
     }
     ${o.about}
     return {

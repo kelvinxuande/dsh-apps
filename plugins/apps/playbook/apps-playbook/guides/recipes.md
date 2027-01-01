@@ -93,7 +93,9 @@ export async function handleFile(req, res) {
       parts.push(bytes)
     }
     const body = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts, received))
-    const file = await fileOf(JSON.parse(body || '{}'))
+    // A file control arrives as `{ name, bytes }`, as it does in `handle`.
+    const input = JSON.parse(body || '{}', (_key, value) => typeof value?.base64 === 'string' ? { name: String(value.name ?? 'file'), bytes: Buffer.from(value.base64, 'base64') } : value)
+    const file = await fileOf(input)
     res.statusCode = 200
     res.setHeader('content-type', file.type)
     res.setHeader('content-disposition', `attachment; filename="${file.name}"`)
@@ -118,7 +120,10 @@ async function download() {
   setBusy(true);
   setError('');
   try {
-    const response = await fetch(FILE_ROUTE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(values) });
+    // A file the user chose travels as base64, through the scaffold's own `sent`.
+    const packed = async value => Array.isArray(value) ? Promise.all(value.map(packed)) : value instanceof File ? sent(value) : value;
+    const input = Object.fromEntries(await Promise.all(Object.entries(values).map(async ([key, value]) => [key, await packed(value)])));
+    const response = await fetch(FILE_ROUTE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) });
     if (!response.ok) throw new Error((await response.json()).error ?? 'the app answered ' + response.status);
     const name = (response.headers.get('content-disposition') ?? '').match(/filename="([^"]+)"/)?.[1] ?? 'download';
     const url = URL.createObjectURL(await response.blob());
@@ -174,6 +179,7 @@ export function apply(ctx, config) {
 ```
 
 - `apps_scaffold` kind tool writes this part already for a connector that an app of the plan uses: `SERVICE` and the `ctx.provide` call. Put the real operations on it.
+- Set retry policy per operation. For a user-controlled retry, surface the first failure to the caller, including a 503 with no Retry-After. Give that read its own retry policy even when it shares a helper with the feed. Keep the failed row in place, and on a click repeat only that row. Exercise one failed read, a visible error, the click, the recovered row and a reload that does not repeat saved work. A feed or metadata read can use bounded automatic retries.
 - Provide the same functions the connector's tools call, never a second version of them: the app's example and the tool's example then prove one piece of code.
 - `ctx.provide` is cordis's own: the service is gone when the connector is turned off or uninstalled, and an app that asked for it with `ctx.inject` loses its tool with it. Call it once in `apply`, not inside `ctx.effect`.
 - Name the service in camelCase (`hnHiring`), and write that name in the app's `ctx.inject` (recipe *Calling a connector's service*). Nothing else declares it: no row and no field of package.json.
@@ -330,7 +336,10 @@ React.useEffect(() => {
 React.useEffect(() => {
   if (!touched.current.size) return;
   const later = setTimeout(() => {
-    fetch(KEPT_ROUTE, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(values) }).catch(() => {});
+    // A chosen file does not survive JSON: its control is left out, and opens empty.
+    const keeps = value => !(value instanceof File) && !(Array.isArray(value) && value.some(each => each instanceof File));
+    const plain = Object.fromEntries(Object.entries(values).filter(([, value]) => keeps(value)));
+    fetch(KEPT_ROUTE, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(plain) }).catch(() => {});
   }, 500);
   return () => clearTimeout(later);
 }, [values]);

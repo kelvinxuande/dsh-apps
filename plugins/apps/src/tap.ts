@@ -23,6 +23,8 @@ export type Received = Pick<Exchange, 'method' | 'url' | 'origin' | 'headers' | 
 
 export interface Replay {
   exchanges: readonly Exchange[]
+  /** A fixture snapshot only answers recorded calls, in the recorded quantities. */
+  strict?: boolean
   /** Answer this one of the recorded requests (its index) with a 429 and `Retry-After: 1` the first time it comes. */
   limit?: number
   /** What the replay saw, filled as it runs. */
@@ -55,7 +57,8 @@ const flat = (h: IncomingHttpHeaders): Record<string, string> => Object.fromEntr
 /** Headers that belong to one connection, or that change when the text does. */
 const HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'upgrade', 'proxy-connection'])
 const without = <T>(h: Record<string, T>, drop: ReadonlySet<string>) => Object.fromEntries(Object.entries(h).filter(([k]) => !drop.has(k.toLowerCase())))
-const isText = (type: unknown) => /json|text|xml|javascript|urlencoded/i.test(String(type ?? ''))
+/** An Office file's type has "xml" in its name, and the file is a zip. */
+const isText = (type: unknown) => !/officedocument|opendocument/i.test(String(type ?? '')) && /json|text|xml|javascript|urlencoded/i.test(String(type ?? ''))
 const pathOf = (url: string) => url.split('?')[0]!
 /** What lets a call in: a recorded answer is given again only to a request that carries the same. */
 const credentials = (h: Record<string, string>) => JSON.stringify(Object.entries(h).filter(([k]) => /auth|key|token|secret/i.test(k) && !/idempoten/i.test(k)).sort())
@@ -63,16 +66,23 @@ const credentials = (h: Record<string, string>) => JSON.stringify(Object.entries
 /** The recorded answers as a queue for each request: given in the order recorded, the last again when a request comes more often. */
 function answers(origin: string, replay: Replay) {
   const queues = new Map<string, Exchange[]>()
-  const put = (k: string, e: Exchange) => queues.set(k, [...(queues.get(k) ?? []), e])
-  const same = (e: SentRequest) => `= ${e.method} ${e.url}\n${e.body ?? ''}`
+  const put = (k: string, e: Exchange) => {
+    const queue = queues.get(k) ?? []
+    queue.push(e)
+    queues.set(k, queue)
+  }
+  const same = (e: SentRequest & { sha256?: string }) => `= ${e.method} ${e.url}\n${replay.strict ? e.sha256 : e.body ?? ''}`
   const like = (e: SentRequest) => `~ ${e.method} ${pathOf(e.url)}`
-  for (const e of replay.exchanges) if (e.origin === origin) { put(same(e), e); put(like(e), e) }
-  const take = (k: string) => { const q = queues.get(k); return q && q.length > 1 ? q.shift() : q?.[0] }
-  return (r: SentRequest): Exchange | 'refused' | undefined => {
+  for (const e of replay.exchanges) if (e.origin === origin) { put(same(e), e); if (!replay.strict) put(like(e), e) }
+  const take = (k: string) => { const q = queues.get(k); return q && (replay.strict || q.length > 1) ? q.shift() : q?.[0] }
+  return (r: SentRequest & { sha256?: string }): Exchange | 'refused' | undefined => {
     const exact = take(same(r))
-    const found = exact ?? take(like(r))
+    const found = exact ?? (replay.strict ? undefined : take(like(r)))
     if (!found) { replay.seen.unknown++; return undefined }
-    if (credentials(r.headers ?? {}) !== credentials(found.headers)) return 'refused'
+    if (credentials(r.headers ?? {}) !== credentials(found.headers)) {
+      if (replay.strict) replay.seen.unknown++
+      return 'refused'
+    }
     if (!exact) replay.seen.loose++
     return found
   }
@@ -99,7 +109,9 @@ export async function openTap(origin: string, o: { keep?: (e: Exchange) => void;
       const sent: SentRequest & { headers: Record<string, string>; body: string } = { method: req.method ?? 'GET', url: req.url ?? '/', headers: flat(req.headers), body: bytes.toString('utf8') }
       const reply = (status: number, headers: OutgoingHttpHeaders, body: Buffer) => {
         // An answer that names the stand-in's address (the next page's, a file's) keeps the bundle on the tap.
-        const out = isText(headers['content-type']) ? Buffer.from(swapped(body.toString('utf8'), [[origin, url]])) : body
+        // latin1 keeps every byte as it is, whatever the text's own encoding.
+        const plainText = isText(headers['content-type']) && /^(identity)?$/i.test(String(headers['content-encoding'] ?? ''))
+        const out = plainText ? Buffer.from(swapped(body.toString('latin1'), [[origin, url]]), 'latin1') : body
         res.writeHead(status, { ...swapped(without(headers as Record<string, never>, HOP), [[origin, url]]), 'content-length': out.length })
         res.end(req.method === 'HEAD' ? undefined : out)
       }
@@ -109,9 +121,12 @@ export async function openTap(origin: string, o: { keep?: (e: Exchange) => void;
           o.replay!.seen.limited = true
           return plain(429, { 'retry-after': '1' }, 'Too many requests. Retry after 1 second.')
         }
-        const found = recorded(sent)
+        const found = recorded(o.replay!.strict ? { ...sent, sha256: createHash('sha256').update(bytes).digest('hex') } : sent)
         if (found === 'refused') return plain(401, {}, 'The credential is missing or is not the one expected.')
-        return found ? reply(found.status, found.answerHeaders, found.answer) : plain(404, {}, 'Not found.')
+        if (!found) return plain(404, {}, 'Not found.')
+        // Observers of a replay need the order of the actual reads, including the click boundary.
+        o.keep?.({ ...found, ...sent, origin })
+        return reply(found.status, found.answerHeaders, found.answer)
       }
       const up = request({ host, port, method: sent.method, path: sent.url, headers: { ...without(req.headers as Record<string, string>, new Set(['connection', 'accept-encoding', 'transfer-encoding'])), ...(bytes.length || req.headers['content-length'] !== undefined ? { 'content-length': bytes.length } : {}), host: upstream.host } }, answer => {
         const keep = (body: Buffer) => o.keep?.({ ...sent, sha256: createHash('sha256').update(bytes).digest('hex'), origin, status: answer.statusCode ?? 0, answerHeaders: answer.headers, answer: body })
@@ -137,6 +152,7 @@ export async function openTap(origin: string, o: { keep?: (e: Exchange) => void;
   })
   server.on('connection', s => { sockets.add(s); s.on('close', () => sockets.delete(s)) })
   server.on('upgrade', (req, socket, head) => {
+    if (o.replay) { o.replay.seen.unknown++; socket.destroy(); return }
     const up = connect({ host, port }, () => {
       up.write(`${req.method} ${req.url} HTTP/1.1\r\n${req.rawHeaders.flatMap((h, i, all) => (i % 2 ? [] : [`${h}: ${all[i + 1]}`])).join('\r\n')}\r\n\r\n`)
       up.write(head)

@@ -436,6 +436,58 @@ test('a trial that dropped `with` alone does not open the gate', async () => {
   assert.match((await gate(r, cwd, install('./word-count'))).reason, /stopped checking the bundle .*hubspot in `with`/)
 })
 
+test('a settings screen proves its connector only, and the app needs its own example with the current connector', async () => {
+  const { cwd, dir } = await workspace()
+  const app = join(cwd, 'leads')
+  await mkdir(app)
+  await writeFile(join(app, 'package.json'), '{"name":"leads","dsh":{"client":{}}}')
+  const record = emptyRecord('s', 'apps')
+  record.plan = {
+    at: '', approved: true, next: 3,
+    bundles: [{ name: 'word-count', role: 'connector', build: true }, { name: 'leads', role: 'app', build: true }],
+    examples: [
+      { id: 'E1', owner: 'word-count', input: 'set a key', expect: 'Saved' },
+      { id: 'E2', owner: 'leads', input: 'retry', expect: 'Recovered' },
+    ],
+  }
+  const check = target => installGate({ tool: 'plugin_manager', args: install(target), cwd, record, fingerprint: bundleFingerprint, installed: async () => true })
+  const connector = { at: '1', dir, ok: true, folder: '', kind: 'app', fingerprint: await bundleFingerprint(dir), examples: ['E1', 'E2'] }
+  record.trials.push(connector)
+  assert.equal((await check(dir)).kind, 'allow')
+  const trial = { ...connector, dir: app, fingerprint: await bundleFingerprint(app), examples: [], with: [{ dir, fingerprint: connector.fingerprint }] }
+  record.trials.push(trial)
+  assert.match((await check(app)).reason, /E2/)
+  trial.examples = ['E2']
+  assert.equal((await check(app)).kind, 'allow')
+  await writeFile(join(dir, 'index.js'), 'export const v = 2')
+  assert.equal((await check(app)).kind, 'deny')
+})
+
+test('an app needs proof with both planned connectors, including a reused one', async () => {
+  const { shownExamples } = await import('../lib/plan.js')
+  const { cwd, dir } = await workspace()
+  const record = emptyRecord('s', 'apps')
+  record.plan = {
+    at: '1', next: 2, approved: true,
+    bundles: [
+      { name: 'word-count', role: 'app', build: true },
+      { name: 'calendar', role: 'connector', build: true },
+      { name: 'tasks', role: 'connector', build: false },
+    ],
+    examples: [{ id: 'E1', owner: 'word-count', input: 'open', expect: 'the week' }],
+  }
+  const fingerprint = async d => d === dir ? 'app' : 'source'
+  const check = () => installGate({ tool: 'plugin_manager', args: install(dir), cwd, record, fingerprint, installed: async () => true })
+  const trial = { dir, at: '2', ok: true, folder: '', kind: 'app', fingerprint: 'app', examples: ['E1'],
+    with: [{ dir: join(cwd, 'calendar'), fingerprint: 'source' }] }
+  record.trials.push(trial)
+  assert.match((await check()).reason, /tasks/)
+  assert.equal((await shownExamples(record.trials, fingerprint, record.plan)).size, 0)
+  trial.with.push({ dir: join(cwd, 'tasks'), fingerprint: 'source' })
+  assert.equal((await check()).kind, 'allow')
+  assert.equal((await shownExamples(record.trials, fingerprint, record.plan)).size, 1)
+})
+
 test('acceptance examples: a folder keeps the ones its trials were given, and an app needs every one of the plan shown', async () => {
   const { cwd, dir } = await workspace()
   const app = join(cwd, 'leads')

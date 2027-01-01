@@ -12,7 +12,7 @@
  */
 import type { RunRecord } from './runs.js'
 import { isTwin } from './continue.js'
-import { READERS, researchLeft } from './plan.js'
+import { READERS, researchLeft, THIN_PAGE, bodyWords } from './plan.js'
 
 export const STEPS = ['build', 'handover'] as const
 export type Step = typeof STEPS[number]
@@ -27,11 +27,17 @@ export function stepsDue(call: { name: string; arguments: unknown }, value: unkn
 }
 
 /** How much reading is left, said with the page that brings the end near, so that the limit is planned for and not met. */
-export function researchNote(call: { name: string; arguments: unknown }, record: Pick<RunRecord, 'tools' | 'turnEnds' | 'plan'>): string | undefined {
+export function researchNote(call: { name: string; arguments: unknown }, record: Pick<RunRecord, 'tools' | 'turnEnds' | 'plan'>, text?: string): string | undefined {
   if (!READERS.includes(call.name)) return undefined
   const left = researchLeft(record, String((call.arguments as { url?: unknown } | undefined)?.url ?? ''))
-  if (left === undefined || left > 3) return undefined
+  const measured = text === undefined ? undefined : bodyWords(text)
+  if (measured !== undefined && measured < THIN_PAGE) {
+    if (left === 0) return `[Apps Agent] This page supplied ${measured} body words of the ${THIN_PAGE} required. The allowance is spent. Ask for the official reference or a saved copy if the brief still lacks the operation or authentication.`
+    const next = call.name === 'apps_page' ? 'Use a related official reference or ask the user for a saved copy.' : 'Try apps_page for a rendered read or follow a related official reference.'
+    return `[Apps Agent] This page supplied ${measured} body words of the ${THIN_PAGE} required. ${next}${left === undefined ? '' : ` ${left} distinct pages left this turn.`}`
+  }
+  if (left === undefined || left > 5) return undefined
   return left > 0
-    ? `[Apps Agent] ${left} more page${left === 1 ? '' : 's'} can be read in this turn before a plan is recorded. Read only what the brief still lacks.`
+    ? `[Apps Agent] ${left} more page${left === 1 ? '' : 's'} can be read in this turn before a plan is recorded. Check which parts of the brief still lack sources: service operations, authentication, limits, callbacks or stand-in behaviour.`
     : '[Apps Agent] That was the last page this turn can read before a plan is recorded: another fetch is refused. Record the plan now with apps_plan. A part no page told begins "None found:" with what you will assume; if the service\'s operations or how a call is let in are still missing, ask the user for the reference page.'
 }

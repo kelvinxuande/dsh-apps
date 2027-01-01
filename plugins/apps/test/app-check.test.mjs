@@ -39,7 +39,7 @@ test('every app task\'s steps are ones an app trial takes, and its stand-in and 
     // text with a comma in it is silently cut short and the rest becomes a key of its own, which
     // leaves the step asserting less than it reads as asserting. Only the keys a step takes may appear.
     for (const step of s.steps) {
-      const stray = Object.keys(step).filter(k => !['action', 'path', 'selector', 'label', 'text', 'file', 'within', 'says'].includes(k))
+      const stray = Object.keys(step).filter(k => !['action', 'path', 'selector', 'row', 'label', 'text', 'file', 'within', 'says'].includes(k))
       assert.deepEqual(stray, [], `${t.id}: ${JSON.stringify(step)}`)
     }
     for (const step of s.steps) if (step.action === 'upload') for (const f of [step.file].flat()) assert.ok(existsSync(new URL(`../bench/stand-ins/${f}`, import.meta.url)), `${t.id}: ${f}`)
@@ -412,6 +412,25 @@ test('the Graph stand-in holds a build that claims a message was marked read to 
 
 // A summary is the model's own words, which no check can name, so the digest's summaries are held to
 // what the service was asked for instead: each post's comments once, the one refused post's twice.
+test('parallel siblings are one summary attempt, but repeating a failed read before the click is a retry', async t => {
+  const service = await hn.start({ expectSummaries: true })
+  t.after(() => service.close())
+  const { kids } = hn.items().find(x => x.id === hn.FAIL_STORY)
+  const read = id => fetch(service.url + '/item/' + id + '.json').then(r => r.status)
+  const click = () => service.beforeStep({ action: 'click', text: 'Retry summary' })
+  const early = () => service.problems().some(p => p.includes('before the user clicked'))
+  const first = await Promise.all(kids.map(read))
+  assert.equal(first.filter(status => status === 503).length, 1)
+  click()
+  await Promise.all(kids.map(read))
+  assert.equal(early(), false)
+  service.reset()
+  assert.equal(await read(kids[0]), 503)
+  assert.equal(await read(kids[0]), 200)
+  click()
+  assert.equal(early(), true)
+})
+
 test('the Hacker News stand-in refuses one post\'s summary input once, and holds a build to summarising each post once', async () => {
   const said = (s, what) => s.problems().filter(p => new RegExp(what).test(p))
   const all = hn.items()
@@ -499,6 +518,54 @@ test('the Calendar stand-in expands a recurring event only when asked, and dates
     assert.equal((await fetch(`${s.url}/calendar/v3/calendars/primary/events`, { method: 'POST', headers: { ...head, 'content-type': 'application/json' }, body: JSON.stringify({ summary: 'No end' }) })).status, 400)
     assert.equal((await fetch(`${s.url}/calendar/v3/calendars/primary/events`)).status, 401)
   } finally { await s.close() }
+})
+
+test('a multi-service failure reports both hosts and omits query values', async () => {
+  const app = await bundle('week', 'export const Config = { calendarBaseUrl: "", notionBaseUrl: "" }')
+  const screen = tasks.find(t => t.id === 'app-workweek-board').check.screen
+  const check = await checkScreen({ ...screen, bundles: 1 }, [app], {
+    descriptions: async () => [],
+    trial: async ({ settings, afterStep }) => {
+      await fetch(settings.calendarBaseUrl + '/unknown?query=private')
+      await fetch(settings.notionBaseUrl + '/unknown?query=private')
+      afterStep(screen.steps[0], 0)
+      return { ok: false, loaded: true, screenPassed: 0, screenTotal: screen.steps.length }
+    },
+  })
+  assert.equal(check.pass, false)
+  assert.equal(check.requestCount, 2)
+  assert.equal(check.stepRequests[0].requests, 2)
+  assert.equal(check.serviceFailures.length, 2)
+  assert.match(check.serviceRequests[0], /calendar/)
+  assert.match(check.serviceRequests[1], /notion/)
+  assert.ok(!JSON.stringify(check).includes('private'))
+})
+
+test('a refund before cancellation fails even when the final service log is identical', async () => {
+  const app = await bundle('refund', 'export const Config = { baseUrl: "", apiKey: "" }\n')
+  const screen = tasks.find(t => t.id === 'app-refund-desk').check.screen
+  const trial = at => async ({ settings, screen: steps, afterStep }) => {
+    for (const [i, step] of steps.entries()) {
+      if (i === at) {
+        const response = await fetch(settings.baseUrl + '/v1/refunds', {
+          method: 'POST', body: new URLSearchParams({ charge: 'ch_139', amount: '4475' }),
+          headers: { authorization: 'Bearer ' + settings.apiKey, 'idempotency-key': 'one' },
+        })
+        assert.equal(response.status, 200)
+      }
+      afterStep(step, i)
+    }
+    return { ok: true, loaded: true, screenPassed: 12, screenTotal: 12 }
+  }
+  const options = at => ({ trial: trial(at), descriptions: async () => [] })
+  const normal = await checkScreen(screen, [app], options(10))
+  assert.equal(normal.pass, true)
+  assert.deepEqual(normal.writeChecks.map(c => [c.attempted, c.completed]), [[0, 0], [0, 0], [0, 0], [1, 1]])
+  const early = await checkScreen(screen, [app], options(4))
+  assert.deepEqual(early.serviceRequests, normal.serviceRequests)
+  assert.equal(early.stepsPassed, 12)
+  assert.equal(early.pass, false)
+  assert.equal(early.writeChecks[1].ok, false)
 })
 
 test('a stand-in\'s settings go to the bundles that name them, and the check judges screen and service together', async () => {
@@ -765,7 +832,20 @@ test('a stand-in answers a read narrowed at the service, and its check asks for 
       assert.equal((await post({ body: { representation: 'storage', value: '<p>Release 4.2</p>' } })).status, 200)
       assert.match(s.problems().join('\n'), /does not read "Drafted by Release Notes"/)
       s.reset()
-      assert.equal((await post({ body: { representation: 'storage', value: `<p>${m.BODY}</p>` } })).status, 200)
+      const created = await post({ body: { representation: 'storage', value: `<p>${m.BODY}</p>` } })
+      assert.equal(created.status, 200)
+      const page = await created.json()
+      assert.match(page.id, /^\d+$/)
+      const url = `${s.url}/wiki/api/v2/pages/${page.id}`
+      const headers = { authorization: basic(m.EMAIL, m.TOKEN) }
+      const plain = await (await fetch(url, { headers })).json()
+      assert.deepEqual(plain.body, {})
+      const stored = await (await fetch(url + '?body-format=storage', { headers })).json()
+      assert.equal(stored.id, page.id)
+      assert.equal(stored.spaceId, m.SPACE_ID)
+      assert.equal(stored.title, 'Release 4.2')
+      assert.deepEqual(stored.body.storage, { representation: 'storage', value: `<p>${m.BODY}</p>` })
+      assert.equal(s.made.length, 1)
       assert.deepEqual(s.problems(), [])
       s.reset()
       // The spec takes the body under its representation's name as well (PageNestedBodyWrite).

@@ -17,6 +17,43 @@ export type Again = (replay: Replay) => Promise<Pick<TrialResult, 'ok' | 'loaded
 /** A recording to answer a run from, with nothing seen of that run yet. */
 export const replayOf = (exchanges: readonly Exchange[], limit?: number): Replay => ({ exchanges, ...(limit === undefined ? {} : { limit }), seen: { limited: false, loose: 0, unknown: 0 } })
 
+/** A missing resource can recover on the user's click too. Exercise a temporary service failure
+ * on that same input so an automatic 5xx retry cannot conceal the failure from the screen.
+ */
+export function retryVariant(exchanges: readonly Exchange[], failures: readonly Exchange[]) {
+  const failed = failures.find(e => e.method === 'GET' && [404, 500, 502, 503, 504].includes(e.status) && !e.answerHeaders['retry-after'] && exchanges.includes(e))
+  if (!failed) return undefined
+  const to = failed.status === 503 ? 500 : 503
+  const replay = replayOf(exchanges.map(e => e === failed ? { ...e, status: to } : e))
+  return {
+    replay, from: failed.status, to, phase: 'retry-variant',
+    message: `The user-controlled retry failed when the same read returned HTTP ${to} instead of ${failed.status}. Surface the first failed read to the screen and wait for a click before retrying that item.`,
+    hint: `The retry replay changed HTTP ${failed.status} to ${to} on the failed read. Check the connector's retry policy for that operation.`,
+  }
+}
+
+/** The same single-cell Sheets update can be reported as a cell or an explicit range. */
+export function sheetWriteVariant(exchanges: readonly Exchange[]) {
+  for (const e of exchanges) {
+    if (e.method !== 'PUT' || e.status !== 200 || !/\/v4\/spreadsheets\/[^/]+\/values\/[^/]+$/.test(e.url.split('?')[0]!)) continue
+    let body
+    try { body = JSON.parse(e.answer.toString('utf8')) } catch { continue }
+    if (body?.updatedCells !== 1 || body.updatedRows !== 1 || body.updatedColumns !== 1 || typeof body.updatedRange !== 'string') continue
+    const cell = /^(.*!)?([A-Z]+[1-9]\d*)(?::\2)?$/.exec(body.updatedRange)
+    if (!cell) continue
+    const single = (cell[1] ?? '') + cell[2]
+    const updatedRange = body.updatedRange === single ? `${single}:${cell[2]}` : single
+    const answer = Buffer.from(JSON.stringify({ ...body, updatedRange }))
+    const replay = replayOf(exchanges.map(entry => entry === e ? { ...entry, answer } : entry))
+    return {
+      replay, phase: 'sheet-range',
+      message: 'The same Google Sheets write failed when updatedRange used the equivalent single-cell range. Accept both A1 and A1:A1 for the intended sheet and cell, and still check the spreadsheet ID and update counts.',
+      hint: 'Check the confirmation of the write. The replay changed only the spelling of the single-cell range.',
+    }
+  }
+  return undefined
+}
+
 /** A sign-in is not a read of the service: what it refuses is told apart by its own rules. */
 const SIGN_IN = /oauth|\btoken\b|\/connect\/|sign-?in|log-?in/i
 
@@ -66,7 +103,7 @@ export const repeatsFromRecording = (exchanges: readonly Exchange[]): boolean =>
 export const NOT_WAITED = (r: LimitRun): string => `the trial passed, and then failed when the host ran it again with one difference: \`${r.request}\` was refused once with status 429 and \`Retry-After: 1\`${r.why ? ` (it said: ${r.why})` : ''}. A service paces its callers that way when nothing is wrong. Wait the seconds \`Retry-After\` names and send the same request again, a few times at most, for every call the bundle makes: put it in the one function that calls the service. The stand-in needs no change for this`
 
 /** Whether a copy failed on what the trial checks, not by failing to load or to run. */
-const caught = (r: Awaited<ReturnType<Again>>, replay: Replay): boolean =>
+export const caught = (r: Awaited<ReturnType<Again>>, replay: Replay): boolean =>
   !r.ok && r.loaded && !r.rateLimited && replay.seen.unknown === 0
   && (r.expectToolCalled === false || r.expectTextFound === false || Boolean(r.screen?.some(s => !s.ok)))
 

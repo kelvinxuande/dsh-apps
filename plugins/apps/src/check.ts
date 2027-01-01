@@ -11,7 +11,7 @@ import { parse } from 'yaml'
 import { dshRange, findPackageManager, satisfies, toolEnv } from './runtime.js'
 import { flatIcon, iconProblems, iconWith } from './icon.js'
 import { isIntegrationPackage } from './integrations.js'
-import { requiredLists as findRequiredLists, localAddressesInPatch, runsToolsDirectly, RUNS_TOOLS_DIRECTLY, sendsUnlabelledJson, UNLABELLED_JSON, unawaitedAsync, UNAWAITED_ASYNC, isScreenSource, screenFindings, SCREEN_WARNINGS, SCREEN_FIXES, type ScreenFinding } from './lint.js'
+import { requiredLists as findRequiredLists, withoutComments, localAddressesInPatch, runsToolsDirectly, RUNS_TOOLS_DIRECTLY, sendsUnlabelledJson, UNLABELLED_JSON, unawaitedAsync, UNAWAITED_ASYNC, isScreenSource, screenFindings, SCREEN_WARNINGS, SCREEN_FIXES, type ScreenFinding } from './lint.js'
 
 export interface Check {
   name: string
@@ -68,12 +68,13 @@ async function sourceFiles(dir: string, limit = 400): Promise<string[]> {
  * With `settle`, the command is expected to exit soon after its output matches `settle.when`:
  * if it is still running `settle.graceMs` later it is stopped and `lingered` is true.
  */
-export function run(command: string, args: string[], options: { cwd: string; timeoutMs: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal; settle?: { when: RegExp; graceMs: number } }): Promise<{ code: number | null; output: string; timedOut: boolean; lingered: boolean }> {
+export function run(command: string, args: string[], options: { cwd: string; timeoutMs: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal; settle?: { when: RegExp; graceMs: number } }): Promise<{ code: number | null; output: string; timedOut: boolean; lingered: boolean; finalAt?: number; exitAt?: number }> {
   return new Promise(resolvePromise => {
     const child = spawn(command, args, { cwd: options.cwd, env: options.env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'] })
     let output = ''
     let timedOut = false
     let lingered = false
+    let finalAt: number | undefined
     let grace: NodeJS.Timeout | undefined
     let tail = ''
     const take = (b: Buffer) => { if (output.length < 200_000) output += b.toString() }
@@ -82,21 +83,25 @@ export function run(command: string, args: string[], options: { cwd: string; tim
     const watch = (b: Buffer) => {
       if (!options.settle || grace) return
       tail = (tail + b.toString()).slice(-4_000)
-      if (options.settle.when.test(tail)) grace = setTimeout(() => { lingered = true; kill(); setTimeout(() => { if (child.exitCode === null) child.kill('SIGKILL') }, 2_000).unref() }, options.settle.graceMs)
+      if (!options.settle.when.test(tail)) return
+      finalAt = Date.now()
+      grace = setTimeout(() => { lingered = true; kill(); setTimeout(() => { if (child.exitCode === null) child.kill('SIGKILL') }, 2_000).unref() }, options.settle.graceMs)
     }
     child.stdout.on('data', b => { take(b); watch(b) })
     child.stderr.on('data', take)
     const timer = setTimeout(() => { timedOut = true; kill() }, options.timeoutMs)
     options.signal?.addEventListener('abort', kill, { once: true })
     child.on('error', error => { output += String(error); })
-    child.on('close', code => { clearTimeout(timer); clearTimeout(grace); options.signal?.removeEventListener('abort', kill); resolvePromise({ code, output, timedOut, lingered }) })
+    child.on('close', code => { clearTimeout(timer); clearTimeout(grace); options.signal?.removeEventListener('abort', kill); resolvePromise({ code, output, timedOut, lingered, ...(finalAt ? { finalAt, exitAt: Date.now() } : {}) }) })
   })
 }
+
+const TEST_FILE = /(^|\/)(test|tests|__tests__)\//
 
 /** Bare `@deepseek-ai/*` (and other bare) imports in a JS file. */
 export function bareImports(source: string): string[] {
   const found = new Set<string>()
-  for (const m of source.matchAll(/(?:import\s[^'"]*?from\s*|import\s*\(\s*|export\s[^'"]*?from\s*|require\s*\(\s*)['"]([^'"./][^'"]*)['"]/g)) {
+  for (const m of withoutComments(source).matchAll(/(?:import\s[^'"]*?from\s*|import\s*\(\s*|export\s[^'"]*?from\s*|require\s*\(\s*)['"]([^'"./][^'"]*)['"]/g)) {
     const spec = m[1]!
     if (spec.startsWith('node:')) continue
     const parts = spec.split('/')
@@ -106,7 +111,8 @@ export function bareImports(source: string): string[] {
 }
 
 /** Whether a source file reads the process's working directory (process.cwd() or cwd from node:process). */
-export function usesProcessCwd(source: string): boolean {
+export function usesProcessCwd(text: string): boolean {
+  const source = withoutComments(text)
   if (/\bprocess\.cwd\s*\(/.test(source)) return true
   const named = source.match(/import\s*\{([^}]*)\}\s*from\s*['"](?:node:)?process['"]/)
   if (!named) return false
@@ -245,7 +251,8 @@ export async function checkBundle(dirInput: string, options: CheckOptions = {}):
   // tool descriptions in source that still read as the template
   const files = await sourceFiles(dir)
   const text = new Map(await Promise.all(files.map(async f => [f, await readFile(f, 'utf8')] as const)))
-  if ([...text.values()].some(s => TEMPLATE_COPY.test(s))) add('template text replaced', false, 'a source file still holds the template example text', 'replace the example tool (name, description, parameters, execute) with the real one')
+  // A test may call any address it likes: what ships is what must not read as the template.
+  if ([...text].some(([f, s]) => !TEST_FILE.test(relative(dir, f)) && TEMPLATE_COPY.test(s))) add('template text replaced', false, 'a source file still holds the template example text', 'replace the example tool (name, description, parameters, execute) with the real one')
 
   // JS syntax and imports
   const syntaxErrors: string[] = []
@@ -285,7 +292,7 @@ export async function checkBundle(dirInput: string, options: CheckOptions = {}):
   const screen = new Map<ScreenFinding['rule'], string[]>()
   for (const file of files) {
     const rel = relative(dir, file)
-    if (/(^|\/)(test|tests|__tests__)\//.test(rel)) continue
+    if (TEST_FILE.test(rel)) continue
     const source = text.get(file)!
     if (usesProcessCwd(source)) cwdUsers.push(rel)
     if (/defineTool\s*\(/.test(source)) for (const r of findRequiredLists(source)) requiredLists.push(`${rel} line ${r.line}${r.names.length ? ` (${r.names.join(', ')})` : ''}`)

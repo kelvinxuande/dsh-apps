@@ -109,6 +109,17 @@ test('a trial of an app on the Apps page first does what a user does to reach it
   assert.equal(describeStep({ action: 'click', text: 'Count' }), 'click "Count"', 'a step without `says` reads from its text')
 })
 
+test('a row click selects its own control and refuses missing or ambiguous identifiers', { skip: !findChrome() }, async () => {
+  const site = await serve(`<table><tr><td>cus_1390</td><td><button onclick="out.textContent='wrong'">Refund</button></td></tr>
+    <tr><td>cus_139</td><td><button onclick="out.textContent='right'">Refund</button></td></tr></table><p id="out"></p>`)
+  try {
+    const run = row => driveScreen({ chrome: findChrome(), url: site.url, stepMs: 800,
+      steps: [{ action: 'click', text: 'Refund', row }, { action: 'expect', text: 'right' }] })
+    assert.equal((await run('cus_139')).ok, true)
+    for (const row of ['cus_13', 'cus_']) assert.match((await run(row)).steps[0].detail, /expected one visible/)
+  } finally { await site.close() }
+})
+
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47])
 const page = body => `<!doctype html><html><head><style>${body}</style></head><body><input id="words"><button onclick="out.textContent = words.value.split(' ').length + ' words'">Count</button><p id="out"></p></body></html>`
 const serve = async html => {

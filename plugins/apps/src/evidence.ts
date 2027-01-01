@@ -18,6 +18,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
+import { hasApproval } from './approval-check.js'
 import { appsHome } from './runtime.js'
 import { readRecord, runsRoot, writeJson, type KillCount, type RunRecord, type TrialEntry } from './runs.js'
 
@@ -50,8 +51,11 @@ const ranTask = (t: Pick<TrialEntry, 'kind' | 'toolsReturned'>) => t.kind === 't
  *   given acceptance examples belongs to those examples: a trial given other examples, and none of
  *   those, is not held to it (the chat example of an app is not shown by the tool its form calls).
  * - A verifier run asks what the plan asks, with a tool and expected values for every example: it drops nothing.
+ *
+ * `forExamples`: whether `t` counts for the examples it shows, not for the install. The host writes an
+ * evaluator's journeys, which cannot ask for a mode's tools, so there they are not held to them.
  */
-export function droppedChecks(t: TrialEntry, trials: readonly TrialEntry[]): string[] {
+export function droppedChecks(t: TrialEntry, trials: readonly TrialEntry[], forExamples = false): string[] {
   if (t.verifier) return []
   const mine = new Set(t.examples ?? [])
   // Whether what trial `a` asked of the answer binds `t`: not when both name examples and share none.
@@ -63,7 +67,7 @@ export function droppedChecks(t: TrialEntry, trials: readonly TrialEntry[]): str
   const textAsked = trials.some(x => x.expectText && binds(x))
   return [
     ...[...withAsked].filter(d => !(t.with ?? []).some(w => resolve(w.dir) === d)).map(d => `the bundle ${d} in \`with\``),
-    ...(opensMode(t) ? [
+    ...(opensMode(t) && !(forExamples && (t.evaluator || t.journey)) ? [
       ...[...require].filter(x => !(t.requireTools ?? []).includes(x)).map(x => `required tool ${x}`),
       ...[...forbid].filter(x => !(t.forbidTools ?? []).includes(x)).map(x => `forbidden tool ${x}`),
     ] : []),
@@ -87,8 +91,8 @@ export function trialKey(args: object, kind: string, withBundles: TrialEntry['wi
 
 /** The lines of a failed trial that say a check of the behaviour failed. */
 const ASSERTION = /expected text in (?:the tool's result(?: or the answer)?|the answer): NO|returned a result: NO|^expected error from \S+: NO|^✗ screen:|required tools NOT offered|forbidden tools offered|✗ service/m
-/** A failure that says nothing about the behaviour. */
-const NOT_THE_BEHAVIOUR = /plugin loaded: NO|apps_check fails|did not finish|rate limit|could not run|not trialled/i
+/** A failure that says nothing about the behaviour, in the host's own lines: a screen step or an answer may hold any of these words. */
+const NOT_THE_BEHAVIOUR = /^(?:plugin loaded: NO|apps_check fails|trial could not run|not trialled)|^(?:problem|provider error|shutdown): (?!the screen failed at).*(?:did not finish|rate limit|could not run|not trialled)|^whose fault: .*rate limit ended/im
 
 /** Why a failed trial of a broken twin does not count against a passing trial, or undefined when it does. */
 export function twinProblem(_record: Pick<RunRecord, 'tools'>, pass: TrialEntry, twin: TrialEntry): string | undefined {
@@ -114,6 +118,8 @@ export async function verifyEvidence(proof: Proof, runs = runsRoot()): Promise<s
   if (!pass) return `the record of ${proof.session} has no trial ${proof.trial}`
   if (!pass.ok) return `trial ${proof.trial} of ${proof.session} did not pass`
   if (pass.fingerprint !== proof.fingerprint) return `trial ${proof.trial} of ${proof.session} was of another fingerprint (${pass.fingerprint ?? 'none'})`
+  const protectedApp = record.plan?.bundles?.find(b => b.name === basename(pass.dir) && b.protectedWrites?.length)
+  if (protectedApp && !hasApproval(protectedApp, pass)) return 'the trial lacks current host authorization checks for its protected writes'
   if (proof.against === 'real' && provenAgainst(record, proof.fingerprint) !== 'real') return `its entry says it was proven against the real service, and the record of ${proof.session} shows no passing trial of this fingerprint that called it`
   if (proof.hostCopy) return pass.copies?.caught ? undefined : `its evidence says the host's broken copy failed trial ${proof.trial}, and the record of ${proof.session} shows no such copy`
   if (!proof.twin) return 'its evidence names no broken twin'

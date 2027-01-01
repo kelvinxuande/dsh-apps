@@ -25,6 +25,9 @@ import { flatIcon, glyphMarkup, glyphNames, namedIcon, nearestGlyphs, placeholde
 import { mkdir, readFile, readdir, writeFile, stat, copyFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { modeId, modePatch, modeRows, type ModeRows } from './mode-scaffold.js'
+import { refundScreen } from './scaffold-refund.js'
+import { writeProblem } from './approval.js'
+import type { ProtectedWrite } from './runs.js'
 import { screenDetail, screenSource } from './scaffold-screen.js'
 import type { Entry } from './preset.js'
 import type { ScreenContract } from './runs.js'
@@ -74,6 +77,7 @@ export interface ScaffoldOptions {
    * first app trial finds the screen the contract check expects (scaffold-screen.ts).
    */
   screen?: ScreenContract
+  protectedWrites?: ProtectedWrite[]
   /** The running dsh's @deepseek-ai/schemastery version, pinned for settings. */
   schemasteryVersion?: string
   /** kind mode: Creator's plugin rows to start from (live registry, else the bundled copy). */
@@ -636,7 +640,7 @@ export async function handle(req, res) {
   try {
     if (req.method !== 'POST') return reply(405, { error: 'use POST' })
     ${requestBody("1_000_000", "return reply(413, { error: 'the request is too large' })", '    ')}
-    reply(200, countWords(JSON.parse(body || '{}').text))
+    reply(200, await countWords(JSON.parse(body || '{}').text))
   } catch (error) {
     reply(400, { error: String(error?.message ?? error) })
   }
@@ -766,13 +770,22 @@ test('the route gives the screen the same answer as the tool, and a reason when 
  */
 function contractAppFiles(o: ScaffoldOptions & { screen: ScreenContract }): Record<string, string> {
   const named = { name: o.name, title: o.title, description: o.description, id: rowId(o.name), tool: `${snake(o.name)}_run`, screen: o.screen, ...appScreen(o) }
-  const source = screenSource(named)
+  const protectedApp = Boolean(o.protectedWrites?.length)
+  const source = protectedApp ? refundScreen(named) : screenSource(named)
+  const files = appFiles(o)
+  if (protectedApp) {
+    const pkg = JSON.parse(files['package.json']!)
+    pkg.dependencies['@deepseek-ai/schemastery'] = o.schemasteryVersion ?? '3.19.0'
+    pkg.dependencies['@deepseek-ai/dsh-storage-domain'] = o.dshVersion
+    pkg.dependencies.zod = '4.6.6'
+    files['package.json'] = json(pkg)
+  }
   return {
-    ...appFiles(o),
+    ...files,
     'index.js': source.index,
     'client.js': source.client,
     'test/plugin.test.mjs': source.test,
-    'docs/DETAIL.md': screenDetail(named),
+    'docs/DETAIL.md': protectedApp ? '# Stripe refunds\n\nConfigure apiKey and baseUrl in the profile. The host asks for approval for each preview. Keep index.js intact. Use an isolated stand-in for trials.\n' : screenDetail(named),
   }
 }
 
@@ -833,7 +846,7 @@ export async function handle(req, res) {
     for await (const chunk of req) { const part = Buffer.from(chunk); size += part.length; if (size > MAX_BYTES) return reply(413, { error: \`the file is larger than \${MAX_BYTES / 1_000_000} MB\` }); chunks.push(part) }
     let fileName = ''
     try { fileName = decodeURIComponent(String(req.headers?.['x-file-name'] ?? '')) } catch { /* a name that does not decode is left out */ }
-    reply(200, countLines(Buffer.concat(chunks), basename(fileName)))
+    reply(200, await countLines(Buffer.concat(chunks), basename(fileName)))
   } catch (error) {
     reply(400, { error: String(error?.message ?? error) })
   }
@@ -997,6 +1010,9 @@ function modeFiles(o: ScaffoldOptions): { files: Record<string, string>; mode: M
 
 export async function scaffold(o: ScaffoldOptions): Promise<ScaffoldResult> {
   if (!KINDS.includes(o.kind)) throw new Error(`kind must be one of ${KINDS.join(', ')}`)
+  const invalid = writeProblem(o.protectedWrites)
+  if (invalid) throw new Error(invalid)
+  if (o.protectedWrites?.length && (o.kind !== 'app' || !o.screen)) throw new Error('Protected writes need an app with a screen')
   if (o.settings && o.kind !== 'tool') throw new Error('settings is only for kind tool')
   if (o.credential && o.kind !== 'tool') throw new Error('credential is only for kind tool')
   if (o.service && o.kind !== 'tool') throw new Error('service is only for kind tool')

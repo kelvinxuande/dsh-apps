@@ -19,6 +19,8 @@ export interface ScreenStep {
   /** open: a path in the app (`/`, `/settings`). */
   path?: string
   selector?: string
+  /** click, expect: identify a repeated control or result by visible text in its row. */
+  row?: string
   /** type, click: the field's label, placeholder or aria-label. */
   label?: string
   /** click: the visible text of what to click. type: the text the field is left holding, in place of what it held. expect: text that must be shown (in `selector` when given, else anywhere on the page). */
@@ -120,7 +122,7 @@ export const filesOf = (s: ScreenStep): string[] => (s.file === undefined ? [] :
 
 export const describeStep = (s: ScreenStep) => s.says ? s.says : s.action === 'open' ? `open ${s.path ?? '/'}`
   : s.action === 'type' ? (s.text ? `type "${s.text.slice(0, 60)}" into ` : 'clear ') + (s.selector ?? `the field "${s.label ?? ''}"`)
-  : s.action === 'click' ? `click ${s.selector ?? `"${s.text ?? s.label ?? ''}"`}`
+  : s.action === 'click' ? `click ${s.selector ?? `"${s.text ?? s.label ?? ''}"`}${s.row ? ` in the row "${s.row}"` : ''}`
   : s.action === 'upload' ? `upload ${filesOf(s).map(f => basename(f)).join(', ')} to ${s.selector ?? (s.label ? `the file field "${s.label}"` : 'the file field')}`
   : `expect "${(s.text ?? '').slice(0, 80)}"${s.selector ? ` in ${s.selector}` : ''}${s.within ? ` within ${s.within} s` : ''}`
 
@@ -139,6 +141,7 @@ export function stepsProblem(steps: readonly ScreenStep[] | undefined, opts: { o
     if (s.action === 'upload' && (!filesOf(s).length || filesOf(s).some(f => !f?.trim()) || (!s.label && !s.selector))) return 'an "upload" step needs `file` (the path of the file to choose, or a list of paths for a field that takes several: small samples kept with the bundle\'s tests) and `label` or `selector` (the file field: dsh\'s own page has one too, so it must be named)'
     if (s.within !== undefined && (s.action !== 'expect' || !(s.within > 0 && s.within <= MAX_WITHIN))) return `\`within\` is for an "expect" step: the seconds its text may take to show, up to ${MAX_WITHIN}`
     if (s.action === 'type' && ((!s.selector && !s.label) || typeof s.text !== 'string')) return 'a "type" step needs `selector` or `label` (the field), and `text` (what to type)'
+    if (s.row !== undefined && (!['click', 'expect'].includes(s.action) || !s.row.trim() || !s.text?.trim() || s.selector || s.label)) return 'a row needs a click or expect with visible text and a nonempty row identifier'
     if (s.action === 'click' && !s.selector && !s.text && !s.label) return 'a "click" step needs `selector`, or `text` (the visible text of what to click)'
     if (s.action === 'expect' && !s.text?.trim()) return 'an "expect" step needs `text`: what the screen must show'
   }
@@ -160,7 +163,7 @@ const SHOWN = `el => { const r = el.getBoundingClientRect(); return r.width > 0 
 const CONTROLS = `'button, a, [role=button], [role=tab], [role=menuitem], input[type=submit], input[type=button], summary, label'`
 
 // Runs in the page. Finds one visible element: by CSS selector, a field by its label, or a control by its text.
-const FIND = `(sel, label, text) => {
+const FIND = `(sel, label, text, row) => {
   const shown = ${SHOWN}
   if (sel) return [...document.querySelectorAll(sel)].find(shown) ?? null
   const norm = v => String(v ?? '').trim().toLowerCase()
@@ -168,6 +171,21 @@ const FIND = `(sel, label, text) => {
   // An open dialog is all a user can reach: what it holds comes before the page behind it (an app opened from its tile is
   // one, and its button may carry the words of the tile it was opened from).
   const dialog = [...document.querySelectorAll('[aria-modal=true]')].filter(shown).at(-1)
+  if (row) {
+    const root = dialog ?? document.body
+    const controls = [...root.querySelectorAll(${CONTROLS})].filter(shown)
+      .filter(el => norm(el.getAttribute('aria-label') ?? el.textContent ?? el.value) === norm(text))
+    // Use the smallest visible group containing the identifier and just this matching control.
+    const matches = controls.filter(el => {
+      for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+        if (controls.some(other => other !== el && parent.contains(other))) return false
+        if ((${timesShown})(parent.innerText ?? '', row) === 1) return true
+        if (parent === root) break
+      }
+      return false
+    })
+    return matches.length === 1 ? matches[0] : null
+  }
   const within = root => {
     if (label) {
       const fields = [...root.querySelectorAll('input, textarea, select, [contenteditable=""], [contenteditable=true], [role=textbox]')].filter(shown)
@@ -227,19 +245,30 @@ const SETTLE_MS = 5_000
 // Runs in the page after a step acted: resolves once no request is out and nothing on the page has changed for a
 // moment, or when the wait is up. A person sees the answer to a click before the next one; steps a few milliseconds
 // apart would type into a field the page is about to empty, or press a button that is still greyed out.
+/** What counts as a row of a list or a table. */
+const ROWS = 'tr, [role=row], li, article, [role=listitem]'
+
+/** In the page: the rows that hold an identifier once, among some elements with their texts. A row inside another is the one meant. */
+const ROW_OF = `(pairs, row) => {
+  const times = ${timesShown.toString()}
+  const held = pairs.filter(([el, t]) => el.matches(${JSON.stringify(ROWS)}) && times(t, row) === 1).map(([el]) => el)
+  return held.filter(el => !held.some(other => other !== el && el.contains(other)))
+}`
+
 /**
  * What the page shows, kept just before a user acts, so that an "expect" after it can tell what the
  * act changed: each shown element and the text it shows. Kept in the page, which a later step reads.
  */
-const SNAPSHOT = `(() => { window.__appsBefore = [...document.body.querySelectorAll('*')].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && el.checkVisibility?.() !== false).map(el => [el, el.innerText ?? '', ![...el.children].some(c => (c.innerText ?? '').trim())]); return true })()`
+const SNAPSHOT = `(() => { window.__appsBefore = [...document.body.querySelectorAll('*')].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && el.checkVisibility?.() !== false).map(el => [el, el.innerText ?? '', ![...el.children].some(c => (c.innerText ?? '').trim()), el.closest(${JSON.stringify(ROWS)})]); return true })()`
 
 /**
  * Whether the act before an "expect" changed what shows its text: the smallest elements that hold the
  * text, read as the words each holds, include words more often now than before the act. So a row
  * that went from "Not refunded" to "Refunded" shows "Refunded" anew, though the page holds the word
  * as often as it did; and a page drawn again from scratch, with the same words, shows nothing new.
+ * With `row`, only what that row shows is compared, with what it showed before.
  */
-const CHANGED = `(want) => {
+const CHANGED = `(want, row) => {
   const times = ${timesShown.toString()}
   const shown = () => [...document.body.querySelectorAll('*')].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && el.checkVisibility?.() !== false).map(el => [el, el.innerText ?? ''])
   const smallest = pairs => { const holding = pairs.filter(([, t]) => times(t, want) > 0); return holding.filter(([el]) => !holding.some(([other]) => other !== el && el.contains(other))).map(([, t]) => t.trim().toLowerCase().replace(/\\s+/g, ' ')) }
@@ -247,8 +276,15 @@ const CHANGED = `(want) => {
   // The panel an app opens in is new with the act that opened it, and so is all it shows, whatever the page behind it shows too.
   const old = new Set((window.__appsBefore ?? []).map(([el]) => el))
   if ([...document.querySelectorAll('.appspage-body')].some(el => !old.has(el) && times(el.innerText ?? '', want) > 0)) return true
-  const was = count(smallest(window.__appsBefore ?? []))
-  for (const [t, n] of count(smallest(shown()))) if (n > (was.get(t) ?? 0)) return true
+  let before = window.__appsBefore ?? [], now = shown()
+  if (row) {
+    const rowOf = ${ROW_OF}
+    const were = rowOf(before, row), are = rowOf(now, row)
+    before = before.filter(([el, , , within]) => were.some(r => r.contains(el) || (within && r.contains(within))))
+    now = now.filter(([el]) => are.some(r => r.contains(el)))
+  }
+  const was = count(smallest(before))
+  for (const [t, n] of count(smallest(now))) if (n > (was.get(t) ?? 0)) return true
   return false
 }`
 
@@ -349,6 +385,11 @@ type DriveOptions = {
   /** The controls the plan names, checked on the screen once `after` steps have been taken (the steps that open the app). */
   contract?: { controls: readonly { label: string; kind: string; options?: string[] }[]; after: number }
   signal?: AbortSignal
+  onBrowserReady?: (ms: number) => void
+  beforeStep?: (step: ScreenStep) => void
+  /** An observed fixture mismatch can end an expectation before its timeout. */
+  expectIssue?: (step: ScreenStep) => string | undefined
+  afterStep?: (step: ScreenStep, index: number) => void
 }
 
 /**
@@ -365,6 +406,7 @@ export async function driveScreen(options: DriveOptions): Promise<ScreenResult> 
 }
 
 async function drive(options: DriveOptions, flags: readonly string[]): Promise<ScreenResult> {
+  const started = Date.now()
   const stepMs = options.stepMs ?? 10_000
   const data = await mkdtemp(join(tmpdir(), 'apps-screen-'))
   const child = spawn(options.chrome, ['--headless=new', ...flags, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--password-store=basic', '--disable-background-networking', '--disable-component-update', '--disable-sync', `--user-data-dir=${data}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], env: { PATH: process.env.PATH, HOME: data } })
@@ -412,12 +454,12 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
     await page('Page.addScriptToEvaluateOnNewDocument', { source: WATCH })
     await page('Emulation.setDeviceMetricsOverride', { width: 1280, height: 850, deviceScaleFactor: 1, mobile: false })
     const evaluate = async (expression: string) => (await page('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }) as { result: { value: unknown } }).result.value
-    const until = async <T>(expression: string, ms: number): Promise<T | undefined> => {
+    const until = async <T>(expression: string, ms: number, stop?: () => boolean): Promise<T | undefined> => {
       const end = Date.now() + ms
       for (;;) {
         const v = await evaluate(expression).catch(() => undefined)
         if (v) return v as T
-        if (Date.now() > end) return undefined
+        if (stop?.() || Date.now() > end) return undefined
         await new Promise(r => setTimeout(r, 200))
       }
     }
@@ -425,7 +467,8 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
     const open = async (url: string) => {
       await page('Page.navigate', { url })
       await until('document.readyState === "complete" && !!document.body', stepMs)
-      if (await until(`!!${NOTICE}`, 4_000)) await dismiss()
+      // Late notices are also checked before each action. Avoid a fixed wait on every page without one.
+      if (await until(`!!${NOTICE}`, 350)) await dismiss()
     }
     // dsh covers a fresh profile's page with its preview notice; a user dismisses it once. It can
     // appear after the page is up, so it is looked for before every step, not only on opening.
@@ -433,12 +476,13 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
     // those words is the app's, and only a step presses it.
     const NOTICE = `[...document.querySelectorAll('[role=dialog] button, dialog button')].find(b => !b.closest('.appspage-dialog') && /^(continue|got it|ok)$/i.test(b.textContent.trim()))`
     const dismiss = async () => { if (await evaluate(`!!${NOTICE}`).catch(() => false)) { await evaluate(`${NOTICE}.click()`).catch(() => undefined); await new Promise(r => setTimeout(r, 800)) } }
+    options.onBrowserReady?.(Date.now() - started)
     await open(options.url)
     // dsh shows this in place of the app when a client plugin fails to load; no step can pass then.
     const failed = String(await evaluate(`/failed to load plugins/i.test(document.body.innerText) ? document.body.innerText.slice(0, 1200) : ''`).catch(() => '') ?? '')
     if (failed) return { ok: false, ...credit(), steps: done, pageErrors: pageErrors.slice(0, 10), loadFailure: failed.split('\n').map(l => l.trim()).filter(Boolean).filter(l => !/^harness$/i.test(l)).join('\n') }
     // Runs `body` (a function of the element, as source) on the element a step names; null when there is none.
-    const onElement = (s: ScreenStep, body: string) => `(() => { const el = (${FIND})(${JSON.stringify(s.selector ?? null)}, ${JSON.stringify(s.label ?? null)}, ${JSON.stringify(s.text ?? '')}); return el ? (${body})(el) : null })()`
+    const onElement = (s: ScreenStep, body: string) => `(() => { const el = (${FIND})(${JSON.stringify(s.selector ?? null)}, ${JSON.stringify(s.label ?? null)}, ${JSON.stringify(s.text ?? '')}, ${JSON.stringify(s.row)}); return el ? (${body})(el) : null })()`
     const centre = (s: ScreenStep) => until<{ x: number; y: number }>(onElement(s, `el => { el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }`), stepMs)
     const click = async (at: { x: number; y: number }) => { for (const type of ['mousePressed', 'mouseReleased']) await page('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 }) }
     // Whether the page was kept (SNAPSHOT) before the last thing the user did, and whether an "expect"
@@ -485,6 +529,7 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
     if (contract && contract.after <= 0) await startContract()
     for (const [i, s] of options.steps.entries()) {
       if (contract && contract.after === i && i > 0) await startContract()
+      options.beforeStep?.(s)
       const step = describeStep(s)
       await dismiss()
       let detail: string | undefined
@@ -494,10 +539,15 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
       if (s.action === 'open') await open(new URL(s.path ?? '/', origin).href)
       else if (s.action === 'expect') {
         const want = JSON.stringify(s.text!.trim().toLowerCase())
-        const where = s.selector ? `[...document.querySelectorAll(${JSON.stringify(s.selector)})].map(e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) ? String(e.value ?? '') : (e.innerText ?? e.textContent ?? '')).join('\\n')` : 'document.body.innerText'
+        const row = s.row ? JSON.stringify(s.row) : undefined
+        const where = row ? `(() => {
+          const shown = ${SHOWN}
+          const rows = (${ROW_OF})([...document.querySelectorAll(${JSON.stringify(ROWS)})].filter(shown).map(el => [el, el.innerText]), ${row})
+          return rows.length === 1 ? rows[0].innerText : ''
+        })()` : s.selector ? `[...document.querySelectorAll(${JSON.stringify(s.selector)})].map(e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) ? String(e.value ?? '') : (e.innerText ?? e.textContent ?? '')).join('\\n')` : 'document.body.innerText'
         const waitMs = s.within ? Math.min(s.within, MAX_WITHIN) * 1000 : stepMs
         const present = `(${timesShown})(${where}, ${want}) > 0`
-        const changed = `(${CHANGED})(${want})`
+        const changed = `(${CHANGED})(${want}, ${row ?? 'undefined'})`
         // A selector names where the result goes, so what it holds is taken as the result.
         const owed = acted && !s.selector && !shownSince
         const last = options.steps[i + 1]?.action !== 'expect'
@@ -505,12 +555,14 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
           const shown = String(await evaluate(`(${where}).trim().split(/\\s*\\n\\s*/).filter(Boolean).join(' | ').slice(-400)`).catch(() => '') ?? '')
           return s.selector && !await evaluate(`!!document.querySelector(${JSON.stringify(s.selector)})`).catch(() => false) ? `nothing on the page matches ${s.selector}` : `not shown within ${waitMs / 1000} s${await evaluate(`!(${present}) && (${where}).toLowerCase().includes(${want})`).catch(() => false) ? ' as words of its own: the page has it only as part of a longer word or number' : ''}. Shown instead: ${shown || '(nothing)'}`
         }
+        const mismatch = () => options.expectIssue?.(s)
         if (!owed || !last) {
-          if (!await until(present, waitMs)) detail = await notShown()
+          if (!await until(present, waitMs, () => Boolean(mismatch()))) detail = mismatch() ?? await notShown()
           // Not the last: it may show the result, given a moment to; if not, a later expect must.
           else if (owed && await until(changed, Math.min(waitMs, 2_000))) shownSince = true
           else if (s.selector) shownSince = true
-        } else if (await until(`(${present}) && ${changed}`, waitMs)) shownSince = true
+        } else if (await until(`(${present}) && ${changed}`, waitMs, () => Boolean(mismatch()))) shownSince = true
+        else if (mismatch()) detail = mismatch()
         else if (await evaluate(present).catch(() => false)) detail = `"${s.text!.trim()}" was already on the page before the step that came before this one, in the same words and as often, and no "expect" since that step shows anything it changed, so nothing shows what that step did. Expect text that only the result shows${await newTexts()}`
         else detail = await notShown()
       } else if (s.action === 'upload') {
@@ -553,11 +605,12 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
         await lookForControls()
         // A list's own label holds its options' words too, so a click that found only a label or the list itself is tried as a choice first.
         const onList = at && s.action === 'click' && !s.selector ? Boolean(await evaluate(onElement(target, `el => el.tagName === 'LABEL' || el.tagName === 'SELECT'`)).catch(() => false)) : false
-        const picked = (!at || onList) && s.action === 'click' && !s.selector && Boolean(await evaluate(CHOOSE).catch(() => false))
+        const picked = (!at || onList) && s.action === 'click' && !s.selector && !s.row && Boolean(await evaluate(CHOOSE).catch(() => false))
         // A field for a file takes no typing: the step would type into whatever had the caret before it.
         const fileField = s.action === 'type' && at ? Boolean(await evaluate(onElement(target, `el => el.tagName === 'INPUT' && el.type === 'file'`)).catch(() => false)) : false
         if (picked) { /* chosen from a list */ }
         else if (fileField) detail = `${s.selector ?? `the field labelled "${s.label}"`} is a file field: nothing can be typed into it. A file is chosen with an "upload" step that names a sample file`
+        else if (!at && s.row) detail = `expected one visible "${s.text}" in the row "${s.row}". Check the identifier and the control's wording`
         else if (!at) detail = `nothing visible on the page matches ${s.selector ?? (s.label ? `a field labelled "${s.label}"` : `the text "${s.text}"`)}`
         else {
           // A list to choose from takes no typing: the option whose text or value is `text` is chosen, as a user picking it would.
@@ -575,7 +628,7 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
           if (chosen === 'chosen') { /* done */ }
           else if (chosen?.startsWith('no option')) detail = `the list has no option "${s.text}". Its options: ${chosen.slice(11)}`
           else {
-            if (s.action === 'click' && !s.selector && s.text?.trim()) {
+            if (s.action === 'click' && !s.selector && !s.row && s.text?.trim()) {
               const n = Number(await evaluate(`(${SAME_NAME})(${JSON.stringify(s.text)})`).catch(() => 0))
               if (n > 1) note = sameNameNote(s.text.trim(), n)
             }
@@ -608,6 +661,7 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
       }
       // A user acts on what the last action left: not while its request is out, nor while the page is still changing.
       if (!detail && (s.action === 'click' || s.action === 'type' || s.action === 'upload')) await evaluate(SETTLED).catch(() => undefined)
+      options.afterStep?.(s, i)
       done.push({ step, ok: !detail, ...(detail ? { detail } : {}), ...(note ? { note } : {}) })
       await lookForControls()
       if (detail) break

@@ -46,7 +46,13 @@ export interface RunRecord {
   /** When each turn ended: the points at which the user could answer. */
   turnEnds?: string[]
   /** The tokens of each model reply, with its time, so a stage of the build has a cost (stages.ts). */
-  usage?: { at: string; input: number; output: number; cacheRead?: number }[]
+  usage?: { at: string; summary?: boolean; input: number; output: number; cacheRead?: number }[]
+  /** Model requests made by the host outside the assistant's own session. */
+  directUsage?: { purpose: string; usage: import('./usage.js').Usage }[]
+  /** Decisions at agreement, install or the size limit. No chat contents or credentials. */
+  compactions?: { at: string; trigger: string; rule?: string; tokens: number; threshold: number; outcome: string; elapsedMs: number }[]
+  /** Entries written using the current installation's evidence. */
+  entries?: { at: string; name: string; status: string; proofTrial?: number; reusedProof?: boolean; digest?: string; fingerprint?: string; verdictAt?: string }[]
   /** Every tool call, in order. Arguments are kept for the tools recorder.ts names (KEEP_ARGS). */
   tools: ToolUse[]
   /** Workspace files the agent wrote or edited. */
@@ -55,7 +61,7 @@ export interface RunRecord {
   installs: { at: string; action: string; target?: string; isError?: boolean }[]
   checks: { at: string; dir: string; ok: boolean; file: string }[]
   /** Each apps_trial; `ok` only when it passed and the bundle did not change while it ran. */
-  trials: { /** Digest of the full trial inputs before redaction, excluding the bundle under test. */ trialKey?: string; at: string; dir: string; ok: boolean; folder: string; kind?: string; /** Whose fault a failure was (blame.ts): left out when it is the app's. */ blame?: Exclude<BlamedOn, 'app'>; /** An example's own run (`journey`) that was answered as the shared run was, so nothing the host saw shows its starting point was in place. */ sameStart?: boolean; /** A run of the evaluator's journey for this one example, on the starting point it needs (evaluator.ts, `setup`). */ journey?: string; /** An app trial of a plan's app: the controls of the plan its screen showed, by label (screen.ts). The install needs each of them shown. */ controls?: string[]; /** The settings a trial took from the user's stored credentials (`real`): names only. Such a trial called the real service. */ real?: string[]; fingerprint?: string; requireTools?: string[]; forbidTools?: string[]; expectTool?: string; /** The other bundle folders installed beside this one (`with`: an app's connectors), each with its fingerprint when the trial began. */ with?: { dir: string; fingerprint: string }[]; /** The plan's acceptance examples this trial was given to show, by id. */ examples?: string[]; /** A verifier run (verifier.ts): how many of its specs passed and how many of its properties held. */ verifier?: { specs: number; passed: number; properties: number; held: number; /** The host's broken copies of the connector, run on the same checks (mutants.ts). */ kills?: KillCount }; /** An evaluator run (evaluator.ts): how many of the journeys written from the plan the app's screen answered. */ evaluator?: { journeys: number; passed: number; /** What the plan said when the journeys were written (evaluator.ts, planKey): a run counts for the plan that says the same. */ plan?: string; /** Journeys set aside for a fault of their own, which no run counts. */ aside?: number; /** The journeys that failed (an example's id, or `held`), run first next time. */ failed?: string[]; /** The step each failed journey stopped at, by example: one that stops there again on a changed folder is set aside. */ stops?: Record<string, string>; /** The examples whose journey ran and passed, whatever the run came to. */ answered?: string[]; /** The settings the run was given, as a key (evaluator.ts, settingsKey): never a value. */ given?: string; /** Journeys a run that stopped at a failure again did not run. */ notRun?: number; kills?: KillCount }; /** What the host found when it ran a passing trial again with one read refused by a 429 (rerun.ts). */ limit?: 'waited' | 'fault' | 'unclear'; /** The host's broken copies of a connector, given the same trial (rerun.ts): how many, and the break it failed on. */ copies?: { tried: number; caught?: string }; /** A task trial that checked the answer or a tool's error for a value (`expect_text` or `expect_error`, not blank). */ expectText?: boolean; /** The names (never the values) of the settings the trial gave the bundle: a stand-in's address, a test credential. */ settings?: string[]; /** The bundle's own tools that returned a result in this trial (the install gate needs each declared tool in one passing trial). */ toolsReturned?: string[]; /** For a trial that did not pass: the lines of its result that say why. */ why?: string }[]
+  trials: { /** A named local service answered, including through a dependency. */ standIn?: boolean; /** Digest of the full trial inputs before redaction, excluding the bundle under test. */ trialKey?: string; replayKey?: string; reusedReplay?: number; attempts?: import('./trial.js').TrialResult['attempts']; conditions?: { model?: string; fixture?: string; initial?: string; replay?: string }; approvalProof?: string; at: string; dir: string; ok: boolean; folder: string; kind?: string; /** Whose fault a failure was (blame.ts): left out when it is the app's. */ blame?: Exclude<BlamedOn, 'app'>; /** An example's own run (`journey`) that was answered as the shared run was, so nothing the host saw shows its starting point was in place. */ sameStart?: boolean; /** A run of the evaluator's journey for this one example, on the starting point it needs (evaluator.ts, `setup`). */ journey?: string; /** An app trial of a plan's app: the controls of the plan its screen showed, by label (screen.ts). The install needs each of them shown. */ controls?: string[]; /** The settings a trial took from the user's stored credentials (`real`): names only. Such a trial called the real service. */ real?: string[]; fingerprint?: string; requireTools?: string[]; forbidTools?: string[]; expectTool?: string; /** The other bundle folders installed beside this one (`with`: an app's connectors), each with its fingerprint when the trial began. */ with?: { dir: string; fingerprint: string }[]; /** The plan's acceptance examples this trial was given to show, by id. */ examples?: string[]; /** A verifier run (verifier.ts): how many of its specs passed and how many of its properties held. */ verifier?: { plan?: string; specs: number; passed: number; properties: number; held: number; /** The host's broken copies of the connector, run on the same checks (mutants.ts). */ kills?: KillCount }; /** An evaluator run (evaluator.ts): how many of the journeys written from the plan the app's screen answered. */ evaluator?: { journeys: number; passed: number; /** What the plan said when the journeys were written (evaluator.ts, planKey): a run counts for the plan that says the same. */ plan?: string; /** Journeys set aside for a fault of their own, which no run counts. */ aside?: number; /** The journeys that failed (an example's id, or `held`), run first next time. */ failed?: string[]; /** The step each failed journey stopped at, by example: one that stops there again on a changed folder is set aside. */ stops?: Record<string, string>; /** The examples whose journey ran and passed, whatever the run came to. */ answered?: string[]; /** The settings the run was given, as a key (evaluator.ts, settingsKey): never a value. */ given?: string; /** Journeys skipped following a failed check or a proven fixture mismatch. */ notRun?: number; setupMismatch?: 'count' | 'recording'; timing?: Record<string, number>; kills?: KillCount }; /** What the host found when it ran a passing trial again with one read refused by a 429 (rerun.ts). */ limit?: 'waited' | 'fault' | 'unclear'; /** The host's broken copies of a connector, given the same trial (rerun.ts): how many, and the break it failed on. */ copies?: { tried: number; caught?: string }; /** A task trial that checked the answer or a tool's error for a value (`expect_text` or `expect_error`, not blank). */ expectText?: boolean; /** The names (never the values) of the settings the trial gave the bundle: a stand-in's address, a test credential. */ settings?: string[]; /** The bundle's own tools that returned a result in this trial (the install gate needs each declared tool in one passing trial). */ toolsReturned?: string[]; /** For a trial that did not pass: the lines of its result that say why. */ why?: string }[]
   /** The plan recorded with apps_plan (`approved` says whether the user agreed): its bundles, and its acceptance examples, each with an id trials cite. */
   plan?: Plan
   /** What the user answered when apps_plan put the plan to them (agree.ts): written by the host, never by the agent. `closed`: they put the question away with no answer. */
@@ -80,8 +86,20 @@ export interface RunRecord {
   verdict?: { at: string; outcome: 'kept' | 'changed' | 'reverted' | 'abandoned'; rating?: number; note?: string }
 }
 
+/** The files a patch (apply_patch's `input`) adds, changes, deletes or moves to. */
+export const patchFiles = (input: unknown): string[] => typeof input === 'string' ? [...input.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)].map(m => m[1]!.trim()) : []
+
 /** One bundle of a plan: its folder and package name, what it is to the build, and whether it is built in this session or reused as built (from the library, or already installed). */
+export interface ProtectedWrite {
+  operation: string
+  resource: string
+  preview: string[]
+  approval: string
+}
+
 export interface PlanBundle {
+  /** A separate host decision is required for each execution of these operations. */
+  protectedWrites?: ProtectedWrite[]
   name: string
   role: 'connector' | 'app' | 'plugin'
   build: boolean
@@ -136,6 +154,8 @@ export interface Brief {
   standIn?: string
   /** The address of the service's own machine-readable description (an OpenAPI document, a Google discovery document, a GraphQL schema), which trials hold requests to (spec.ts); or "None found:" and where it was looked for. */
   spec?: string
+  /** Additional published descriptions and documented routes, by the setting for each host. */
+  surfaces?: { setting: string; spec?: string; routes: string[] }[]
   /** What was read, and which parts of the brief each one told. */
   sources: BriefSource[]
 }
@@ -158,7 +178,7 @@ export interface Plan {
   /** When what the plan says last changed (its summary, bundles, needs or examples), as against `at`, which the user's agreement also moves. */
   changedAt?: string
   /** `sent`: the values the outside service must receive when the example runs, word for word; a trial that cites the example checks them against the stand-in's log of requests. */
-  examples: { id: string; input: string; expect: string; sent?: string[]; /** The words of the user's request this example shows, quoted as they wrote them. */ from?: string }[]
+  examples: { id: string; owner?: string; retry?: { failure: string; button: string; recovery: string; setting?: string }; input: string; expect: string; sent?: string[]; /** The words of the user's request this example shows, quoted as they wrote them. */ from?: string }[]
   /** The number the next example gets: ids are never reused, so a trial cannot cite a replaced example. */
   next: number
 }
@@ -200,6 +220,13 @@ export function noteTrial(sessionId: string, entry: TrialEntry): void {
   const list = trialLedger.get(sessionId) ?? []
   list.push(entry)
   trialLedger.set(sessionId, list)
+}
+
+/** After a restart the ledger starts from what run.json holds, so the first trial since does not stand for them all. Call it before noteTrial. */
+export async function seedTrials(sessionId: string, root = runsRoot()): Promise<void> {
+  if (trialLedger.has(sessionId)) return
+  const past = (await readRecord(sessionId, root))?.trials ?? []
+  if (!trialLedger.has(sessionId)) trialLedger.set(sessionId, [...past])
 }
 
 /** What the install gate trusts: this process's ledger, else run.json (after a restart). */

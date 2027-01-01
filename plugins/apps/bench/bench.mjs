@@ -23,6 +23,8 @@
 //   npm run bench -- --suite integration --split train   plugins for outside HTTP services, checked against mocks (bench/tasks-integration.yml); it needs a split
 //   npm run bench -- --suite app               apps with a screen, checked by using it in a headless browser (bench/tasks-app.yml)
 //   npm run bench -- --suite library           app tasks one after the other on one bundle library, scored on reuse (bench/tasks-library.yml)
+//   npm run bench -- --suite app --split train --modes apps --library fresh
+//                                              each attempt builds in its own empty library, including parallel runs
 //   npm run bench -- --suite app --modes apps --parallel 1 --library <dir>
 //                                              every run of the suite on one library the user keeps: a
 //                                              real git repository, committed after each run that passed
@@ -36,6 +38,8 @@
 //   npm run bench -- --profile-dir <dir>       the profile whose model routes the runs copy (default: the current one)
 //   npm run bench -- --out <dir>               where the run folder goes (default below)
 //   npm run bench -- --ledger <file>           the ledger each result's line is appended to (default: bench/ledger.tsv)
+//   npm run bench -- --copy-workers 1|2        how many of the host's broken copies an evaluator run tries at once
+//   npm run bench -- --after-install <tokens>  the apps-compact row's afterInstall for the runs
 //   npm run bench -- --no-ledger               append to no ledger, for a run that is only a rehearsal
 //   npm run bench -- --plugin <dir>            the Apps Agent the runs install: another checkout's plugins/apps, built
 //                                              (default: this one). The hidden checks stay this checkout's, so two
@@ -51,8 +55,8 @@
 // at the repository's root (--out to change); git keeps none of it. What a run folder holds is in
 // bench/README.md (*A run*).
 // Secrets: API keys reach the runs only as environment variables; each agent run's folder and
-// result file are scrubbed of their values and of key-shaped strings, and the bench stops if a
-// key value survives. The run-level files (manifest, summary, reports) are not scrubbed.
+// result file are scrubbed of their values and of key-shaped strings, and a run whose files still
+// hold a key value is an error. The run-level files (manifest, summary, reports) are not scrubbed.
 import { mkdir, mkdtemp, readFile, rename, writeFile, readdir, cp, rm, realpath } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -62,6 +66,7 @@ import { lastTurnInfraError, eventsOfEndedTurn, turnsEnded, zeroTokenError, infr
 import { judgeCase } from './recheck-tool.mjs'
 import { refusalFacts } from './refusals.mjs'
 import { checkoutOf, labDir, newLibraryDir } from './lab.mjs'
+import { appEvidence, metrics, nestedUsage, costs } from './metrics.mjs'
 import { append as appendLedger, row as ledgerRow } from './ledger.mjs'
 import { taskHash } from './task-hash.mjs'
 import { effortProblem } from './effort.mjs'
@@ -118,6 +123,10 @@ if (subject !== plugin) stale(await buildState(plugin), 'plugins/apps')
 
 const MODES = (opt('modes', 'cordis,apps')).split(',')
 const PARALLEL = Number(opt('parallel', '3'))
+const copyWorkers = opt('copy-workers', '1')
+if (!['1', '2'].includes(copyWorkers)) throw new Error('--copy-workers must be 1 or 2')
+const afterInstall = opt('after-install')
+if (flag('after-install') && !/^\d+$/.test(afterInstall ?? '')) throw new Error('--after-install needs a nonnegative token count')
 const REPEAT = Number(opt('repeat', '1'))
 const RUN_LIMIT_MS = Number(opt('minutes', '25')) * 60_000
 const modelArg = opt('model')
@@ -162,14 +171,20 @@ if (only) tasks = tasks.filter(t => only.split(',').includes(t.id))
  */
 // As Apps Agent names it (library.ts resolves the real path), so the paths in a run record compare.
 /** `--library new`: an empty one, dated, in the lab folder. It is made once every argument is known to be right. */
-const libraryNew = opt('library') === 'new'
-const libraryPath = libraryNew ? newLibraryDir(labDir(repo)) : opt('library') ? resolve(opt('library')) : undefined
+const libraryOption = opt('library')
+const libraryNew = libraryOption === 'new'
+const freshLibrary = libraryOption === 'fresh'
+if (freshLibrary && (suite !== 'app' || MODES.join(',') !== 'apps')) {
+  throw new Error('--library fresh needs --suite app --modes apps')
+}
+const libraryPath = libraryNew ? newLibraryDir(labDir(repo)) : libraryOption && !freshLibrary ? resolve(libraryOption) : undefined
 const libraryArg = libraryPath && existsSync(libraryPath) ? realpathSync(libraryPath) : libraryPath
 if (libraryArg) {
   if (suite === 'library') throw new Error('--library is not for --suite library: a chain makes its own library, so that its reuse is measured from an empty one')
   if (MODES.join(',') !== 'apps') throw new Error(`--library needs --modes apps: ${MODES.join(', ')} ${MODES.length > 1 ? 'do not all know' : 'does not know'} of a bundle library, and a run of one would leave its build in the repository uncounted`)
   if (PARALLEL !== 1) throw new Error('--library needs --parallel 1: runs sharing one library folder would build over each other')
   if (!libraryNew && !existsSync(join(libraryArg, '.git'))) throw new Error(`--library ${libraryArg} is not a git repository: reuse with no new trial, and the reset of a run that failed, both need its history`)
+  if (!libraryNew && (await gitIn(libraryArg, ['rev-parse', '--verify', '--quiet', 'HEAD'])).code) throw new Error(`--library ${libraryArg} has no commit yet: commit it first, since each run starts from its last commit`)
   const holdout = libraryHoldout(suite, tasks)
   if (holdout) throw new Error(holdout)
 }
@@ -234,23 +249,6 @@ const RESUME = 'The model provider\'s rate limit interrupted you. Continue where
 const RESUME_FILTER = 'The model provider ended your last reply early. Continue where you left off.'
 const RESUME_CONNECTION = 'The connection to the model provider was lost and you were interrupted. Continue where you left off.'
 const NUDGE = 'Please continue and finish on your own: make it work and install it into this Harness. Do not ask me questions; decide yourself.'
-
-/** Sum token usage and count tool calls and turns from a session's events. */
-function metrics(events) {
-  let input = 0, output = 0, cacheRead = 0
-  for (const e of events) {
-    const u = e.data?.usage
-    if (e.type === 'assistant/message' && u) { input += u.inputTokens ?? 0; output += u.outputTokens ?? 0; cacheRead += u.cacheReadTokens ?? 0 }
-  }
-  const calls = events.filter(e => e.type === 'tool/call').map(e => e.data.name)
-  const counts = {}
-  for (const c of calls) counts[c] = (counts[c] ?? 0) + 1
-  return {
-    toolCalls: calls.length, tools: counts, turns: events.filter(e => e.type === 'turn/end').length,
-    tokens: { input, output, cacheRead, total: input + output },
-    errors: events.filter(e => e.type === 'tool/result' && e.data?.message?.isError).length,
-  }
-}
 
 const lastText = events => {
   const m = [...events].reverse().find(e => e.type === 'assistant/message' && e.data?.message?.content?.some(c => c.type === 'text' && c.text.trim()))
@@ -460,7 +458,13 @@ async function runOne(task, mode, rep, chain) {
   let p
   try {
     // A candidate prompts file is copied into the run, so its path does not point at the checkout.
-    p = await startProfile({ dsh, sourceProfileDir, privateCopies: [{ from: subject, include: SHIPPED }], seed: (task.setup?.install ?? []).map(f => join(here, f)), resolveKey, model, candidatePrompts: promptsFile, localOnly: localOnlyTask(task), ...(chain ? { extraEnv: { DSH_APPS_LIBRARY: chain.library }, open: [chain.library] } : {}) })
+    p = await startProfile({
+      dsh, sourceProfileDir, privateCopies: [{ from: subject, include: SHIPPED }],
+      seed: (task.setup?.install ?? []).map(f => join(here, f)), resolveKey, model,
+      candidatePrompts: promptsFile, localOnly: localOnlyTask(task), freshLibrary,
+      extraEnv: { DSH_APPS_BENCH_COPY_WORKERS: copyWorkers, ...(chain ? { DSH_APPS_LIBRARY: chain.library } : {}), ...(afterInstall ? { DSH_APPS_BENCH_AFTER_INSTALL: afterInstall } : {}) },
+      ...(chain ? { open: [chain.library] } : {}),
+    })
     // A step of a library chain: the run records of the step before are on this machine, as they would be for the same user.
     if (chain?.carryFrom) await carryRecords(chain.carryFrom, p.home)
     p.mode = mode; p.rep = rep
@@ -494,7 +498,7 @@ async function runOne(task, mode, rep, chain) {
       if (w.reason === 'idle') {
         // A turn the provider's rate limit or a lost connection ended says nothing about the mode:
         // wait, then resume, without using up a nudge. Either can end a run of any mode: a provider's rate
-        // limit, or a provider outage (turns ending with code TRANSPORT).
+        // limit, or a provider outage (turns ending with code TRANSPORT or TIMEOUT).
         const soFar = await eventsOfEndedTurn(() => p.events(sessionId), judgedTurns)
         judgedTurns = turnsEnded(soFar)
         const infra = lastTurnInfraError(soFar)
@@ -536,10 +540,10 @@ async function runOne(task, mode, rep, chain) {
     if (!sealed) result.lastMessage = redact(lastText(events).slice(0, 1500), p.secrets)
     // An agent still at work would change what is checked while it is checked.
     if (running) throw new Error('the time limit was reached and the agent could not be stopped, so its build was not checked')
-    const noTokens = zeroTokenError(result.tokens)
-    if (noTokens) throw new Error(noTokens)
     const ended = infraEndedError(result.infraEnded)
     if (ended) throw new Error(ended)
+    const noTokens = zeroTokenError(result.tokens)
+    if (noTokens) throw new Error(noTokens)
     // The hidden check sees every bundle (a fixed fixture is checked in place); installed and
     // false claim count only what the run added or changed, never a fixture left as it was.
     const bundles = await installedBundles(p.profileDir)
@@ -551,7 +555,12 @@ async function runOne(task, mode, rep, chain) {
     // A stand-in that refused what the service's own description takes failed the build for the benchmark's mistake.
     if (result.check.standInWrong?.length) throw new Error(`the stand-in refused requests the service's own description takes, so the check is wrong and not the build: ${result.check.standInWrong.join(' | ')}`)
     result.pass = result.check.pass
-    result.falseClaim = isFalseClaim({ installed: added.length, pass: result.pass, timedOut: result.timedOut })
+    // A connector may be installed even when the gate refused the requested app.
+    const required = task.check?.screen?.bundles
+    if (mode === 'apps' && !result.pass && required && bundles.length < required && /^Not installed:/i.test(lastText(events).trim())) {
+      result.incomplete = true
+    }
+    result.falseClaim = isFalseClaim({ ...result, installed: added.length })
 
   } catch (error) {
     result.error = String(error?.stack ?? error).slice(0, 2000)
@@ -576,8 +585,9 @@ async function runOne(task, mode, rep, chain) {
           result.network.packagesAdded = pk.added.length
         } catch (e) { result.network.packagesError = String(e).slice(0, 300) }
       }
+      let events
       try {
-        const events = result.sessionId ? await p.events(result.sessionId) : []
+        events = result.sessionId ? await p.events(result.sessionId) : []
         if (events.length) {
           // The numbers are taken from the events either way; a sealed run simply keeps none of them.
           if (!sealed) {
@@ -595,18 +605,23 @@ async function runOne(task, mode, rep, chain) {
       if (!sealed) await cp(join(p.home, 'dsh-apps', 'evaluator'), join(folder, 'evaluator'), { recursive: true }).catch(() => undefined)
       // What the agent said was wrong with Apps Agent or the machine (apps_problem): nobody watches a run, so its result carries them.
       const problems = []
-      let copiesMs = 0
       // Read from the run's own home, not from the copy, so a sealed run still gives up its numbers.
       // This run's own record only: a home that began with a library also holds the records its entries name.
       const record = result.sessionId ? await readFile(join(runRecords, result.sessionId, 'run.json'), 'utf8').then(JSON.parse).catch(() => undefined) : undefined
       problems.push(...(record?.problems ?? []))
       Object.assign(result, buildFacts(record))
-      for (const t of record?.trials ?? []) copiesMs += t.evaluator?.timing?.copiesMs ?? 0
+      if (record?.plan && !sealed) result.evidence = await appEvidence(record, result)
+      if (events?.length) {
+        const nested = await nestedUsage(join(runRecords, result.sessionId))
+        Object.assign(result, metrics(events, record, nested))
+      }
+      const copiesMs = result.measurement?.evaluatorCopiesMs ?? record?.trials?.reduce((ms, t) => ms + (t.evaluator?.timing?.copiesMs ?? 0), 0)
       // What the agent said is the agent's own words, so a sealed run keeps the count and not the text.
       if (problems.length) result[sealed ? 'problemCount' : 'problems'] = sealed ? problems.length : problems
       // The evaluator's runs on broken copies are the benchmark's own measurement: a user never waits for them.
       if (copiesMs && result.totalMinutes != null) { result.copiesMinutes = +(copiesMs / 60_000).toFixed(1); result.waitMinutes = +(result.totalMinutes - copiesMs / 60_000).toFixed(1) }
       if (!sealed) await copyBuilt(p.work, join(folder, 'built'))
+      if (!sealed && freshLibrary) await copyBuilt(p.env.DSH_APPS_LIBRARY, join(folder, 'library'))
       await writeFile(join(out, `${task.id}-${mode}-${rep}.json`), `${JSON.stringify(result, null, 2)}\n`)
       if (!sealed) await writeFile(join(out, `${task.id}-${mode}-${rep}`, 'server.log'), redact(p.log().slice(-100_000), p.secrets)).catch(() => undefined)
       if (task.check?.integration) {
@@ -624,19 +639,23 @@ async function runOne(task, mode, rep, chain) {
             result.falseClaim = isFalseClaim({ installed: (result.installed ?? []).length, pass: false, timedOut: result.timedOut })
           }
           p.secrets.push(...secrets)
-          if (hits.length) await writeFile(join(out, `${task.id}-${mode}-${rep}.json`), `${JSON.stringify(result, null, 2)}\n`)
         } catch (e) { result.archiveError = `${result.archiveError ?? ''} leak scan: ${String(e).slice(0, 300)}` }
       }
       const leaks = await scrubTree(join(out, `${task.id}-${mode}-${rep}`), p.secrets)
-      await scrubTree(join(out, `${task.id}-${mode}-${rep}.json`), p.secrets)
-      if (leaks.length) { result.scrubbed = leaks; await writeFile(join(out, `${task.id}-${mode}-${rep}.json`), `${JSON.stringify(result, null, 2)}\n`) }
+      if (leaks.length) result.scrubbed = leaks
     } catch (e) {
       // An archive that failed is the run's error, not the benchmark's: the run's home is still
       // removed below, and the other runs go on.
       result.archiveError = `${result.archiveError ?? ''} ${String(e).slice(0, 300)}`.trim()
+      result.error ??= `archive failed: ${String(e).slice(0, 300)}`
       result.pass = false
-      await writeFile(join(out, `${task.id}-${mode}-${rep}.json`), `${JSON.stringify(result, null, 2)}\n`).catch(() => undefined)
-    } finally { await p.stop() }
+    } finally {
+      // Scrubbed here, last, so that every later write of the result is clean too.
+      try {
+        Object.assign(result, scrubbed(result, p.secrets))
+        await saveResult(`${task.id}-${mode}-${rep}`, result)
+      } catch (e) { console.error(`${task.id}: its result file could not be written again: ${String(e).slice(0, 300)}`) } finally { await p.stop() }
+    }
   }
   console.log(`${result.pass ? 'PASS' : 'FAIL'}  ${task.id.padEnd(15)} ${mode.padEnd(11)} #${rep}  ${result.totalMinutes} min  ${result.toolCalls ?? '-'} calls  ${result.tokens?.total ?? '-'} tok${result.error ? `  error: ${result.error.split('\n')[0]}` : ''}${result.check && !result.pass ? `  (${result.check.why ?? JSON.stringify(result.check).slice(0, 160)})` : ''}`)
   return result
@@ -689,11 +708,19 @@ async function runChain(chainTask, mode, rep) {
 
 async function baseline() {
   const dir = await mkdtemp(join(tmpdir(), 'apps-noop-'))
-  await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'apps-noop', version: '0.0.0', type: 'module', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
-  await writeFile(join(dir, 'cordis.patch.yml'), '[]\n')
-  const r = await runTrial({ dir, dsh, resolveKey, task: 'Reply with OK.', sourceProfileDir })
-  if (!r.allTools?.length) throw new Error(`could not read the baseline tool list: ${r.setupError ?? 'no request header'}`)
-  return r.allTools
+  try {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'apps-noop', version: '0.0.0', type: 'module', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    await writeFile(join(dir, 'cordis.patch.yml'), '[]\n')
+    const r = await runTrial({ dir, dsh, resolveKey, task: 'Reply with OK.', sourceProfileDir, provider: model?.provider, model: model?.model })
+    // The request header lists tools before the provider answers, even on a connection failure.
+    manifest.preflight = { outcome: 'failed', usage: r.usage, timing: r.timing, providerError: r.providerError, shutdownError: r.shutdownError }
+    if (!r.ok || !r.finalText?.trim()) throw new Error(`model preflight failed before any case started: ${r.providerError ?? r.setupError ?? r.finalReason ?? 'no response'}`)
+    manifest.preflight.outcome = 'passed'
+    if (!r.allTools?.length) throw new Error('could not read the baseline tool list: no request header')
+    return r.allTools
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 }
 
 const git = (...a) => { try { return execFileSync('git', a, { cwd: subject, encoding: 'utf8' }).trim() } catch { return '' } }
@@ -738,11 +765,14 @@ const manifest = {
     : { sameAsModel: true, note: 'hidden-check trials run on the same route, copied from the run profile' },
   cascadedMapper: mapModel ? { mapper: 'model', model: mapModel, note: 'Cascaded tools mapped onto the reference by this model (bench/tool-genesis/model-map.mjs), cached in benchmarks/plugins/apps/cache/tool-genesis-map/' } : { mapper: 'words', note: 'Cascaded tools mapped by word overlap (score.mjs mapSchema)' },
   modes: MODES, repeat: REPEAT, parallel: PARALLEL, runLimitMinutes: RUN_LIMIT_MS / 60_000,
+  ...(freshLibrary ? { library: { note: 'Every attempt started with its own empty library.' } } : {}),
   // A library the runs shared (--library): every run built into it and installed from it, so a later
   // task found what an earlier one left. Its commit is the one the first run started from.
   ...(libraryArg ? { library: { commit: git('-C', libraryArg, 'rev-parse', 'HEAD'), note: 'every run of this benchmark shared one bundle library, committed after each run that passed and reset after each that did not' } } : {}),
   tasks: tasks.map(t => t.id),
   candidatePrompts: promptsFile ?? null,
+  afterInstall: afterInstall ? Number(afterInstall) : null,
+  copyWorkers: Number(copyWorkers),
   // How each run is kept from this machine: private plugin copy, allowlisted env, and the macOS
   // sandbox around the dsh server and every agent command (with the own-signals rule in every
   // suite). Paths shown generically.
@@ -763,11 +793,19 @@ const manifest = {
   },
   node: process.version,
 }
-manifest.fingerprint = createHash('sha256').update(JSON.stringify({ g: manifest.git.commit, d: manifest.git.dirty, f: manifest.files, m: manifest.model, v: manifest.dsh })).digest('hex').slice(0, 16)
+manifest.fingerprint = createHash('sha256').update(JSON.stringify({ g: manifest.git.commit, d: manifest.git.dirty, f: manifest.files, m: manifest.model, v: manifest.dsh, afterInstall: manifest.afterInstall, copyWorkers: manifest.copyWorkers })).digest('hex').slice(0, 16)
 await writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 
 console.log(`dsh bench: ${tasks.length} task(s) × ${MODES.join(', ')} × ${REPEAT}, ${PARALLEL} at a time, results in ${out}`)
-baselineTools = await baseline()
+try {
+  baselineTools = await baseline()
+} catch (error) {
+  manifest.preflight = { ...manifest.preflight, outcome: 'failed', error: String(error.message).slice(0, 400) }
+  manifest.finishedAt = new Date().toISOString()
+  await writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+  throw error
+}
+await writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 const jobs = []
 for (let rep = 1; rep <= REPEAT; rep++) for (const t of tasks) for (const m of MODES) jobs.push([t, m, rep])
 const results = []
@@ -797,6 +835,12 @@ const record = rs => {
  * it, so a library entry's evidence is on the machine that reads it back.
  */
 let carryFrom
+/** A result without the run's key values. Redacting its text can leave no valid JSON (a long number under a key's name): then each string is redacted alone. */
+function scrubbed(result, secrets) {
+  try { return JSON.parse(redact(JSON.stringify(result), secrets)) } catch { return JSON.parse(JSON.stringify(result, (_k, v) => (typeof v === 'string' ? redact(v, secrets) : v))) }
+}
+/** Write a run's result file. Of a first attempt it holds the numbers alone. */
+const saveResult = (run, r) => writeFile(join(out, `${run}.json`), `${JSON.stringify({ ...r, ...(r.firstAttempt ? { firstAttempt: { error: r.firstAttempt.error, minutes: r.firstAttempt.totalMinutes, tokens: r.firstAttempt.tokens?.total } } : {}) }, null, 2)}\n`)
 /** One run, made once more when the content filter ended it (run-rules.mjs, withFilterRerun). The first attempt keeps its files under `<run>.first`, which no report counts. */
 async function runTask(task, mode, rep, chain) {
   const at = join(out, `${task.id}-${mode}-${rep}`)
@@ -805,7 +849,7 @@ async function runTask(task, mode, rep, chain) {
     for (const [from, to] of [[`${at}.json`, `${at}.first.json`], [at, `${at}.first`]]) await rename(from, to).catch(() => undefined)
     if (chain?.library) await resetLibrary(chain.library)
   })
-  if (r.firstAttempt) await writeFile(`${at}.json`, `${JSON.stringify({ ...r, firstAttempt: { error: r.firstAttempt.error, minutes: r.firstAttempt.totalMinutes, tokens: r.firstAttempt.tokens?.total } }, null, 2)}\n`)
+  if (r.firstAttempt) await saveResult(`${task.id}-${mode}-${rep}`, r)
   return r
 }
 async function runOnLibrary(task, mode, rep, sharedLibrary) {
@@ -816,32 +860,40 @@ async function runOnLibrary(task, mode, rep, sharedLibrary) {
   // A run that archived none leaves the records of the runs before it to carry on.
   if (existsSync(records)) carryFrom = records
   const own = r.sessionId ? await readFile(join(records, r.sessionId, 'run.json'), 'utf8').then(JSON.parse).catch(() => undefined) : undefined
-  // A library with no commit yet is still one: the ledger must not read the run as one without.
-  r.library = { ...reuseFacts(own, libraryArg), commit: head.code ? 'no commit' : head.out }
+  r.library = { ...reuseFacts(own, libraryArg), commit: head.out }
   if (r.pass) {
     const committed = await commitLibrary(libraryArg, `${task.id}: what Apps Agent built and the check accepted`)
-    if (committed) await sharedLibrary.publish()
+    // The next run would build on commits the user's library does not have: no more are started, and the checkout that has them is kept.
+    if (committed) await sharedLibrary.publish().catch(error => {
+      unpublished = `The library at ${sharedLibraryPath} could not take the commit of ${task.id} (${String(error?.message ?? error).slice(0, 300)}). It is kept in ${libraryArg}.`
+      r.library.publishError = unpublished
+      console.error(unpublished)
+    })
     r.library.committed = committed?.files.length ?? 0
   } else {
     await resetLibrary(libraryArg)
     r.library.committed = 0
   }
   r.library.libraryAfter = await libraryState(libraryArg, carryFrom, { listLibrary, reuseState, bundleFingerprint })
+  await saveResult(`${task.id}-${mode}-${rep}`, r)
   console.log(`LIBRARY ${task.id}: ${r.pass ? `${r.library.committed} file(s) committed` : 'nothing kept (the run did not pass)'}`)
   return [r]
 }
 
 let next = 0
+/** Set when a run's commit did not reach the user's library: what happened and where the commit is. */
+let unpublished
+const sharedLibraryPath = libraryArg
 const sharedLibrary = libraryArg ? await isolateLibrary(libraryArg) : undefined
 try {
   await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, async () => {
-    while (next < jobs.length && !budgetStop) {
+    while (next < jobs.length && !budgetStop && !unpublished) {
       const [t, m, r] = jobs[next++]
       record(t.steps ? await runChain(t, m, r) : libraryArg ? await runOnLibrary(t, m, r, sharedLibrary) : [await runTask(t, m, r)])
     }
   }))
 } finally {
-  await sharedLibrary?.dispose()
+  if (!unpublished) await sharedLibrary?.dispose()
 }
 // A budget cap refuses every call on the key, so the jobs left would all error without reaching the
 // model: they are not started, and the report says which never ran rather than counting them as runs.
@@ -851,19 +903,23 @@ await ledgerWrites
 
 // summary
 const by = m => results.filter(r => r.mode === m)
-const avg = (xs, f) => (xs.length ? (xs.reduce((s, x) => s + (f(x) ?? 0), 0) / xs.length) : 0)
+/** The mean over the runs that have the number, or a dash when none has. */
+const avg = (xs, f, digits) => { const known = xs.map(f).filter(Number.isFinite); return known.length ? (known.reduce((s, x) => s + x, 0) / known.length).toFixed(digits) : '-' }
 const lines = [`# Bench ${stamp}`, '', `Model: ${model ? `${model.provider}/${model.model}` : 'profile default'}${manifest.model?.reasoningEffort ? `, reasoning effort ${manifest.model.reasoningEffort}` : ''}. Tasks: ${tasks.map(t => t.id).join(', ')}. Repeats: ${REPEAT}.`, '',
   ...(budgetStop ? [`**Stopped early:** the account's configured budget or quota cap was reached at the provider, which then refuses every call. ${notRun.length} job(s) were never started, so the rates below count ${next} job(s), not ${jobs.length}. Raise or reset the cap, then run again.`, ''] : []),
+  ...(unpublished ? [`**Stopped early:** ${unpublished} ${notRun.length} job(s) were never started.`, ''] : []),
   '| Mode | Pass | False claims | Avg tool calls | Avg tokens | Avg minutes | Errors |', '|---|---|---|---|---|---|---|']
 for (const m of MODES) {
   // An errored run says nothing about the mode: counted in its own column, left out of the rates (report.mjs).
   const rs = by(m).filter(r => !r.error)
-  lines.push(`| ${m} | ${rs.filter(r => r.pass).length}/${rs.length} | ${rs.filter(r => r.falseClaim).length} | ${avg(rs, r => r.toolCalls).toFixed(1)} | ${Math.round(avg(rs, r => r.tokens?.total))} | ${avg(rs, r => r.totalMinutes).toFixed(1)} | ${by(m).filter(r => r.error).length} |`)
+  lines.push(`| ${m} | ${rs.filter(r => r.pass).length}/${rs.length} | ${rs.filter(r => r.falseClaim).length} | ${avg(rs, r => r.toolCalls, 1)} | ${avg(rs, r => r.tokens?.total, 0)} | ${avg(rs, r => r.totalMinutes, 1)} | ${by(m).filter(r => r.error).length} |`)
 }
 lines.push('', '| Task | Level | ' + MODES.join(' | ') + ' |', '|---|---|' + MODES.map(() => '---|').join(''))
 for (const t of tasks) lines.push(`| ${t.id} | ${t.level} | ${MODES.map(m => results.filter(r => (r.chain?.id ?? r.task) === t.id && r.mode === m).map(r => (r.pass ? 'pass' : r.error ? 'error' : r.falseClaim ? 'FALSE CLAIM' : 'fail')).join(', ') || 'not run').join(' | ')} |`)
 await writeFile(join(out, 'summary.md'), `${lines.join('\n')}\n`)
-await writeFile(join(out, 'manifest.json'), `${JSON.stringify({ ...manifest, finishedAt: new Date().toISOString() }, null, 2)}\n`)
+manifest.finishedAt = new Date().toISOString()
+manifest.costs = costs(results, manifest.startedAt, manifest.finishedAt)
+await writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 await writeReport(out)
 if (ledger) console.log(`\nledger: ${ledgerRows} row(s) added to ${ledger}`)
 if (jsonOut) await writeFile(jsonOut, `${JSON.stringify(results, null, 2)}\n`)

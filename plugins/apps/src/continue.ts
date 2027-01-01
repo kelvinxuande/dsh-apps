@@ -42,7 +42,7 @@ const installedBundle = (name: string, record: Pick<RunRecord, 'installs'>) =>
   record.installs.some(i => i.action === 'install_bundle' && !i.isError && basename((i.target ?? '').replace(/^(link|file):/, '').replace(/[\\/]+$/, '')) === name)
 
 /** The message to steer the agent with, and its reason (each is sent once in a session), or undefined when the turn may end. */
-export function continuation(record: RunRecord | undefined): { reason: string; why: string; text: string } | undefined {
+export function continuation(record: RunRecord | undefined, inProfile: (name: string) => boolean = () => false): { reason: string; why: string; text: string } | undefined {
   if (!record) return undefined
   const sent = new Set(record.continuedFor ?? [])
   if (record.continued) sent.add('build')
@@ -59,9 +59,9 @@ export function continuation(record: RunRecord | undefined): { reason: string; w
     if (!built || sent.has('build')) return undefined
     return { reason: 'build', ...built }
   }
-  if (!plan || record.verdict || sent.has('verdict') || !(plan.bundles ?? []).every(b => installedBundle(b.name, record))) return undefined
+  if (!plan || record.verdict || sent.has('verdict') || !(plan.bundles ?? []).every(b => installedBundle(b.name, record) || (!b.build && inProfile(b.name)))) return undefined
   const why = 'every bundle of the plan is installed, and the user\'s verdict is not recorded'
-  return { reason: 'verdict', why, text: `[Apps Agent] Your turn is ending, but ${why}. Finish the hand over now, in this turn: report briefly as the hand-over rules say (unless you already have), then ask with \`ask_user_question\`: "Keep what was built?", with the options "Keep it", "Change something" and "Revert it", and record their answer with \`apps_verdict\`. Then call \`apps_plan\` with no arguments, and end your turn only when its checklist has nothing left but what waits on the user.` }
+  return { reason: 'verdict', why, text: `[Apps Agent] Your turn is ending, but ${why}. Finish the hand over now, in this turn: report briefly as the hand-over rules say (unless you already have), then ask with \`ask_user_question\`: "Keep what was built?", with the options "Keep it", "Change something" and "Revert it", and record their answer with \`apps_verdict\`. Use that result to finish any pending library entries in one call to \`apps_plan\` and report their status.` }
 }
 
 /** Whether the build works (true), has nothing to judge (undefined), or why it does not and what to do next. */

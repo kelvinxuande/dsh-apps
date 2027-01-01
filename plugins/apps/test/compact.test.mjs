@@ -124,6 +124,15 @@ test('the rules a session was given are owed again once its chat is condensed', 
     await updateRecord('s1', 'apps', r => { r.told = ['build'] })
     await g.step()
     assert.deepEqual((await readRecord('s1')).again, ['build'])
+    assert.equal((await readRecord('s1')).compactions[0].outcome, 'condensed')
+    const finish = fake({ value: 90000 })
+    apply(finish.ctx, { afterInstall: 0 })
+    finish.result('plugin_manager', { action: 'install_bundle' })
+    await finish.step()
+    const decision = (await readRecord('s1')).compactions.at(-1)
+    assert.equal(decision.outcome, 'disabled')
+    assert.equal(decision.tokens, 90000)
+    assert.equal(decision.threshold, 0)
   } finally {
     if (was === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = was
     await rm(home, { recursive: true, force: true })

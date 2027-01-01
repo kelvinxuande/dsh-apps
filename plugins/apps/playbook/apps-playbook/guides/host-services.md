@@ -97,7 +97,8 @@ Not the user's key, which belongs in the credential store (`apps_scaffold` kind 
   one in the bundle you are holding. [build]
 - **Don't list `@deepseek-ai` to find out what exists.** The generated catalogue is the list, with a
   line saying what each package is for. [build]
-- **Don't copy a service's code into the bundle.** Name the service in `inject` and call it. [dsh]
+- **Don't copy a service's code into the bundle.** Ask for the service with
+  `ctx.inject([...], scoped => …)` and call it. [dsh]
 - **Don't plan an app around a service you have not seen in `cordis_inspect_list`.** [dsh]
 
 ## Fallback

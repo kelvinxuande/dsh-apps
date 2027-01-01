@@ -29,7 +29,11 @@ import { CHECK, ENVIRONMENT, type Blame } from './blame.js'
 import { profileDir, redact } from './runtime.js'
 import { startWebProfile, type WebProfile } from './web.js'
 import { localOrigins, openTap, swapped, type Exchange, type Received, type Replay, type Tap } from './tap.js'
-import { repeatsFromRecording, replayOf } from './rerun.js'
+import { repeatsFromRecording, replayOf, retryVariant, sheetWriteVariant } from './rerun.js'
+import { retryEvidence, retryService } from './evaluator.js'
+import type { Plan } from './runs.js'
+import { usageOf, sumUsage, type Usage } from './usage.js'
+import { trialApproval } from './trial-approval.js'
 import { CONTRACT_STEP, describeStep, driveScreen, findChrome, NO_CHROME, openAppSteps, stepsProblem, type ScreenResult, type ScreenStep } from './screen.js'
 import { onAppsPage, writeAppsPageBundle } from './apps-page.js'
 import type { KillCount } from './runs.js'
@@ -74,6 +78,14 @@ export interface TrialOptions {
   with?: readonly { dir: string; settings?: Record<string, unknown> }[]
   /** Kind 'app': what a user does on the screen and what it must then show. */
   screen?: readonly ScreenStep[]
+  /** User-controlled reads must fail visibly before a click and recover only after it. */
+  userRetries?: readonly NonNullable<Plan['examples'][number]['retry']>[]
+  /** Host observer for the supplied journey, excluding steps that open the app. */
+  beforeStep?: (step: ScreenStep) => void
+  afterStep?: (step: ScreenStep, index: number) => void
+  expectIssue?: (step: ScreenStep) => string | undefined
+  /** Synthetic Stripe decision, only on a local stand-in in a disposable profile. */
+  simulateRefund?: boolean
   /** Kind `app` with a `task`: do the screen steps before the task, for a task that reads what the screen wrote. Default: the task first. */
   screenFirst?: boolean
   /** Kind 'app': the controls the agreed plan says the screen has, checked on it once the app is open (screen.ts). */
@@ -147,6 +159,11 @@ export interface TrialResult {
   loadFailures: string[]
   completed: boolean
   finalReason?: string
+  providerError?: string
+  shutdownError?: string
+  usage?: Usage
+  attempts?: { phase: string; durationMs: number; copy?: { operator: string; file: string; site?: string; outcome: 'caught' | 'passed' | 'inconclusive' }; usage?: Usage; missingUsage?: string; timing?: TrialResult['timing'] }[]
+  timing?: { taskMs?: number; profileMs?: number; installMs?: number; webMs?: number; browserMs?: number; screenMs?: number; finalMs?: number; exitMs?: number; cleanupMs?: number }
   finalText?: string
   toolsCalled: string[]
   /** Tools with at least one call that returned without error. */
@@ -376,6 +393,7 @@ export function judgeRun(eventsText: string, stderr: string, expect: { tool?: st
     loaded: loadFailures.length === 0,
     completed,
     finalReason: final?.reason?.kind as string | undefined,
+    ...(final?.reason?.kind === 'error' ? { providerError: String(final.reason.error?.message ?? final.reason.error?.code ?? 'provider error') } : {}),
     finalText,
     // A tool served by a bundle's MCP server is registered as mcp__<server>__<name>; either name counts.
     expectToolCalled: expect.tool ? toolsSucceeded.some(t => isTool(t, expect.tool!)) : undefined,
@@ -521,32 +539,70 @@ export async function bundleSources(dir: string): Promise<string[]> {
   return out
 }
 
+export function trialAttempt(phase: string, result: TrialResult) {
+  const { durationMs, timing, usage } = result
+  const missingUsage = usage?.total !== undefined ? undefined
+    : usage?.missing ? 'unreported reply usage'
+    : result.setupError && !result.loaded ? 'setup failed'
+    : result.screen && !timing?.taskMs ? 'browser only'
+    : 'no session usage'
+  return { phase, durationMs, timing, usage, ...(missingUsage ? { missingUsage } : {}) }
+}
+
 export async function runTrial(options: TrialOptions): Promise<TrialResult> {
   const used: { box?: TrialSandbox } = {}
   // What the first run asked its stand-in and was answered, for the runs after it.
   const heard: Exchange[] = []
-  const recording = (options.repeats ?? 1) > 1 && options.tap && !options.tap.replay
-  let result = await trialIn(recording ? { ...options, tap: { ...options.tap, keep: (e: Exchange) => { heard.push(e); options.tap!.keep?.(e) } } } : options, used)
+  const recording = options.tap && !options.tap.replay && ((options.repeats ?? 1) > 1 || options.userRetries?.length || options.screen?.length)
+  const first = recording ? { ...options, tap: { ...options.tap, keep: (e: Exchange) => { heard.push(e); options.tap!.keep?.(e) } } } : options
+  const failures: Exchange[] = []
+  let result = await trialWithRetryEvidence(first, used, failures)
+  const variant = result.ok ? retryVariant(heard, failures) ?? sheetWriteVariant(heard) : undefined
+  const attempts: NonNullable<TrialResult['attempts']> = [trialAttempt('primary', result)]
   const refusedHosts = new Set(used.box?.refused() ?? [])
-  const of = Math.max(1, Math.floor(options.repeats ?? 1))
+  const of = Math.max(variant ? 2 : 1, Math.floor(options.repeats ?? 1))
   if (of > 1 && !result.setupError) {
     let passed = result.ok ? 1 : 0
     let unclear = 0
-    const recorded = repeatsFromRecording(heard)
+    // A one-shot error may already be exhausted, even for a read-only service.
+    const recorded = failures.length > 0 || repeatsFromRecording(heard)
     // Only a pass is run again: a failure is a failure, and a broken twin fails on its first run.
     for (let n = 2; n <= of && result.ok && !options.signal?.aborted; n++) {
       const again: { box?: TrialSandbox } = {}
-      const replay = recorded ? replayOf(heard) : undefined
-      const next = await trialIn({ ...options, ...(replay ? { tap: { replay } } : options.tap?.keep ? { tap: { ...options.tap, keep: (e: Exchange) => options.tap!.keep!({ ...e, run: n }) } } : {}), ...(options.evidenceDir ? { evidenceDir: join(options.evidenceDir, `run-${n}`) } : {}) }, again)
+      const alternate = n === 2 ? variant : undefined
+      const replay = alternate?.replay ?? (recorded ? replayOf(heard) : undefined)
+      const next = await trialWithRetryEvidence({
+        ...options,
+        ...(replay ? { tap: { replay } } : options.tap?.keep ? { tap: { ...options.tap, keep: (e: Exchange) => options.tap!.keep!({ ...e, run: n }) } } : {}),
+        // The stand-in's callbacks see only the original run. The checks observe the replay itself.
+        ...(replay && (variant || failures.length) ? { beforeStep: undefined, afterStep: undefined } : {}),
+        ...(options.evidenceDir ? { evidenceDir: join(options.evidenceDir, `run-${n}`) } : {}),
+      }, again)
+      attempts.push(trialAttempt(alternate?.phase ?? (replay ? 'repeat-replay' : 'repeat'), next))
       for (const h of again.box?.refused() ?? []) refusedHosts.add(h)
+      // A write may carry a value of its own each time (a date): the changed answer to it says nothing when the recording cannot answer.
+      const strict = failures.length > 0 || (alternate !== undefined && alternate.phase !== 'sheet-range')
+      if (replay && strict && (replay.seen.loose || replay.seen.unknown)) {
+        next.ok = false
+        next.setupError = 'The replay reached a request outside the recording. Check the initial service state and run it again.'
+      }
       if (next.ok) { passed++; continue }
       // It asked for something the first run did not, which the recording cannot answer: that says nothing of the bundle.
-      if (replay && replay.seen.loose + replay.seen.unknown > 0) { unclear++; continue }
+      if (!strict && replay && replay.seen.loose + replay.seen.unknown > 0) { unclear++; continue }
+      if (alternate && (!next.setupError || next.setupError.startsWith('the screen failed'))) {
+        const message = alternate.message
+        next.issues.push({ tool: 'service', level: 'error', message })
+        if (next.setupError) next.setupError = `${message} ${next.setupError}`
+      }
       // What failed is what the caller reads; the trial's folder stays the first run's.
-      result = { ...next, ok: false, ...(result.evidence ? { evidence: result.evidence } : {}), hints: [`the same trial passed ${passed} time${passed === 1 ? '' : 's'} and then failed (run ${n} of ${of}). A pass that does not repeat is chance: make the behaviour hold every time, or make the check one the behaviour decides (a value the tool returns, not a phrase the model may or may not write).`, ...(next.hints ?? [])] }
+      const hint = alternate
+        ? alternate.hint
+        : `the same trial passed ${passed} time${passed === 1 ? '' : 's'} and then failed (run ${n} of ${of}). A pass that does not repeat is chance: make the behaviour hold every time, or make the check one the behaviour decides (a value the tool returns, not a phrase the model may or may not write).`
+      result = { ...next, ok: false, ...(result.evidence ? { evidence: result.evidence } : {}), hints: [hint, ...(next.hints ?? [])] }
     }
     result.passes = { of: of - unclear, passed, ...(unclear ? { unclear } : {}) }
   }
+  result.attempts = attempts
   result.sandbox = used.box ? { on: true, hosts: used.box.hosts, refused: [...refusedHosts] } : { on: false }
   const refused = result.sandbox.refused ?? []
   if (refused.length) result.hints = [...(result.hints ?? []), REFUSED_HOSTS(refused, options.sandboxHosts !== undefined)]
@@ -554,11 +610,49 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
   if (result.evidence) {
     const summary = join(result.evidence, 'summary.json')
     const text = await readFile(summary, 'utf8').catch(() => undefined)
-    if (text) await writeFile(summary, `${JSON.stringify({ ...JSON.parse(text), sandbox: result.sandbox, ...(result.passes ? { passes: result.passes } : {}), ...(result.hints ? { hints: result.hints } : {}) }, null, 2)}\n`).catch(() => undefined)
+    if (text) await writeFile(summary, `${JSON.stringify({ ...JSON.parse(text), attempts, timing: result.timing, sandbox: result.sandbox, ...(result.passes ? { passes: result.passes } : {}), ...(result.hints ? { hints: result.hints } : {}) }, null, 2)}\n`).catch(() => undefined)
   }
   return result
 }
 const REFUSED_HOSTS = (hosts: string[], real: boolean) => `the trial's sandbox refused calls to ${hosts.join(', ')}. A trial ${real ? 'that holds the user\'s credential reaches its model route, the service host the plan\'s brief names and the ports of this machine its \`settings\` name, and nothing else: no package registry, so what it needs must be installed in the bundle before the trial' : 'reaches its model route, the package registries and the ports of this machine its \`settings\` name, and nothing else'}. If the bundle was calling its service, give it a stand-in on this machine through \`settings\`; the service itself is called only in a trial the user agreed to (\`real\`), at the address the plan's brief names.`
+
+/** Observe each run independently so one successful click cannot cover a different run. */
+async function trialWithRetryEvidence(options: TrialOptions, used: { box?: TrialSandbox }, failures?: Exchange[]) {
+  if (!options.userRetries?.length) return trialIn(options, used)
+  const requests: Exchange[] = []
+  const checks = options.userRetries.map(retry => retryEvidence(retry, requests))
+  const result = await trialIn({
+    ...options,
+    tap: { ...options.tap, keep: e => { requests.push(e); options.tap?.keep?.(e) } },
+    beforeStep: step => { options.beforeStep?.(step); checks.forEach(c => c.beforeStep(step)) },
+    afterStep: (step, index) => { options.afterStep?.(step, index); checks.forEach(c => c.afterStep(step)) },
+  }, used)
+  if (!result.ok) return result
+  if (checks.some(c => !c.passed())) {
+    result.ok = false
+    result.issues.push({ tool: 'service', level: 'error', message: 'The retry needs one failed read before the button and one successful read of the same resource afterward.' })
+    return result
+  }
+  const settings = [options.settings, ...(options.with ?? []).map(w => w.settings)]
+  for (const [index, check] of checks.entries()) {
+    const retry = options.userRetries[index]!
+    const setting = retry.setting ?? 'baseUrl'
+    const target = retryService(setting, settings)
+    const failed = check.failure()!
+    if ((target && !target(failed)) || (retry.setting && !target)) {
+      result.ok = false
+      result.issues.push({ tool: 'service', level: 'error', message: `The retry must recover a failed read from ${setting}. Fail one input read on that service once without Retry-After, keep canned model answers healthy, and repeat the same read only after the user clicks. Propagate that failure through the app instead of skipping the missing input.` })
+      return result
+    }
+    if (failed.answerHeaders['retry-after']) {
+      result.ok = false
+      result.issues.push({ tool: 'service', level: 'error', message: 'The stand-in told the app when to retry. Test a one-time service failure without Retry-After for the user-controlled retry and check automatic pacing separately.' })
+      return result
+    }
+    failures?.push(failed)
+  }
+  return result
+}
 
 /** One run of a trial, with its taps in place when it has any. The caller reads the stand-in's own addresses, never a tap's. */
 async function trialIn(options: TrialOptions, used: { box?: TrialSandbox }): Promise<TrialResult> {
@@ -567,7 +661,7 @@ async function trialIn(options: TrialOptions, used: { box?: TrialSandbox }): Pro
   const named = localOrigins([options.settings, (options.with ?? []).map(w => w.settings)])
   const origins: string[] = []
   // An address nothing answers at is left as it is, so the bundle meets the same refused connection.
-  for (const o of named) if (replay ? replay.exchanges.some(e => e.origin === o) : await accepts(Number(new URL(o).port))) origins.push(o)
+  for (const o of named) if (replay ? replay.strict || replay.exchanges.some(e => e.origin === o) : await acceptsAt(o)) origins.push(o)
   const taps: Tap[] = []
   try {
     for (const o of origins) taps.push(await openTap(o, options.tap))
@@ -576,7 +670,7 @@ async function trialIn(options: TrialOptions, used: { box?: TrialSandbox }): Pro
       ...options,
       ...(options.settings ? { settings: swapped(options.settings, to) } : {}), ...(options.with ? { with: options.with.map(w => ({ ...w, ...(w.settings ? { settings: swapped(w.settings, to) } : {}) })) } : {}),
       task: swapped(options.task, to), ...(options.expectText ? { expectText: swapped(options.expectText, to) } : {}), ...(options.screen ? { screen: options.screen.map(s => swapped(s, to)) } : {}),
-      sandboxPorts: [...(options.sandboxPorts ?? []), ...localPorts(origins)],
+      sandboxPorts: [...(options.sandboxPorts ?? []), ...localPorts(replay?.strict ? [] : origins)],
     }, used)
     return swapped(result, taps.map(t => [t.url, t.origin] as const))
   } finally { await Promise.all(taps.map(t => t.close())) }
@@ -584,6 +678,7 @@ async function trialIn(options: TrialOptions, used: { box?: TrialSandbox }): Pro
 
 async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Promise<TrialResult> {
   const started = Date.now()
+  const timing: NonNullable<TrialResult['timing']> = {}
   const dir = resolve(options.dir)
   const base = await mkdtemp(join(tmpdir(), 'apps-trial-'))
   const home = join(base, 'home')
@@ -622,6 +717,7 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
     const create = await run(options.dsh, ['--profile', 'trial', '--from-default-profile', boot || session ? 'web' : 'headless', '--help'], { cwd: work, timeoutMs: 120_000, env, signal: options.signal })
     if (create.code !== 0) return blank(`could not create the trial profile: ${create.output.slice(-800)}`, ENVIRONMENT('the trial\'s profile could not be made, which is before the bundle is installed in it'))
     // The connectors an app names go in first, as they do in the user's profile.
+    timing.profileMs = Date.now() - started
     const others = (options.with ?? []).map(w => ({ ...w, dir: resolve(w.dir) }))
     const screenSteps: readonly ScreenStep[] = viaApps ? [...openAppSteps(packageName), ...(options.screen ?? [])] : options.screen ?? []
     const pageFolder = viaApps ? [await writeAppsPageBundle(join(home, 'apps-page'))] : []
@@ -630,6 +726,7 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
       if (add.code !== 0) return blank(`could not install ${folder === dir ? 'the bundle' : `the bundle in \`with\` (${folder})`} into the trial profile: ${add.output.slice(-800)}`)
     }
 
+    timing.installMs = Date.now() - started - timing.profileMs
     const sourcePatch = await readFile(join(options.sourceProfileDir ?? profileDir(), 'cordis.patch.yml'), 'utf8').catch(() => '[]')
     const rows = modelRows(sourcePatch)
     if (options.provider || options.model) {
@@ -714,7 +811,7 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
 
     if (session) {
       if (options.evidenceDir) await mkdir(options.evidenceDir, { recursive: true })
-      const result = await trialWeb({ ...options, dsh }, { home, work, env: runEnv, secrets, started, screenSteps, expose: used.box?.expose, appTile: viaApps ? packageName : undefined, noModel })
+      const result = await trialWeb({ ...options, dsh }, { home, work, env: runEnv, secrets, started, timing, screenSteps, expose: used.box?.expose, appTile: viaApps ? packageName : undefined, noModel })
       if (options.evidenceDir) {
         await writeFile(join(options.evidenceDir, 'summary.json'), redact(`${JSON.stringify({ kind: options.kind ?? 'task', ...result }, null, 2)}\n`, secrets))
         result.evidence = options.evidenceDir
@@ -726,6 +823,7 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
     let headless, eventsText = '', stderr = '', judged
     let rateLimitRetries = 0
     probe = watchPorts(listeners)
+    const taskStarted = Date.now()
     for (;;) {
       headless = await run(dsh, ['--profile', 'trial', '--json', '--approval-policy', 'never', options.task], { cwd: work, timeoutMs: options.timeoutMs ?? 300_000, env: runEnv, signal: options.signal, settle: { when: TASK_ENDED, graceMs: options.exitGraceMs ?? EXIT_GRACE_MS } })
       ;[eventsText, stderr] = splitOutput(headless.output)
@@ -735,9 +833,15 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
       await new Promise(r => setTimeout(r, RATE_LIMIT_WAIT_MS * rateLimitRetries))
     }
     probe.stop()
+    timing.taskMs = Date.now() - taskStarted
 
     const logs = await Promise.all((await findSessionLogs(home)).map(async path => ({ path, bytes: await readFile(path), compressed: path.endsWith('.zstd') })))
     const log = logs[0]
+    const usage = logs.length ? sumUsage(logs.flatMap(l => {
+      const text = l.compressed ? decompressLog(l.bytes) : l.bytes.toString()
+      const events = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line) } catch { return {} } })
+      return [usageOf(events), usageOf(events, 'compaction/summary')]
+    })) : undefined
     const header = log ? readRequestHeader(log.bytes, log.compressed) : { tools: [] as ToolSchema[] }
     // Every log counts: the run that passed may not be the first (a rate limit repeats the run in a
     // new session). No log at all, with tool results claimed, is as unbacked as a log without them.
@@ -765,6 +869,10 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
       evidence = options.evidenceDir
     }
 
+    if (headless.finalAt && headless.exitAt) {
+      timing.finalMs = headless.finalAt - started
+      timing.exitMs = headless.exitAt - started
+    }
     const bundleToolCalled = options.expectBundleTool ? judged.toolsSucceeded.some(t => bundleTools.some(b => b.name === t)) : undefined
     // The error counts when dsh's own log holds it too, as a result does (unbackedClaims).
     const logged = options.expectError ? logs.map(l => sessionFacts(l.bytes, l.compressed)).filter(f => f !== undefined) : []
@@ -776,7 +884,10 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
       ...(bundleToolCalled !== undefined ? { bundleToolCalled } : {}), allTools: header.tools.map(t => t.name),
       model: header.model, durationMs: Date.now() - started, ...(evidence ? { evidence } : {}),
       ...(headless.timedOut ? { setupError: `the task did not finish within ${(options.timeoutMs ?? 300_000) / 1000} s` } : {}),
-      ...(headless.lingered ? { leftOpen: true, setupError: leftOpenProblem(options.exitGraceMs ?? EXIT_GRACE_MS) } : {}),
+      ...(usage ? { usage } : {}),
+      timing,
+      ...(judged.providerError ? { providerError: redact(judged.providerError, secrets) } : {}),
+      ...(headless.lingered ? { leftOpen: true, shutdownError: leftOpenProblem(options.exitGraceMs ?? EXIT_GRACE_MS), setupError: leftOpenProblem(options.exitGraceMs ?? EXIT_GRACE_MS) } : {}),
       ...(judged.rateLimited ? { setupError: `the model provider's rate limit ended the run (tried ${rateLimitRetries + 1} times); this says nothing about the plugin, so run the trial again in a few minutes` } : {}),
       ...(rateLimitRetries ? { rateLimitRetries } : {}),
       ...(listeners.length ? { listeners } : {}),
@@ -795,7 +906,9 @@ async function trialRun(options: TrialOptions, used: { box?: TrialSandbox }): Pr
   } finally {
     probe?.stop()
     await used.box?.stop().catch(() => undefined)
+    const cleanup = Date.now()
     await rm(base, { recursive: true, force: true })
+    timing.cleanupMs = Date.now() - cleanup
   }
 }
 
@@ -818,15 +931,21 @@ export function freePort(): Promise<number> {
   })
 }
 
-/** Whether something accepts a TCP connection on 127.0.0.1:port right now. */
-export function accepts(port: number, timeoutMs = 500): Promise<boolean> {
+/** Whether something accepts a TCP connection on a port of this machine right now. */
+export function accepts(port: number, timeoutMs = 500, host = '127.0.0.1'): Promise<boolean> {
   return new Promise(resolve => {
-    const socket = connect({ port, host: '127.0.0.1' })
+    const socket = connect({ port, host })
     const done = (ok: boolean) => { socket.destroy(); resolve(ok) }
     socket.setTimeout(timeoutMs, () => done(false))
     socket.once('connect', () => done(true))
     socket.once('error', () => done(false))
   })
+}
+
+/** The same for an origin, at the host it names: `localhost` may be the IPv6 address alone. */
+export function acceptsAt(origin: string): Promise<boolean> {
+  const { hostname, port } = new URL(origin)
+  return accepts(Number(port), 500, hostname.replace(/^\[|\]$/g, ''))
 }
 
 /**
@@ -866,12 +985,14 @@ function credit(screen: ScreenResult, opened: number): { screenPassed: number; s
   return { screenPassed: Math.max(0, screen.passed - opened), screenTotal: Math.max(0, screen.total - opened) }
 }
 
-async function trialWeb(options: TrialOptions, t: { home: string; work: string; env: NodeJS.ProcessEnv; secrets: string[]; started: number; screenSteps: readonly ScreenStep[]; appTile?: string; /** Why the trial's dsh has no model it can use (noUsableModel). */ noModel?: string; expose?: (port: number) => Promise<void> }): Promise<TrialResult> {
+async function trialWeb(options: TrialOptions, t: { home: string; work: string; env: NodeJS.ProcessEnv; secrets: string[]; started: number; timing: NonNullable<TrialResult['timing']>; screenSteps: readonly ScreenStep[]; appTile?: string; /** Why the trial's dsh has no model it can use (noUsableModel). */ noModel?: string; expose?: (port: number) => Promise<void> }): Promise<TrialResult> {
   const { screenSteps } = t
   const viaApps = Boolean(t.appTile)
   const packageName = t.appTile ?? ''
   const fail = (setupError: string, extra: Partial<TrialResult> = {}): TrialResult => ({ ...notRun(redact(setupError, t.secrets), Date.now() - t.started), ...extra })
   const kind = options.kind ?? 'task'
+  const webStart = Date.now()
+  let approval: Awaited<ReturnType<typeof trialApproval>> | undefined
   let web: WebProfile
   try {
     web = await startWebProfile({ dsh: options.dsh, profile: 'trial', home: t.home, cwd: t.work, env: t.env, signal: options.signal, expose: t.expose })
@@ -879,6 +1000,7 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
     return fail((error as Error).message)
   }
   try {
+    t.timing.webMs = Date.now() - webStart
     const roster = ((await web.call<{ presets?: { id: string; name?: string; broken?: string }[] }>('agentPresets/list', {})).presets ?? [])
     const sources = await bundleSources(resolve(options.dir))
     const adds = await addedModes(resolve(options.dir), sources)
@@ -902,6 +1024,7 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
     // The chat task and the screen steps, in the order asked for: the screen last unless what the task reads is what the screen wrote.
     const runSession = async () => {
       if (target || task) {
+        const taskStarted = Date.now()
         const { sessionId } = await web.call<{ sessionId: string }>('session/create', { request: { cwd: t.work, ...(target ? { agentPreset: target.id } : {}) } })
         await web.call('session/prompt', { request: { requestId: `trial-${Date.now()}`, sessionId, mode: 'queue', content: [{ type: 'text', text: task || 'Reply with OK.' }] } })
         // dsh answers idle, input-required (a question or an approval nobody is there to give) or
@@ -916,6 +1039,9 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
           if (task ? reason === 'input-required' || events.some(e => e.type === 'turn/end') || Date.now() > deadline : reason !== 'timeout' || i >= 7) break
           if (reason !== 'timeout') await new Promise(r => setTimeout(r, 1_000))
         }
+        t.timing.taskMs = Date.now() - taskStarted
+        const metered = events.map(e => ({ type: e.type, data: e.data }))
+        const usage = sumUsage([usageOf(metered), usageOf(metered, 'compaction/summary')])
         const header = events.find(e => e.type === 'request/header')?.data?.header
         const tools: string[] = (header?.tools ?? []).map((x: { name: string }) => x.name)
         const missingTools = target ? (options.mode?.requireTools ?? []).filter(n => !tools.includes(n)) : []
@@ -935,6 +1061,7 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
         if (header && !target) issues.push(...declared.filter(n => !tools.some(x => isTool(x, n))).map(n => ({ tool: n, level: 'error' as const, message: 'declared in the source but never reached the model (not registered, or the plugin did not load)' })))
         sessionOk = Boolean(header) && !seen.turnError && missingTools.length === 0 && forbiddenTools.length === 0 && (!facts || (facts.turnEnded && ran.expectErrorShown !== false && ran.expectToolCalled !== false && ran.expectTextFound !== false))
         part = {
+          ...(usage.messages ? { usage } : {}),
           completed: Boolean(header) && (!facts || facts.turnEnded), finalReason: !header ? 'no model request' : facts ? (facts.turnEnded ? 'task ended' : 'task did not end') : 'mode opened',
           toolsCalled: facts?.toolsCalled ?? [], bundleTools: tools.filter(x => declared.some(n => isTool(x, n))), ...ran, model: header?.config,
           ...(target ? { modeTested: target.id, modeTools: tools, missingTools, forbiddenTools } : { allTools: tools }),
@@ -949,7 +1076,19 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
     let screen: ScreenResult | undefined
     const runScreen = async () => {
       if (kind !== 'app') return
-      screen = await driveScreen({ chrome: options.chrome ?? findChrome()!, url: web.url, steps: screenSteps, signal: options.signal, ...(options.evidenceDir ? { screenshot: join(options.evidenceDir, 'screen.png') } : {}), ...(options.screensDir ? { shots: options.screensDir } : {}), ...(options.contract?.length ? { contract: { controls: options.contract, after: viaApps ? openAppSteps(packageName).length : 0 } } : {}) })
+      const opened = screenSteps.length - (options.screen?.length ?? 0)
+      const afterStep = (step: ScreenStep, index: number) => {
+        if (index >= opened) options.afterStep?.(step, index - opened)
+      }
+      if (options.simulateRefund && screenSteps.some(s => s.action === 'click' && s.text === 'Confirm refund')) {
+        const base = options.settings?.baseUrl
+        if (typeof base !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+(?:\/v1)?\/?$/.test(base)) throw new Error('Simulated approval requires a local stand-in.')
+        await web.call('session/create', { request: { cwd: t.work } })
+        approval = await trialApproval(web.url)
+      }
+      const screenStart = Date.now()
+      screen = await driveScreen({ expectIssue: options.expectIssue, onBrowserReady: ms => { t.timing.browserMs = ms }, beforeStep: step => { approval?.beforeStep(step); options.beforeStep?.(step) }, afterStep, chrome: options.chrome ?? findChrome()!, url: web.url, steps: screenSteps, signal: options.signal, ...(options.evidenceDir ? { screenshot: join(options.evidenceDir, 'screen.png') } : {}), ...(options.screensDir ? { shots: options.screensDir } : {}), ...(options.contract?.length ? { contract: { controls: options.contract, after: viaApps ? openAppSteps(packageName).length : 0 } } : {}) })
+      t.timing.screenMs = Date.now() - screenStart - (t.timing.browserMs ?? 0)
     }
     if (options.screenFirst) { await runScreen(); await runSession() } else { await runSession(); await runScreen() }
     if (screen) {
@@ -970,15 +1109,18 @@ async function trialWeb(options: TrialOptions, t: { home: string; work: string; 
           : `the screen failed at "${stopped.step}": ${stopped.detail}`
       }
     }
+    // An entry that starts late reports its failure after the ready line: read the log again once the session and the screen have run.
+    loadFailures.push(...loadFailureLines(web.log()).filter(l => !loadFailures.includes(l)))
     const ok = sessionOk && issues.length === 0 && loadFailures.length === 0 && (!screen || screen.ok)
     return {
-      ok, loaded: loadFailures.length === 0, loadFailures, completed: false, toolsCalled: [], bundleTools: [], issues, ...part, durationMs: Date.now() - t.started,
+      ok, timing: t.timing, loaded: loadFailures.length === 0, loadFailures, completed: false, toolsCalled: [], bundleTools: [], issues, ...part, durationMs: Date.now() - t.started,
       ...(kind === 'task' ? {} : { modes: added }),
       ...(screen ? { screen: [...screen.steps, ...screenSteps.slice(screen.steps.filter(s => s.step !== CONTRACT_STEP).length).map(x => ({ step: describeStep(x), ok: false, detail: 'not reached' }))], ...credit(screen, screenSteps.length - (options.screen?.length ?? 0)), ...(screen.controls ? { controls: screen.controls } : {}), ...(screen.pageErrors.length ? { pageErrors: screen.pageErrors } : {}), ...(screen.shots?.length ? { shots: screen.shots } : {}), ...(screen.shotsNote ? { shotsNote: screen.shotsNote } : {}) } : {}),
     }
   } catch (error) {
     return fail((error as Error).message)
   } finally {
+    approval?.close()
     await web.stop()
   }
 }

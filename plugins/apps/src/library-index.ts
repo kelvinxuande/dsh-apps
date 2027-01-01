@@ -32,7 +32,9 @@ export function repositoryUrl(remote: string): string | undefined {
   try { url = new URL(scp ? `https://${scp[1]}/${scp[2]}` : r) } catch { return undefined }
   if (!['https:', 'http:', 'ssh:', 'git:'].includes(url.protocol) || !url.hostname) return undefined
   const path = url.pathname.replace(/\.git$/, '').replace(/\/+$/, '')
-  return path.split('/').filter(Boolean).length >= 2 ? `https://${url.hostname}${path}` : undefined
+  // A web remote keeps the port it names; an ssh port is not the web's.
+  const web = /^https?:$/.test(url.protocol) && url.port
+  return path.split('/').filter(Boolean).length >= 2 ? `${web ? url.protocol : 'https:'}//${web ? url.host : url.hostname}${path}` : undefined
 }
 
 export interface Left { name: string; why: string }
@@ -84,9 +86,10 @@ async function unlisted(root: string, item: Item, run: Git): Promise<string | un
   if (!item.evidence.includes(item.fingerprint)) return 'its folder has changed since the trial its entry names'
   if (!item.version) return 'its package.json has no version'
   if (!await committed(root, item, run)) return 'it or its entry is not committed as it is'
-  const path = relative(root, item.dir).split(sep).join('/')
-  const commit = (await run(root, ['log', '-1', '--format=%H', '--', path])).out.trim()
-  if ((await run(root, ['branch', '-r', '--contains', commit])).out.trim() === '') return 'the commit that holds it is not pushed'
+  for (const [what, at] of [['it', item.dir], ['its entry', item.entry]] as const) {
+    const commit = (await run(root, ['log', '-1', '--format=%H', '--', relative(root, at).split(sep).join('/')])).out.trim()
+    if ((await run(root, ['branch', '-r', '--contains', commit])).out.trim() === '') return `the commit that holds ${what} is not pushed`
+  }
   return undefined
 }
 

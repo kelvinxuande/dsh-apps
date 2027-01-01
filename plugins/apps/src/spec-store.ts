@@ -59,8 +59,12 @@ export async function keepDescription(url: string, o: { fetch?: typeof fetch; si
   return undefined
 }
 
+export function specAddresses(brief: Brief | undefined): string[] {
+  return [...new Set([brief, ...(brief?.surfaces ?? [])].map(specAddress).filter((url): url is string => Boolean(url)))]
+}
+
 /** The descriptions of a plan's bundles that are kept here. */
 export async function planDescriptions(plan: Pick<Plan, 'bundles'> | undefined): Promise<Description[]> {
-  const urls = [...new Set((plan?.bundles ?? []).map(b => specAddress(b.brief)).filter((u): u is string => Boolean(u)))]
+  const urls = [...new Set((plan?.bundles ?? []).flatMap(b => specAddresses(b.brief)))]
   return (await Promise.all(urls.map(u => keptDescription(u)))).filter((d): d is Description => Boolean(d))
 }

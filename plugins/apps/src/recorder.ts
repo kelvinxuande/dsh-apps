@@ -3,7 +3,7 @@
  * session running in Apps Agent. It watches dsh's own session events, so a record
  * exists even when the model never calls an Apps Agent tool.
  */
-import type { RunRecord } from './runs.js'
+import { patchFiles, type RunRecord } from './runs.js'
 import { READERS, bodyWords } from './plan.js'
 import { addressExamples } from './requests.js'
 
@@ -49,11 +49,12 @@ export function applyEvent(record: RunRecord, event: SessionEvent): void {
       const tool = String(data.name ?? '')
       const args = parseArgs(data.arguments) as Record<string, unknown> | undefined
       const use: RunRecord['tools'][number] & { callId?: string } = { at, tool }
-      if (KEEP_ARGS.test(tool)) use.args = shorten(args)
+      // A patch is cut like any long text, so the files it names are kept beside it.
+      const patched = tool === 'apply_patch' ? patchFiles(args?.input ?? args?.patch) : []
+      if (KEEP_ARGS.test(tool)) use.args = patched.length ? { ...(shorten(args) as object), files: patched } : shorten(args)
       use.callId = String(data.callId ?? '')
       record.tools.push(use)
-      for (const key of ['path', 'file_path', 'filePath']) {
-        const p = args?.[key]
+      for (const p of [args?.path, args?.file_path, args?.filePath, ...patched]) {
         if ((tool === 'write' || tool === 'edit' || tool === 'apply_patch') && typeof p === 'string' && !record.files.includes(p)) record.files.push(p)
       }
       if (tool === 'plugin_manager') {
@@ -84,10 +85,11 @@ export function applyEvent(record: RunRecord, event: SessionEvent): void {
       }
       break
     }
+    case 'compaction/summary':
     case 'assistant/message': {
       // What each model reply cost, with its time, so that a stage of the build has a cost (stages.ts).
       const u = data.usage as { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number } | undefined
-      if (u) (record.usage ??= []).push({ at, input: u.inputTokens ?? 0, output: u.outputTokens ?? 0, ...(u.cacheReadTokens ? { cacheRead: u.cacheReadTokens } : {}) })
+      if (u) (record.usage ??= []).push({ at, ...(event.type === 'compaction/summary' ? { summary: true } : {}), input: u.inputTokens ?? 0, output: u.outputTokens ?? 0, ...(u.cacheReadTokens ? { cacheRead: u.cacheReadTokens } : {}) })
       break
     }
     case 'user/message': {
@@ -115,7 +117,7 @@ export function applyEvent(record: RunRecord, event: SessionEvent): void {
 const ASKED_LIMIT = 20_000
 
 /** The event types the recorder acts on; anything else is skipped without touching disk. */
-export const RECORDED = new Set(['request/header', 'tool/call', 'tool/result', 'assistant/message', 'user/message', 'turn/end'])
+export const RECORDED = new Set(['request/header', 'tool/call', 'tool/result', 'assistant/message', 'user/message', 'turn/end', 'compaction/summary'])
 
 const NAMED_LIMIT = 2000
 /**

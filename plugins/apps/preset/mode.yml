@@ -45,7 +45,7 @@ into:
         config:
           # Condense at the first step after the user's agreement to the plan when the chat holds at least this many tokens. 0: never.
           # afterAgreement: 40000
-          # Condense at the first step after an install when the chat holds at least this many tokens. 0: never.
+          # Condense at the first step after the last planned install when the chat holds at least this many tokens. 0: never.
           # afterInstall: 0
           # Condense at any step when the chat holds at least this many tokens. 0: never.
           # limit: 150000

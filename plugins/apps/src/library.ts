@@ -30,7 +30,7 @@ import { parse } from 'yaml'
 import { compareVersions, appsHome, satisfies } from './runtime.js'
 import { bundleFingerprint } from './fingerprint.js'
 import { trialNumber, provenAgainst, verifyEvidence, type Proof } from './evidence.js'
-import { readRecord } from './runs.js'
+import { readRecord, type PlanBundle } from './runs.js'
 
 export const SHELVES = { connector: 'connectors', app: 'apps', plugin: 'plugins' } as const
 export type Role = keyof typeof SHELVES
@@ -172,7 +172,7 @@ export const shortenedEvidence = (item: Pick<Item, 'evidence' | 'fingerprint'>):
 export const SHORTENED = (f: string) => `its evidence gives fingerprint ${f}, the start of the folder's and not the whole of it, so no trial can be matched to it: give the whole value of the trial's \`bundle fingerprint:\` line`
 
 /** Whether a library bundle may be installed as it is, with no new trial; `why` says what stands in the way. */
-export async function reuseState(root: string, item: Item, opts: { dshVersion?: string; git?: Git; /** Where the run records are (default: this dsh home's). */ runs?: string } = {}): Promise<{ asIs: boolean; why?: string; with?: { dir: string; fingerprint: string }[]; /** With asIs: what the record shows it was proven against. */ against?: 'real' | 'stand-in' }> {
+export async function reuseState(root: string, item: Item, opts: { dshVersion?: string; git?: Git; /** Where the run records are (default: this dsh home's). */ runs?: string } = {}): Promise<{ asIs: boolean; approval?: PlanBundle['protectedWrites']; why?: string; with?: { dir: string; fingerprint: string }[]; /** With asIs: what the record shows it was proven against. */ against?: 'real' | 'stand-in' }> {
   if (item.packageError) return { asIs: false, why: item.packageError }
   if (item.entryError) return { asIs: false, why: `its entry is there, and ${item.entryError}` }
   if (!item.status) return { asIs: false, why: 'it has no entry' }
@@ -195,7 +195,8 @@ export async function reuseState(root: string, item: Item, opts: { dshVersion?: 
         if (await bundleFingerprint(w.dir) !== w.fingerprint) changed.push(w.dir)
       }
       if (changed.length) { reasons.push('connector changed since the trial: ' + changed.join(', ')); continue }
-      return { asIs: true, against: provenAgainst(record, item.fingerprint), ...(trial?.with?.length ? { with: trial.with } : {}) }
+      const approval = trial?.approvalProof ? record.plan?.bundles?.find(b => b.name === item.name)?.protectedWrites : undefined
+      return { asIs: true, ...(approval ? { approval } : {}), against: provenAgainst(record, item.fingerprint), ...(trial?.with?.length ? { with: trial.with } : {}) }
     }
     reasons.push('the verified run record is no longer available')
   }

@@ -96,6 +96,25 @@ export interface Written {
   questions?: string[]
 }
 
+/** Each confirmation consumes a distinct approval and changes its account. The recording
+ * of one refund cannot authorize a second one or answer a request for another charge.
+ */
+export function isolateRefunds(written: Written): Written {
+  const confirms = (j: Journey) => j.steps.some(s => s.action === 'click' && s.text === 'Confirm refund')
+  const shared = written.journeys.filter(j => !j.held && !j.aside && !j.setup)
+  const writes = shared.filter(confirms)
+  if (!written.journeys.some(confirms)) return written
+  // Keep a shared journey when every example confirms a refund.
+  const first = writes.length === shared.length ? writes[0] : undefined
+  const journeys = written.journeys.map(j => {
+    if (j.aside || j.setup || !confirms(j)) return j
+    if (j.held) return { ...j, aside: 'a separate approval and a fresh account are needed for this combined check' }
+    if (j === first) return j
+    return { ...j, setup: 'a fresh, isolated Stripe simulator with this charge still refundable and the response specified in the example' }
+  })
+  return { ...written, journeys }
+}
+
 const evaluatorRoot = (env: NodeJS.ProcessEnv = process.env) => join(appsHome(env), 'evaluator')
 export const evaluatorDir = (session: string, bundle: string, env: NodeJS.ProcessEnv = process.env) => join(evaluatorRoot(env), session.replace(/[^\w.-]/g, '_'), bundle.replace(/[^\w.-]/g, '_'))
 
@@ -112,12 +131,13 @@ The app is already open when a journey starts: the host opens it from its tile. 
      {"action": "click", "text": "<the button's words>"}
      {"action": "upload", "label": "<the file field>", "file": "<the sample file's path>"}
      {"action": "expect", "text": "<text that must be on the screen>"}
+   For a repeated button or status in a list, use "row" on the click or expect with the visible identifier from the example. Use the same identifier when checking the result.
 
    Name a field by the label the plan gives it and a button by the words the plan gives it. Use only labels, button words and wording the plan states: never invent a field, a button or a message, and never use a CSS selector. If an example needs something the plan does not name, leave that journey out and say so in "questions", naming the example's id there.
 
    A "type" replaces what the field held, as a person who selects a filled field and types over it; with "" as its "text" it clears the field, which is how a journey takes a filter off again.
 
-   To choose from a list (a dropdown), use "type" with the list's label and the option's words as "text". To tick a box, "click" its label. To give a file, use "upload" with the path of a sample file the plan names (such as test/sample.png): never type a file's name into a field, and when the plan names no sample file for an example that needs one, leave that journey out and say so in "questions".
+   To choose from a list (a dropdown), use "type" with the list's label and the option's words as "text". To tick a box, "click" its label. To give a file, use "upload" with the path of a sample file the plan names (such as test/sample.png). For a single selection of several files, give "file" as an ordered array of the paths named in the example or its sent values: never type a file's name into a field, and when the plan names no sample file for an example that needs one, leave that journey out and say so in "questions".
 
    An example about what the app shows as soon as it is opened needs no click or typing: its journey is the "expect" steps alone.
 
@@ -134,6 +154,60 @@ The app is already open when a journey starts: the host opens it from its tile. 
 Answer with one JSON object and nothing else:
 {"journeys": [{"example": "<the example's id>", "steps": [...]}, {"example": "<the id of one that starts elsewhere>", "setup": "<what must be in place first>", "steps": [...]}, {"example": "<the first of the two>", "held": true, "joins": ["<id>", "<id>"], "steps": [...]}], "questions": ["<anything the plan leaves unsaid>"], "outside": ["<the id of an example nothing on the panel shows>"]}`
 
+/** One failed read, one user action, and a distinct result after the action. */
+export function showsRetry(steps: readonly ScreenStep[], retry: NonNullable<Plan['examples'][number]['retry']>): boolean {
+  const clicks = steps.filter(s => s.action === 'click' && s.text === retry.button)
+  if (clicks.length !== 1) return false
+  const index = steps.indexOf(clicks[0]!)
+  return steps.slice(0, index).some(s => s.action === 'expect' && s.text === retry.failure)
+    && steps.slice(index + 1).some(s => s.action === 'expect' && s.text === retry.recovery)
+}
+
+/** Match the service address as configured, including a path prefix on a shared stand-in. */
+export function retryService(setting: string, settings: readonly (Record<string, unknown> | undefined)[]) {
+  const addresses = settings.flatMap(values => Object.entries(values ?? {}).flatMap(([name, address]) => {
+    if (typeof address !== 'string' || !URL.canParse(address)) return []
+    const url = new URL(address)
+    return [{ name, origin: url.origin, path: url.pathname.replace(/\/+$/, '') }]
+  }))
+  if (!addresses.some(a => a.name === setting)) return undefined
+  // A more specific endpoint on the same server takes precedence over the root address.
+  addresses.sort((a, b) => b.path.length - a.path.length)
+  return (read: { origin: string; url: string }) => {
+    const path = read.url.split('?')[0]!
+    const target = addresses.find(t => t.origin === read.origin && (path === t.path || path.startsWith(t.path + '/')))
+    return target?.name === setting
+  }
+}
+
+/** Bind a visible retry to the read that failed, across the actual browser click. */
+export function retryEvidence<T extends { origin: string; method: string; url: string; status: number }>(retry: NonNullable<Plan['examples'][number]['retry']>, requests: readonly T[]) {
+  const start = requests.length
+  let failureAt = -1
+  let clickedAt = -1
+  let recoveryAt = -1
+  const failure = () => requests.slice(start, failureAt).findLast(r => r.method === 'GET' && r.status >= 400)
+  return {
+    failure,
+    beforeStep(step: ScreenStep) {
+      if (step.action === 'click' && step.text === retry.button) clickedAt = requests.length
+    },
+    afterStep(step: ScreenStep) {
+      if (step.action === 'expect' && step.text === retry.failure) failureAt = requests.length
+      if (step.action === 'expect' && step.text === retry.recovery && clickedAt >= 0) recoveryAt = requests.length
+    },
+    passed() {
+      if (failureAt < start || clickedAt < failureAt || recoveryAt <= clickedAt) return false
+      const failed = failure()
+      if (!failed) return false
+      const sameRead = (r: typeof failed) => r.method === 'GET' && r.origin === failed.origin && r.url === failed.url
+      if (requests.slice(start, clickedAt).filter(sameRead).length !== 1) return false
+      const retried = requests.slice(clickedAt, recoveryAt).filter(sameRead)
+      return retried.length === 1 && retried[0]!.status >= 200 && retried[0]!.status < 300
+    },
+  }
+}
+
 /** What the evaluator's model is shown: one app of the agreed plan, its screen and its examples. */
 export function evaluatorPrompt(bundle: PlanBundle, plan: Pick<Plan, 'summary' | 'examples'>): { system: string; user: string } {
   const screen = bundle.screen
@@ -144,10 +218,11 @@ export function evaluatorPrompt(bundle: PlanBundle, plan: Pick<Plan, 'summary' |
     // expect of the screen's own. Without it a journey has to guess at a control, and a guess fails
     // every app however good it is.
     ...(screen ? ['', 'The screen the user agreed to. These are the only controls it has, and a journey may name no other:',
-      ...screen.controls.map(c => `- ${c.label}: ${c.kind === 'field' ? 'a field, worked with "type"' : c.kind === 'list' ? `a list, worked with "type" and one of its options as the text: ${(c.options ?? []).join(', ')}` : c.kind === 'checkbox' ? 'a box, ticked with "click" on its label' : c.kind === 'file' ? (c.multiple ? 'a file field that takes several files: each "upload" adds one, so two "upload" steps give two files' : 'a file field, worked with "upload"') : 'a button, pressed with "click" on its words'}`),
+      ...screen.controls.map(c => `- ${c.label}: ${c.kind === 'field' ? 'a field, worked with "type"' : c.kind === 'list' ? `a list, worked with "type" and one of its options as the text: ${(c.options ?? []).join(', ')}` : c.kind === 'checkbox' ? 'a box, ticked with "click" on its label' : c.kind === 'file' ? (c.multiple ? 'a file field that takes several files: use an ordered array in one "upload" for a single selection, or separate "upload" steps to add files one by one' : 'a file field, worked with "upload"') : 'a button, pressed with "click" on its words'}`),
       ...(screen.shows.length ? [`The wording the screen itself puts on the page: ${screen.shows.join('; ')}. An "expect" names one of these, or a value the plan says the screen works out.`] : [])] : []),
+    ...(bundle.protectedWrites?.length ? ['Give each example that presses "Confirm refund" a setup with its own fresh test account and the response the example requires. Keep the shared journeys and any held-out check to reading, previewing and cancelling. Never join two confirmations.'] : []),
     '', 'The examples the user agreed to:',
-    ...plan.examples.map(e => `- ${e.id}: given ${e.input}, expect ${e.expect}${e.from ? ` (the user asked: "${e.from}")` : ''}${e.sent?.length ? ` (the service must receive, word for word: ${e.sent.map(v => `"${v}"`).join(', ')}; the host checks that, so do what sends it and type these values where the user is the one who gives them)` : ''}`),
+    ...plan.examples.map(e => `- ${e.id}: given ${e.input}, expect ${e.expect}${e.retry ? ` (expect "${e.retry.failure}", click "${e.retry.button}" once, then expect "${e.retry.recovery}" in this journey. Use a stand-in that fails once.)` : ''}${e.from ? ` (the user asked: "${e.from}")` : ''}${e.sent?.length ? ` (the service must receive, word for word: ${e.sent.map(v => `"${v}"`).join(', ')}; the host checks that, so do what sends it and type these values where the user is the one who gives them)` : ''}`),
   ].join('\n')
   return { system: SYSTEM, user }
 }
@@ -167,6 +242,7 @@ function contractProblem(step: ScreenStep, screen: ScreenContract | undefined): 
     const label = step.label ?? ''
     const control = find(label)
     if (!control) return `the screen has no control labelled "${label}". It has ${screen.controls.map(c => `"${c.label}" (${c.kind})`).join(', ')}`
+    if (step.action === 'upload' && filesOf(step).length > 1 && control.kind === 'file' && !control.multiple) return `"${label}" allows one file at a time`
     if (step.action === 'upload' && control.kind !== 'file') return `"${label}" is a ${control.kind}, not a file field: upload to one of ${kinds(['file'])}`
     if (step.action === 'type' && control.kind !== 'field' && control.kind !== 'list') return `"${label}" is a ${control.kind}: ${control.kind === 'file' ? 'give a file with an "upload" step' : control.kind === 'checkbox' ? 'tick it with a "click" on its label' : 'press it with a "click" on its words'}`
     if (step.action === 'type' && control.kind === 'list' && (control.options ?? []).length && !(control.options ?? []).some(o => same(o, step.text ?? ''))) return `the list "${label}" does not offer "${step.text}": it offers ${(control.options ?? []).map(o => `"${o}"`).join(', ')}`
@@ -188,15 +264,15 @@ function contractProblem(step: ScreenStep, screen: ScreenContract | undefined): 
  * of it gives another, and the journeys are written again. A field a plan leaves out adds nothing.
  */
 export const planKey = (plan: Pick<Plan, 'summary' | 'examples'>, screen?: ScreenContract): string =>
-  createHash('sha256').update(JSON.stringify([plan.summary ?? '', plan.examples.map(e => [e.id, e.input, e.expect, ...(e.from ? [e.from] : []), ...(e.sent?.length ? [{ sent: e.sent }] : [])]), screen ? [screen.controls.map(c => [c.label, c.kind, c.options ?? [], ...(c.multiple ? [true] : [])]), screen.shows] : null])).digest('hex').slice(0, 16)
+  createHash('sha256').update(JSON.stringify([plan.summary ?? '', plan.examples.map(e => [e.id, e.input, e.expect, ...(e.owner ? [{ owner: e.owner }] : []), ...(e.retry ? [e.retry] : []), ...(e.from ? [e.from] : []), ...(e.sent?.length ? [{ sent: e.sent }] : [])]), screen ? [screen.controls.map(c => [c.label, c.kind, c.options ?? [], ...(c.multiple ? [true] : [])]), screen.shows] : null])).digest('hex').slice(0, 16)
 
 /** Whether an evaluator run was of the plan as it says now. A run noted before runs named their plan counts. */
 export const evaluatedPlan = (t: { evaluator?: { plan?: string } }, plan: Pick<Plan, 'summary' | 'examples'> | undefined, screen?: ScreenContract): boolean =>
-  !t.evaluator?.plan || !plan || t.evaluator.plan === planKey(plan, screen)
+  !plan || (!t.evaluator?.plan && !plan.examples.some(e => e.owner)) || t.evaluator?.plan === planKey(plan, screen)
 
 /** Everything the plan says, as one text: a journey may name nothing else. The screen contract is part of it. */
 export const planWords = (plan: Pick<Plan, 'summary' | 'examples'>, screen?: ScreenContract): string =>
-  [plan.summary ?? '', ...plan.examples.map(e => `${e.input} ${e.expect}`), ...(screen ? [...screen.controls.flatMap(c => [c.label, ...(c.options ?? [])]), ...screen.shows] : [])].join(' ').toLowerCase()
+  [plan.summary ?? '', ...plan.examples.map(e => [e.input, e.expect, ...(e.sent ?? []).filter(v => v.startsWith('file: '))].join(' ')), ...(screen ? [...screen.controls.flatMap(c => [c.label, ...(c.options ?? [])]), ...screen.shows] : [])].join(' ').toLowerCase()
 
 /** The wording a screen puts on the page as the plan gives it: what it shows, its controls' labels and options. */
 const screenWording = (screen: ScreenContract): string =>
@@ -239,23 +315,32 @@ export function ungrounded(step: ScreenStep, words: string): string[] {
 
 const ACTIONS = new Set(['type', 'click', 'upload', 'expect'])
 const str = (x: unknown) => (typeof x === 'string' ? x.trim() : '')
+function uploadFiles(value: unknown): string | string[] | undefined {
+  if (Array.isArray(value)) {
+    const files = value.map(str)
+    return files.length && files.every(Boolean) ? files : undefined
+  }
+  return str(value) || undefined
+}
 const letters = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, '')
 /** What is missing from a step as the model wrote it, or undefined. */
 const shortStep = (s: Record<string, unknown>): boolean => {
   const a = str(s?.action)
   // A "type" of no text clears the field, which a journey needs to take a filter off again: the
   // field is still named, and the screen selects what it holds and deletes it (screen.ts).
-  return ACTIONS.has(a) && (a === 'type' ? !(str(s?.label) && typeof s?.text === 'string') : a === 'click' ? !(str(s?.text) || str(s?.label)) : a === 'upload' ? !(str(s?.label) && str(s?.file)) : !str(s?.text))
+  return ACTIONS.has(a) && (a === 'type' ? !(str(s?.label) && typeof s?.text === 'string') : a === 'click' ? !(str(s?.text) || str(s?.label)) : a === 'upload' ? !(str(s?.label) && uploadFiles(s?.file)) : !str(s?.text))
 }
-const SHORT = 'is missing its parts: a "type" needs "label" (the field) and "text" (what is typed, "" to clear the field), a "click" needs the button\'s "text", an "upload" needs "label" (the file field) and "file" (the sample file\'s path), an "expect" needs the "text" that must be on the screen'
+const SHORT = 'is missing its parts: a "type" needs "label" (the field) and "text" (what is typed, "" to clear the field), a "click" needs the button\'s "text", an "upload" needs "label" (the file field) and "file" (one sample path or a list of sample paths), an "expect" needs the "text" that must be on the screen'
 const stepsOf = (raw: unknown): ScreenStep[] => (Array.isArray(raw) ? raw as Record<string, unknown>[] : []).map(s => {
   const within = Number(s?.within)
+  const file = str(s?.action) === 'upload' ? uploadFiles(s.file) : undefined
   return {
     action: str(s?.action) as ScreenStep['action'],
     ...(str(s?.label) ? { label: str(s.label) } : {}),
+    ...(str(s?.row) ? { row: str(s.row) } : {}),
     // A "type" keeps its text even when it is empty: that is the step that clears the field.
     ...(str(s?.text) || (str(s?.action) === 'type' && typeof s?.text === 'string') ? { text: str(s.text) } : {}),
-    ...(str(s?.action) === 'upload' && str(s?.file) ? { file: str(s.file) } : {}),
+    ...(file ? { file } : {}),
     ...(str(s?.action) === 'expect' && within >= 1 && within <= 180 ? { within: Math.round(within) } : {}),
   }
 }).filter(s => ACTIONS.has(s.action))
@@ -299,6 +384,11 @@ export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'example
   // A journey proves nothing unless it ends in what the screen must then show.
   const ends = all.filter(j => j.steps.at(-1)!.action === 'expect')
   const shown = ends.filter(j => !j.held)
+  for (const example of plan.examples) {
+    if (!example.retry) continue
+    const journey = shown.find(j => j.example === example.id)
+    if (!journey || !showsRetry(journey.steps, example.retry)) return { problem: `${example.id} needs one journey that expects "${example.retry.failure}", clicks "${example.retry.button}" once and expects "${example.retry.recovery}" afterward.` }
+  }
   const questions = (Array.isArray(v.questions) ? v.questions as unknown[] : []).map(str).filter(Boolean).slice(0, 5)
   // An example the panel does not show (the user asking the agent in the chat) gets no journey, but
   // only when a question names it: then the builder is told to put it to the user, rather than the
@@ -456,6 +546,8 @@ export async function rewriteJourney(opts: { dir: string; bundle: PlanBundle; pl
     const wrong = journeyProblem(steps, opts.bundle.name)
     if (wrong) return wrong
     for (const s of steps) { const off = contractProblem(s, opts.bundle.screen); if (off) return off }
+    const retry = opts.plan.examples.find(e => e.id === opts.journey.example)?.retry
+    if (!opts.journey.held && retry && !showsRetry(steps, retry)) return 'the rewritten journey dropped the required retry sequence'
     if (JSON.stringify(steps) === JSON.stringify(opts.journey.steps)) return 'it is the same journey'
     return { example: opts.journey.held ? joins![0]! : opts.journey.example, steps, ...(opts.journey.held ? { held: true, joins } : opts.journey.setup ? { setup: opts.journey.setup } : {}) }
   })()
@@ -475,6 +567,8 @@ export interface JourneyRun {
   why?: string
   /** Whose fault the failure is (blame.ts). */
   blame?: Blame
+  /** A shared starting count was disproved or the recording lacked a required request. */
+  setupMismatch?: 'count' | 'recording'
 }
 
 export interface Failure { example: string; /** The step it stopped at, in words. */ step?: string; detail?: string; why?: string; /** What steps before it that passed could not tell apart (screen.ts). */ notes?: string[]; /** A picture of the screen where it stopped. */ picture?: string; held?: boolean; /** The held-out journey: the examples it joins. */ joins?: string[] }
@@ -495,6 +589,7 @@ export interface EvaluatorRun {
   written: Written
   /** Journeys not run: one that failed last time failed again first (failedBefore). */
   notRun?: number
+  setupMismatch?: JourneyRun['setupMismatch']
 }
 
 /**
@@ -512,6 +607,7 @@ export async function runJourneys(written: Written, trial: (journey: Journey) =>
   let unloadable = false
   let counted = 0
   let notRun = 0
+  let setupMismatch: JourneyRun['setupMismatch']
   const idOf = (j: Journey) => j.held ? 'held' : j.example
   const before = new Set(opts.failedBefore ?? [])
   // A journey that failed last time is the likeliest to fail again: run first, it tells a still-broken app in its own time.
@@ -524,11 +620,11 @@ export async function runJourneys(written: Written, trial: (journey: Journey) =>
     // One with a starting point of its own is run by itself (tools.ts), never among those that share one.
     if (first.aside || first.setup) { after.push(first); continue }
     if (opts.stopAtFailure && failures.length) { after.push(first); counted++; continue }
-    if (before.size && failures.some(f => !f.held)) { after.push(first); notRun++; continue }
+    if (setupMismatch || failures.some(f => !f.held && before.has(f.example))) { after.push(first); notRun++; continue }
     let journey = first
     let r = await trial(journey)
     const faultOf = (x: JourneyRun) => { const stopped = x.steps.find(s => !s.ok); const fault = x.ok ? undefined : checkFault({ ...(stopped?.detail ? { detail: stopped.detail } : {}), ...(x.why ? { why: x.why } : {}) }); return fault ? { ...(stopped ? { step: stopped.step } : {}), fault } : undefined }
-    let fault = faultOf(r)
+    let fault = r.setupMismatch ? undefined : faultOf(r)
     if (fault && opts.repair) {
       const again = await opts.repair(journey, fault).catch(() => undefined)
       if (again) {
@@ -544,7 +640,8 @@ export async function runJourneys(written: Written, trial: (journey: Journey) =>
       after.push({ ...journey, aside: fault.fault })
       continue
     }
-    const stop = r.ok ? undefined : r.steps.find(s => !s.ok)?.step
+    setupMismatch = r.setupMismatch
+    const stop = r.ok || setupMismatch ? undefined : r.steps.find(s => !s.ok)?.step
     const again = stop !== undefined && !journey.held && opts.stoppedBefore?.[idOf(journey)] === stop
     if (again) {
       const why = `it stopped at ${stop} the last two times it ran, with the app changed between them`
@@ -568,7 +665,7 @@ export async function runJourneys(written: Written, trial: (journey: Journey) =>
     const notes = r.steps.filter(s => s.ok && s.note).map(s => s.note!)
     failures.push({ example: journey.example, ...(notes.length ? { notes } : {}), ...(r.picture ? { picture: r.picture } : {}), ...(stopped ? { step: stopped.step, ...(stopped.detail ? { detail: stopped.detail } : {}) } : {}), ...(r.why ? { why: r.why } : {}), ...(journey.held ? { held: true, ...(journey.joins ? { joins: journey.joins } : {}) } : {}) })
   }
-  return { journeys: counted, passed: counted - failures.length, failures, faults, answered, unloadable, trace: trace.join('\n'), written: { ...written, journeys: kept }, ...(notRun ? { notRun } : {}) }
+  return { journeys: counted, passed: counted - failures.length, failures, faults, answered, unloadable, trace: trace.join('\n'), written: { ...written, journeys: kept }, ...(notRun ? { notRun } : {}), ...(setupMismatch ? { setupMismatch } : {}) }
 }
 
 /** An evaluator run as a trial's record keeps it: what a later run of the same folder is compared with. */
@@ -603,8 +700,8 @@ export function pastOf(earlier: readonly PastRun[], now: { plan: string; fingerp
  * question has no journey, and one whose journey was set aside has none that counts, so no run shows
  * either: it stays owed to a trial of the builder's own.
  */
-export const journeyed = (written: Pick<Written, 'journeys'>, run: Pick<EvaluatorRun, 'failures'>): string[] =>
-  [...new Set(written.journeys.filter(j => !j.held && !j.aside && !j.setup).map(j => j.example))].filter(id => !run.failures.some(f => !f.held && f.example === id))
+export const journeyed = (written: Pick<Written, 'journeys'>, run: Pick<EvaluatorRun, 'failures' | 'notRun'> & Partial<Pick<EvaluatorRun, 'answered'>>): string[] =>
+  run.notRun ? [...new Set(run.answered ?? [])] : [...new Set(written.journeys.filter(j => !j.held && !j.aside && !j.setup).map(j => j.example))].filter(id => !run.failures.some(f => !f.held && f.example === id))
 
 /**
  * A run passes when every journey that counts ran and passed. The held-out journey's failure is the
@@ -632,6 +729,9 @@ const beforeIt = (f: Failure) => `${(f.notes ?? []).map(n => `\n  before it: ${n
  */
 export function evaluatorText(run: EvaluatorRun): string {
   const lines = [`${evaluatorPassed(run) ? 'Evaluator passed' : 'Evaluator FAILED'}: ${run.passed}/${run.journeys} journeys on the app's screen${run.failures.some(f => f.held) && evaluatorPassed(run) ? ', every one that counts' : ''}.`]
+  for (const j of run.written?.journeys ?? []) if (j.held && j.aside && !run.faults.some(f => f.held)) {
+    lines.push('The held-out check was set aside: ' + j.aside + '. Report this limitation.')
+  }
   for (const f of run.failures.filter(f => f.held)) {
     const shown = /Shown instead: ([\s\S]*)$/.exec(f.detail ?? '')?.[1]
     const at = !f.step ? `it could not run: ${f.why ?? 'the screen could not be opened'}`
@@ -641,12 +741,19 @@ export function evaluatorText(run: EvaluatorRun): string {
   }
   for (const f of run.failures.filter(f => !f.held)) lines.push(`✗ ${f.example}\n  the screen stopped at: ${f.step ?? f.why ?? 'it could not be opened'}${f.detail ? `\n  ${f.detail}` : ''}${beforeIt(f)}`)
   if (run.unloadable) lines.push('✗ the app did not load, so its screen could not be used.')
-  if (run.notRun) lines.push(`– ${run.notRun} other journey${run.notRun === 1 ? ' was' : 's were'} not run: the journeys that failed last time ran first, and one failed again. Once the app is changed, the next run tries them first again, then all the others.`)
+  if (run.setupMismatch === 'count') lines.push('The stand-in has the wrong starting data. Select the fixture for this example and run the evaluator again before changing the app.')
+  if (run.setupMismatch === 'recording') {
+    const example = run.failures.find(f => !f.held)?.example
+    lines.push('The recorded fixture could not answer this journey. Run it with a fresh stand-in before changing the app.' +
+      (example ? ` Use apps_trial with evaluator: true and example: "${example}" to inspect it alone. A shared journey run alone is diagnostic. Show the example in a passing trial before installation.` : ''))
+  }
+  if (run.notRun && run.setupMismatch) lines.push(`– ${run.notRun} remaining ${run.notRun === 1 ? 'journey' : 'journeys'} skipped because they share this starting state.`)
+  if (run.notRun && !run.setupMismatch) lines.push(`– ${run.notRun} other journey${run.notRun === 1 ? ' was' : 's were'} not run: the journeys that failed last time ran first, and one failed again. Once the app is changed, the next run tries them first again, then all the others.`)
   for (const f of run.faults.filter(f => f.outcome === 'disputed')) lines.push(`– the journey for ${f.example} was set aside: ${f.fault}. ${f.example} is owed to a trial of your own that names it in \`examples\`. Say in your report that the evaluator's check of ${f.example} never passed, and what the screen showed at that step.`)
   for (const f of run.faults.filter(f => f.outcome === 'other settings')) lines.push(`– the journey for ${f.example} was set aside: ${f.fault}. What it needs is in the settings and not in the app: change nothing in the app for it. ${f.example} is owed to a trial of your own, given the settings it needs, that names it in \`examples\`.`)
   for (const f of run.faults.filter(f => f.outcome === 'set aside')) lines.push(`– ${f.held ? 'the held-out journey' : `the journey for ${f.example}`} was set aside: ${f.fault}. That is the journey's fault, not the app's: change nothing in the app for it.${f.held ? '' : ` ${f.example} is owed to a trial of your own that names it in \`examples\`.`}`)
-  if (run.failures.some(f => !f.held)) lines.push(`to see one of these journeys step by step, as it ran, run this trial again with \`example: "${run.failures.find(f => !f.held)!.example}"\`: that run is of the one journey and counts for nothing, and the held-out journey is never shown.`)
-  if (run.failures.some(f => !f.held)) lines.push('what to do: these journeys were written from the plan the user agreed to, by a model that never saw this bundle. They do what a person does on the screen: type in the fields the plan names, choose from the lists it names, press the buttons it names, and read what the screen then shows. Make the screen do what the plan says, with the labels and the wording it gives. Keep each control the kind the plan says or the user would expect (a list stays a list, a file is chosen and not typed): the journeys work a list and a file field as a person does. Do not fit the screen to the words above, and do not change the plan to get past them: the plan changes only when the user asks.')
-  else if (!evaluatorPassed(run) && !run.notRun) lines.push('No journey could be run that counts, so this run shows nothing about the app. Tell the user that the evaluator could not write a usable check from the plan, and ask whether to reword an example so that it names what the screen newly shows.')
+  if (!run.setupMismatch && run.failures.some(f => !f.held)) lines.push(`to see one of these journeys step by step, as it ran, run this trial again with \`example: "${run.failures.find(f => !f.held)!.example}"\`: that run is of the one journey and counts for nothing, and the held-out journey is never shown.`)
+  if (!run.setupMismatch && run.failures.some(f => !f.held)) lines.push('what to do: these journeys were written from the plan the user agreed to, by a model that never saw this bundle. They do what a person does on the screen: type in the fields the plan names, choose from the lists it names, press the buttons it names, and read what the screen then shows. Make the screen do what the plan says, with the labels and the wording it gives. Keep each control the kind the plan says or the user would expect (a list stays a list, a file is chosen and not typed): the journeys work a list and a file field as a person does. Do not fit the screen to the words above, and do not change the plan to get past them: the plan changes only when the user asks.')
+  else if (!run.setupMismatch && !evaluatorPassed(run) && !run.notRun) lines.push('No journey could be run that counts, so this run shows nothing about the app. Tell the user that the evaluator could not write a usable check from the plan, and ask whether to reword an example so that it names what the screen newly shows.')
   return lines.join('\n')
 }

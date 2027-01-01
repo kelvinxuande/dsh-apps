@@ -41,7 +41,7 @@ import { loadPrompts } from './prompts.js'
 import { researchNote, stepsDue } from './steps.js'
 import { gateRecord, readRecord, runsRoot, trialLedger, updateRecord } from './runs.js'
 import { bundleFingerprint } from './fingerprint.js'
-import { dshVersion, installedInProfile, linkedFolders, profileDir } from './runtime.js'
+import { dshVersion, installedInProfile, linkedFolders, packageInProfile, profileDir } from './runtime.js'
 import { libraryItem, libraryRoot, reuseState, updates, updatesNote } from './library.js'
 import { changedNote, noteIfInstalled, readInstalled, recheck } from './installed.js'
 import { arrivals, arrivalText, profileState, sortArrivals, throughGate, type ProfileState } from './outside.js'
@@ -137,6 +137,9 @@ function pathsIn(value: unknown, out: string[] = []): string[] {
 /** The message that steers an agent whose session linked a folder into the profile past the gate. */
 const outsideInstall = (dirs: string[], off = false) => `[Apps Agent] ${dirs.join(', ')} ${dirs.length === 1 ? 'was' : 'were'} installed outside plugin_manager, so no trial stands behind ${dirs.length === 1 ? 'it' : 'them'}.${off ? ` ${dirs.length === 1 ? 'It came' : 'They came'} into the profile while a call of yours ran, and ${dirs.length === 1 ? 'has' : 'have'} been turned off.` : ''} Remove ${dirs.length === 1 ? 'it' : 'each'} (plugin_manager remove_bundle), trial it with apps_trial, and install it with plugin_manager (install_bundle, target = the folder's path). If you stop instead, begin your final reply with "Not installed:" and say which ${off ? 'bundle was turned off untrialled' : 'folder is in the profile untrialled'}.`
 
+/** Who a steered message is from. Never `user`: the run record takes a user's message as the user's own words (recorder.ts). */
+const STEER_SOURCE = { kind: 'dsh-apps' }
+
 /**
  * Whether an app is held to the evaluator's journeys: on unless the row turns it off. The verifier,
  * which costs a model call for every check of every connector, stays off until a row asks for it.
@@ -155,15 +158,19 @@ export function apply(ctx: Context, config: Config = {}): void {
   const manager = () => (ctx as unknown as { get(name: string): unknown }).get('pluginManager') as { setBundleEnabled?(name: string, enabled: boolean): Promise<unknown> } | undefined
   let changedText = ''
   const trackingFailures = new Set<string>()
-  const trackingError = (error: unknown) => {
+  // An install that could not be noted stays unnoted; a check that failed is made again, and a good one clears it.
+  let recheckFailure = ''
+  const trackingMessage = (error: unknown) => {
     const message = 'Installation tracking failed. Tell the user to inspect installed.json and recheck linked bundles. ' + String(error)
-    trackingFailures.add(message)
     console.error(message)
+    return message
   }
-  systemPrompt.section({ name: 'apps:changed-bundles', order: 901, text: () => [changedText, ...trackingFailures].filter(Boolean).join('\n') })
+  systemPrompt.section({ name: 'apps:changed-bundles', order: 901, text: () => [changedText, ...new Set([...trackingFailures, recheckFailure])].filter(Boolean).join('\n') })
   const recheckInstalled = async () => {
+    let failure = ''
     const turnOff = manager()?.setBundleEnabled?.bind(manager())
-    const changed = await recheck({ profile: runningProfile(), linked: linkedFolders(runningProfile()), fingerprint: bundleFingerprint, ...(turnOff ? { turnOff: (name: string) => turnOff(name, false) } : {}) }).catch(error => { trackingError(error); return [] })
+    const changed = await recheck({ profile: runningProfile(), linked: linkedFolders(runningProfile()), fingerprint: bundleFingerprint, ...(turnOff ? { turnOff: (name: string) => turnOff(name, false) } : {}) }).catch(error => { failure = trackingMessage(error); return [] })
+    recheckFailure = failure
     changedText = changedNote(changed, Boolean(turnOff))
   }
   const packageName = (dir: string) => { try { return String(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).name ?? '') } catch { return '' } }
@@ -245,8 +252,13 @@ export function apply(ctx: Context, config: Config = {}): void {
     const asked = (exec.arguments ?? {}) as { action?: unknown; target?: unknown; enabled?: unknown }
     // Turning a bundle on that changed since its trial is an install of its folder as it is now.
     const turnedOn = asked.action === 'set_bundle' && asked.enabled === true && typeof asked.target === 'string' ? linkedFolders(runningProfile()).get(asked.target) : undefined
-    const stale = turnedOn ? (await readInstalled()).find(i => i.dir === turnedOn) : undefined
-    const reinstall = stale && stale.fingerprint !== await bundleFingerprint(stale.dir) ? stale.dir : undefined
+    let reinstall: string | undefined
+    try {
+      const stale = turnedOn ? (await readInstalled()).find(i => i.dir === turnedOn) : undefined
+      reinstall = stale && stale.fingerprint !== await bundleFingerprint(stale.dir) ? stale.dir : undefined
+    } catch (error) {
+      return { kind: 'deny', reason: `Refused: Apps Agent could not check what ${asked.target} was installed as (${error instanceof Error ? error.message : String(error)}), so it cannot tell whether it changed since its trial. Nothing was turned on. Tell the user.` }
+    }
     const decision = await installGate({
       tool: exec.name, args: reinstall ? { action: 'install_bundle', target: reinstall } : exec.arguments, cwd,
       record: id ? await gateRecord(id, 'apps') : undefined, fingerprint: bundleFingerprint, verifier: config.verifier === 'connectors', evaluator,
@@ -256,7 +268,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const item = await libraryItem(root, dir, bundleFingerprint)
         if (!root || !item) return undefined
         const reuse = await reuseState(root, item, { dshVersion: dshVersion() })
-        return reuse.asIs ? { fingerprint: item.fingerprint, with: reuse.with } : undefined
+        return reuse.asIs ? { fingerprint: item.fingerprint, approval: reuse.approval, with: reuse.with } : undefined
       },
     // A gate that cannot decide refuses: an error here must not let an untried bundle in.
     }).catch((error: unknown) => ({ kind: 'deny' as const, reason: `Install refused: Apps Agent's install gate could not check this install (${error instanceof Error ? error.message : String(error)}). Nothing was installed. Check the target is a bundle folder with a valid package.json, and try again.` }))
@@ -280,7 +292,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const id = (exec.agent as { id?: string } | undefined)?.id
         const wanted = id && (exec.name.startsWith('apps_') || READERS.includes(exec.name)) ? await readRecord(id) : undefined
         const due = id ? stepsDue(exec, result.value, wanted?.told ?? [], wanted?.again) : []
-        const added = [...due.map(s => loadPrompts().steps[s]), ...(wanted ? [researchNote(exec, wanted)] : [])].filter(Boolean)
+        const added = [...due.map(s => loadPrompts().steps[s]), ...(wanted ? [researchNote(exec, wanted, blocks[0].text)] : [])].filter(Boolean)
         const fresh = due.filter(s => !wanted?.told?.includes(s))
         if (id && (fresh.length || (due.length && wanted?.again))) await updateRecord(id, 'apps', r => { r.told = [...new Set([...(r.told ?? []), ...fresh])]; delete r.again })
         if (text !== undefined || added.length) return { kind: 'accept', content: [{ type: 'text', text: [text ?? blocks[0].text, ...added].join('\n\n') }] }
@@ -302,7 +314,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     const entry = typeof exec.callId === 'string' ? allowedInstalls.get(exec.callId) : undefined
     if (!entry) return
     allowedInstalls.delete(exec.callId as string)
-    await noteIfInstalled(entry, { failed: result?.isError === true, linked: linkedFolders(runningProfile()) }).catch(trackingError)
+    await noteIfInstalled(entry, { failed: result?.isError === true, linked: linkedFolders(runningProfile()) }).catch(error => { trackingFailures.add(trackingMessage(error)) })
     await recheckInstalled()
   })
   // Agent-scoped, like the gate: asked when a turn is about to close, at most once for each reason in a session (continue.ts).
@@ -330,21 +342,21 @@ export function apply(ctx: Context, config: Config = {}): void {
         // One name for a package that was installed and turned on in one go.
         const named = [...new Set(group.filter(a => a.spec !== undefined || !group.some(o => o.name === a.name && o.spec !== undefined)).map(a => arrivalText(a, linked.get(a.name))))]
         await updateRecord(id, 'apps', r => { r.outside = [...(r.outside ?? []), ...named.map(dir => ({ at: new Date().toISOString(), dir, ...(done ? { off: true } : {}) }))] })
-        agent.steer({ id: `apps-outside-${Date.now()}`, role: 'user', content: [{ type: 'text', text: outsideInstall(named, done) }], source: { kind: 'user' } })
+        agent.steer({ id: `apps-outside-${Date.now()}`, role: 'user', content: [{ type: 'text', text: outsideInstall(named, done) }], source: STEER_SOURCE })
         return
       }
     } catch { /* as below */ }
     try {
       const record = await readRecord(id)
       const ledger = trialLedger.get(id)
-      const more = continuation(record ? { ...record, trials: ledger ? [...ledger] : record.trials, continuedFor: [...(record.continuedFor ?? []), ...[...continued].filter(k => k.startsWith(`${id}\0`)).map(k => k.slice(id.length + 1))] } : undefined)
+      const more = continuation(record ? { ...record, trials: ledger ? [...ledger] : record.trials, continuedFor: [...(record.continuedFor ?? []), ...[...continued].filter(k => k.startsWith(`${id}\0`)).map(k => k.slice(id.length + 1))] } : undefined, name => packageInProfile(name, runningProfile()))
       if (!more) return
       continued.add(`${id}\0${more.reason}`)
       await updateRecord(id, 'apps', r => {
         if (more.reason === 'build') r.continued = { at: new Date().toISOString(), why: more.why.slice(0, 1500) }
         else r.continuedFor = [...(r.continuedFor ?? []), more.reason]
       })
-      agent.steer({ id: `apps-continue-${Date.now()}`, role: 'user', content: [{ type: 'text', text: more.text }], source: { kind: 'user' } })
+      agent.steer({ id: `apps-continue-${Date.now()}`, role: 'user', content: [{ type: 'text', text: more.text }], source: STEER_SOURCE })
     } catch { /* a continuation is a help, never a reason for a turn to fail */ }
   })
   for (const section of config.hideSections ?? []) systemPrompt.section({ name: section, order: 0, text: '' })

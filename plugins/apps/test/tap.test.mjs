@@ -40,6 +40,25 @@ test('a tap passes calls on, keeps each, and leads the next page\'s address thro
   } finally { await tap.close(); await service.close() }
 })
 
+test('a strict snapshot refuses a different body and an extra write without contacting the stand-in', async () => {
+  const kept = []
+  let calls = 0
+  const service = await standIn((_req, res) => { calls++; res.end('ok') })
+  const live = await openTap(service.origin, { keep: e => kept.push(e) })
+  const write = (tap, body) => fetch(tap.url + '/item', { method: 'PATCH', body })
+  await write(live, 'one')
+  await live.close()
+  const replay = { exchanges: kept, strict: true, seen: { limited: false, loose: 0, unknown: 0 } }
+  const tap = await openTap(service.origin, { replay })
+  try {
+    assert.equal((await write(tap, 'two')).status, 404)
+    assert.equal((await write(tap, 'one')).status, 200)
+    assert.equal((await write(tap, 'one')).status, 404)
+    assert.equal(replay.seen.unknown, 2)
+    assert.equal(calls, 1)
+  } finally { await tap.close(); await service.close() }
+})
+
 test('a replay answers from the recording alone: one refusal, a wrong credential and an unknown request', async () => {
   const kept = []
   const service = await standIn((req, res) => res.end(`page ${new URL(req.url, 'http://x').searchParams.get('p')}`))

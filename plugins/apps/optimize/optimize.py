@@ -141,17 +141,28 @@ def tasks(split: str) -> list[dict]:
 TOKENS_FREE, TOKENS_SPAN = 60_000, 600_000  # tokens up to TOKENS_FREE cost nothing; the 0.1 penalty is full at FREE + SPAN
 
 
+def total_of(result: dict) -> int | None:
+    return (result.get("tokens") or {}).get("total")
+
+
+def mean_tokens(rows: list[dict]) -> float | None:
+    """The mean over the runs whose total is known."""
+    return mean([t for r in rows if (t := total_of(r)) is not None])
+
+
 def score_of(result: dict, length_ratio: float = 1.0) -> float:
     """A pass: 1, minus up to 0.1 for tokens and up to 0.1 for growing the prompts.
     A fail: up to 0.2 for the share of hidden unit tests that passed, so a near miss
-    ranks above a run that built nothing. length_ratio is the candidate's length over the seed's."""
+    ranks above a run that built nothing. length_ratio is the candidate's length over the seed's.
+    A pass whose total is unknown gets no credit for its tokens."""
     length = min(0.1, max(0.0, length_ratio - 1.0) * 0.5)
     if not result.get("pass"):
         check = result.get("check") or {}
         part = check.get("passRate") if isinstance(check.get("passRate"), (int, float)) else 0.0
         return round(max(0.0, 0.2 * part - length), 3)
-    tokens = (result.get("tokens") or {}).get("total") or 0
-    return round(1.0 - min(0.1, max(0, tokens - TOKENS_FREE) / TOKENS_SPAN * 0.1) - length, 3)
+    tokens = total_of(result)
+    spent = 0.1 if tokens is None else min(0.1, max(0, tokens - TOKENS_FREE) / TOKENS_SPAN * 0.1)
+    return round(1.0 - spent - length, 3)
 
 
 def length_ratio(seed: dict[str, str], candidate: dict[str, str]) -> float:
@@ -328,11 +339,14 @@ def mean(xs: list[float]) -> float | None:
 
 
 def verdict(seed_runs: list[dict], best_runs: list[dict], changed: dict) -> str:
-    """The val gate: more passes wins; at equal passes, at least 10% fewer mean tokens over the passing runs."""
+    """The val gate: more passes wins; at equal passes, at least 10% fewer mean tokens over the passing runs,
+    when each of those has a total."""
     if not changed:
         return "keep the current prompts"
     passes = lambda rows: sum(bool(r.get("pass")) for r in rows)
-    tokens = lambda rows: mean([(r.get("tokens") or {}).get("total") or 0 for r in rows if r.get("pass")]) or 0
+    passing = lambda rows: [r for r in rows if r.get("pass")]
+    known = all(total_of(r) is not None for r in passing(seed_runs) + passing(best_runs))
+    tokens = lambda rows: (mean_tokens(passing(rows)) if known else None) or 0
     if passes(best_runs) > passes(seed_runs):
         return "suggest"
     if passes(best_runs) == passes(seed_runs) and tokens(seed_runs) and tokens(best_runs) <= 0.9 * tokens(seed_runs):
@@ -409,8 +423,8 @@ def main() -> None:
         "gepa_val": {"seed": result.val_aggregate_scores[0], "best": result.val_aggregate_scores[result.best_idx]},
         "val": {
             "seed": mean([score_of(r) for r in seed_val]), "best": mean([score_of(r, length_ratio(seed, best)) for r in best_val]),
-            "seed_tokens": mean([(r.get("tokens") or {}).get("total") or 0 for r in seed_val]),
-            "best_tokens": mean([(r.get("tokens") or {}).get("total") or 0 for r in best_val]),
+            "seed_tokens": mean_tokens(seed_val),
+            "best_tokens": mean_tokens(best_val),
             "seed_pass": f"{sum(bool(r.get('pass')) for r in seed_val)}/{len(seed_val)}",
             "best_pass": f"{sum(bool(r.get('pass')) for r in best_val)}/{len(best_val)}",
         },

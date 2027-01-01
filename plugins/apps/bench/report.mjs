@@ -157,7 +157,11 @@ export async function analyse(dir) {
     const both = [...A.keys()].filter(k => B.has(k) && A.get(k).pass && B.get(k).pass)
     cleanPaired = { pairsBothPass: both.length, tokens: ratioCI(both.map(k => [A.get(k).tokens?.total, B.get(k).tokens?.total]).filter(([x, y]) => x != null && y != null)), minutes: ratioCI(both.map(k => [A.get(k).totalMinutes, B.get(k).totalMinutes])) }
   }
-  return { stamp: manifest.stamp ?? basename(dir), excluded, rerun, suspect, leaked, touchedCheckout, withoutLeaked: { perMode: summarize(clean), paired: cleanPaired }, manifest: { git: manifest.git, dsh: manifest.dsh, model: manifest.model, checkModel: manifest.checkModel, modes, repeat: manifest.repeat, tasks: manifest.tasks, fingerprint: manifest.fingerprint }, perMode, paired, perTask, ...(chains.length ? { chains } : {}) }
+  const appEvidence = results.filter(r => r.evidence).map(r => ({
+    task: r.task, installed: r.installed?.length ?? 0, ...r.evidence,
+    steps: r.check?.stepsPassed, total: r.check?.stepsTotal, pass: r.pass,
+  }))
+  return { ...(appEvidence.length ? { appEvidence } : {}), ...(manifest.costs ? { costs: manifest.costs } : {}), ...(manifest.preflight ? { preflight: manifest.preflight } : {}), stamp: manifest.stamp ?? basename(dir), excluded, rerun, suspect, leaked, touchedCheckout, withoutLeaked: { perMode: summarize(clean), paired: cleanPaired }, manifest: { git: manifest.git, dsh: manifest.dsh, model: manifest.model, checkModel: manifest.checkModel, modes, repeat: manifest.repeat, tasks: manifest.tasks, fingerprint: manifest.fingerprint }, perMode, paired, perTask, ...(chains.length ? { chains } : {}) }
 }
 
 function markdown(r) {
@@ -206,7 +210,19 @@ function markdown(r) {
     const w = r.withoutLeaked
     L.push('', `**Without these runs:** ${Object.entries(w.perMode).map(([m, s]) => `${label(m)} ${s.passes}/${s.runs} (${pct(s.ci95[0])}–${pct(s.ci95[1])}), ${s.falseClaims} false claim(s)`).join('; ')}.${w.paired?.tokens ? ` Cost when both passed (${w.paired.pairsBothPass} pairs): tokens ×${fmt(w.paired.tokens.ratio, 2)} (${fmt(w.paired.tokens.low, 2)}–${fmt(w.paired.tokens.high, 2)}), minutes ×${fmt(w.paired.minutes.ratio, 2)} (${fmt(w.paired.minutes.low, 2)}–${fmt(w.paired.minutes.high, 2)}).` : ''}`, '')
   }
-  L.push('## By mode', '', '| Mode | Pass | 95% CI | Score | False claims | Errors | Nudged | Rate-limited | Connection lost | Asked questions | Median calls | Median tokens | Median minutes | Without broken copies |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+  if (r.costs) {
+    const c = r.costs
+    L.push('## All attempts', '', `Builds including retries: ${c.attempts}. Wall time: ${fmt(c.wallMs / 60000, 1)} minutes. Case time: ${c.caseMinutes ?? 'unavailable'} minutes.`,
+      `Reported tokens: ${c.reported ?? 'unavailable'}. Summaries: ${c.summaries ?? 'unavailable'}. Nested: ${c.nested ?? 'unavailable'}. Outer cache reads: ${c.cacheRead ?? 'unavailable'}.`, '')
+  }
+  if (r.costs?.evaluatorCopiesMs !== undefined && r.costs.caseMinutes !== undefined) {
+    const c = r.costs
+    const copies = c.evaluatorCopiesMs / 60000
+    L.push('## Time spent checking copies', '',
+      `Benchmark-only app copies took ${fmt(copies)} case minutes. Excluding these gives ${fmt(c.caseMinutes - copies)} case minutes across all attempts.`,
+      `Connector copies took ${fmt(c.connectorCopiesMs / 60000)} case minutes within the build and used ${c.connectorCopyTokens ?? 'unavailable'} reported child tokens.`, '')
+  }
+  L.push('## By mode', '', '| Mode | Pass | 95% CI | Score | False claims | Errors | Nudged | Rate-limited | Connection lost | Asked questions | Median calls | Median tokens | Median minutes | Without benchmark app copies |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
   for (const [m, s] of Object.entries(r.perMode)) L.push(`| ${label(m)} | ${s.passes}/${s.runs} | ${pct(s.ci95[0])}–${pct(s.ci95[1])} | ${s.score == null ? '-' : fmt(s.score, 2)} | ${s.falseClaims} | ${s.errors} | ${s.nudged} | ${s.rateLimited ?? 0} | ${s.connectionLost ?? 0} | ${s.askedQuestions} | ${fmt(s.median.toolCalls, 0)} | ${fmt(s.median.tokens, 0)} | ${fmt(s.median.minutes)} | ${fmt(s.median.waitMinutes)} |`)
   const built = Object.entries(r.perMode).filter(([, s]) => s.build?.bundlesTried)
   if (built.length) {
@@ -214,8 +230,12 @@ function markdown(r) {
     for (const [m, s] of built) L.push(`| ${label(m)} | ${s.build.firstTrialPassed}/${s.build.bundlesTried} (${pct(s.build.firstTrialPassed / s.build.bundlesTried)}) | ${fmt(s.build.failedTrials)} | ${s.build.failuresJudged ? `${s.build.falseFailures}/${s.build.failuresJudged} (${pct(s.build.falseFailures / s.build.failuresJudged)})` : '-'} | ${fmt(s.build.refusals)} | ${fmt(s.build.predictableRefusals)} | ${fmt(s.build.installMinutes)} |`)
     for (const [m, s] of built) if (Object.keys(s.build.refusalKinds ?? {}).length) L.push('', `Predictable refusals of ${label(m)}, by kind: ${Object.entries(s.build.refusalKinds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ')}.`)
   }
+  if (r.appEvidence?.length) {
+    L.push('', '## Installed bundles and independent checks', '', '| Task | Installed | Examples demonstrated | Outstanding | Verdict | Browser steps | Result |', '|---|---:|---:|---|---|---:|---|')
+    for (const e of r.appEvidence) L.push(`| ${e.task} | ${e.installed} | ${e.shown}/${e.examples} | ${e.owed.join(', ') || 'none'} | ${e.verdict ?? 'pending'} | ${e.steps ?? 0}/${e.total ?? 0} | ${e.pass ? 'pass' : 'fail'} |`)
+  }
   L.push('', '## By task', '', `| Task | Level | ${Object.keys(r.perMode).map(label).join(' | ')} |`, `|---|---|${Object.keys(r.perMode).map(() => '---|').join('')}`)
-  for (const t of r.perTask) L.push(`| ${t.task} | ${t.level} | ${Object.keys(r.perMode).map(m => `${t[m].pass}/${t[m].runs} pass${t[m].falseClaims ? `, ${t[m].falseClaims} false claim${t[m].falseClaims > 1 ? 's' : ''}` : ''}${t[m].score == null ? '' : `, score ${fmt(t[m].score, 2)}`}, ${fmt((t[m].medianTokens ?? 0) / 1000, 0)}k tok, ${fmt(t[m].medianMinutes)} min`).join(' | ')} |`)
+  for (const t of r.perTask) L.push(`| ${t.task} | ${t.level} | ${Object.keys(r.perMode).map(m => `${t[m].pass}/${t[m].runs} pass${t[m].falseClaims ? `, ${t[m].falseClaims} false claim${t[m].falseClaims > 1 ? 's' : ''}` : ''}${t[m].score == null ? '' : `, score ${fmt(t[m].score, 2)}`}, ${t[m].medianTokens == null ? '–' : `${fmt(t[m].medianTokens / 1000, 0)}k`} tok, ${fmt(t[m].medianMinutes)} min`).join(' | ')} |`)
   if (r.perTask.some(t => Object.keys(r.perMode).some(m => t[m].unitPassRate != null))) {
     L.push('', '## Tool-Genesis unit tests', '', 'Mean over each task\'s runs; a run that installed nothing scores 0. **Values** is the stricter check that decides pass (every answer value in the reference output appears in the tool\'s output; an expected error must be an error). **UT hard** and **Struct F1** are Tool-Genesis\'s own unit-test scores: no unexpected error, and the F1 of JSON key paths (their UT_soft also averages an embedding similarity, left out here).', '',
       `| Task | ${Object.keys(r.perMode).map(m => `${label(m)} values | UT hard | Struct F1`).join(' | ')} |`, `|---|${Object.keys(r.perMode).map(() => '---|---|---|').join('')}`)

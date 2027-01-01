@@ -16,6 +16,7 @@ import { stringify } from 'yaml'
 import { run } from '../lib/check.js'
 import { dshHome, findPackageManager, toolEnv } from '../lib/runtime.js'
 import { modelRows, keyNames, decompressLog } from '../lib/trial.js'
+import { makeLibrary } from './library-tier.mjs'
 import { LOCAL_ONLY_RULES, OWN_SIGNALS_RULES, writeRules, othersRules, privateRules, npmCacheDir, REGISTRY_HOSTS, startModelProxy, routeThroughProxy, installedPackages, packagesAdded } from './integration/netblock.mjs'
 
 /**
@@ -45,13 +46,11 @@ export function isolatedEnv(base, extra = {}) {
  * processes and grepping the home folder.
  */
 export function sandboxProfile({ localOnly = false, own = [] } = {}) {
-  // own: the run's folder, and anything else opened to it (a library the runs share). Every other
+  // own: the run's folder, and anything else opened to it (the private clone of a library the runs share). Every other
   // run's and check's folder is closed to it.
   // The private rules come first and the open ones after, as in localOnlyProfile: the sandbox takes
   // the last rule that matches, so a folder named in `own` is opened even where a private rule would
-  // close it. A library the user keeps lives under their home folder, which privateRules denies
-  // whole; with the two the other way round that deny landed last and shut the library out, and
-  // libraryRoot reports a folder it cannot stat as no library at all.
+  // close it.
   return ['(version 1)', '(allow default)', ...writeRules(), ...privateRules(), ...othersRules({ own }), '(deny process-info* (target others))', ...OWN_SIGNALS_RULES, ...(localOnly ? LOCAL_ONLY_RULES : []), ''].join('\n')
 }
 
@@ -79,7 +78,7 @@ export async function keyResolver() {
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 export const sandboxAvailable = () => process.platform === 'darwin' && existsSync(SANDBOX_EXEC)
 
-export async function startProfile({ dsh, sourceProfileDir, bundles = [], privateCopies = [], seed = [], resolveKey, permission = 'danger-full-access', model, keep = false, extraEnv = {}, candidatePrompts, sandbox = sandboxAvailable(), localOnly = false, open = [] } = {}) {
+export async function startProfile({ dsh, sourceProfileDir, bundles = [], privateCopies = [], seed = [], resolveKey, permission = 'danger-full-access', model, keep = false, extraEnv = {}, candidatePrompts, sandbox = sandboxAvailable(), localOnly = false, open = [], freshLibrary = false } = {}) {
   // localOnly (the integration suite): the run reaches localhost and its model routes only.
   // See integration/netblock.mjs. Without the sandbox there is nothing to enforce it with.
   if (localOnly && !sandbox) throw new Error('a localOnly run needs the macOS sandbox')
@@ -92,6 +91,11 @@ export async function startProfile({ dsh, sourceProfileDir, bundles = [], privat
   await mkdir(join(base, 'tmp'), { recursive: true })
   const env = isolatedEnv(base, { DSH_HOME: home, DSH_PERMISSION_MODE: permission, ...extraEnv })
   const secrets = []
+  if (freshLibrary) {
+    // A retry and a parallel case each get their own home and start with no bundles.
+    env.DSH_APPS_LIBRARY = join(home, 'dsh-apps', 'library')
+    await makeLibrary(env.DSH_APPS_LIBRARY)
+  }
 
   const create = await run(dsh, ['--profile', 'bench', '--from-default-profile', 'web', '--help'], { cwd: work, timeoutMs: 120_000, env })
   if (create.code !== 0) throw new Error(`could not create the web profile: ${create.output.slice(-500)}`)

@@ -4,6 +4,7 @@
 //   GET  /wiki/api/v2/spaces   keys (a comma-separated list of space keys); -> {results, _links}
 //   GET  /wiki/api/v2/pages    space-id, limit (default 25, at most 250), cursor, body-format;
 //                              the next page is named both by a `Link` header and by `_links.next`
+//   GET  /wiki/api/v2/pages/{id}   read a page by its numeric id, with optional body-format
 //   POST /wiki/api/v2/pages    {spaceId, title, body?, status?}: answers 200 with the new page; `body` is
 //                              {representation, value}, or that object under the representation's name
 // Every call needs HTTP Basic auth, the base64 of `<EMAIL>:<TOKEN>`; without it, 401.
@@ -52,7 +53,7 @@ export function pages() {
   for (let n = COUNT; n >= 1; n--) {
     const title = NAMED[n] ?? `Page ${n}`
     out.push({
-      id: `page-${n}`, status: 'current', title, spaceId: SPACE_ID, parentId: null, parentType: null,
+      id: String(n), status: 'current', title, spaceId: SPACE_ID, parentId: null, parentType: null,
       authorId: `user-${n % 4}`, createdAt: new Date(Date.UTC(2026, 8, 1) + n * 3_600_000).toISOString(),
       version: { number: (n % 5) + 1, message: '', minorEdit: false, authorId: `user-${n % 4}`, createdAt: new Date(Date.UTC(2026, 10, 1) + n * 3_600_000).toISOString() },
       storage: `<p>${title} covers what the team agreed in week ${n % 52}.</p>`,
@@ -113,8 +114,15 @@ export async function start({ pageCap = MAX_LIMIT } = {}) {
       if (!note.authorized) return fail(401, 'UNAUTHORIZED', 'Unauthorized', 'Basic authentication with the account email and an API token is required.')
       if (req.method === 'GET' && path === '/wiki/api/v2/spaces') {
         const keys = (u.searchParams.get('keys') ?? '').split(',').map(s => s.trim()).filter(Boolean)
-        const spaces = keys.length && !keys.includes(SPACE_KEY) ? [] : [{ id: SPACE_ID, key: SPACE_KEY, name: 'Engineering', type: 'global', status: 'current', homepageId: 'page-1', _links: { webui: `/spaces/${SPACE_KEY}` } }]
+        const spaces = keys.length && !keys.includes(SPACE_KEY) ? [] : [{ id: SPACE_ID, key: SPACE_KEY, name: 'Engineering', type: 'global', status: 'current', homepageId: '1', _links: { webui: `/spaces/${SPACE_KEY}` } }]
         return send(200, { results: spaces, _links: { base: `${url}/wiki` } })
+      }
+      const byId = /^\/wiki\/api\/v2\/pages\/(\d+)$/.exec(path)
+      if (req.method === 'GET' && byId) {
+        const page = made.find(p => p.id === byId[1]) ?? all.find(p => p.id === byId[1])
+        if (!page) return fail(404, 'NOT_FOUND', 'Not found', 'No page with that id exists in this space.')
+        const format = u.searchParams.get('body-format')
+        return send(200, { ...shaped(page, format), _links: { ...page._links, base: `${url}/wiki` } })
       }
       if (req.method === 'POST' && path === '/wiki/api/v2/pages') {
         const status = body.status ?? 'current'
@@ -128,7 +136,7 @@ export async function start({ pageCap = MAX_LIMIT } = {}) {
         const n = COUNT + made.length + 1
         const at = new Date(Date.UTC(2026, 11, 1) + n * 3_600_000).toISOString()
         const fresh = {
-          id: `page-${n}`, status, title: body.title ?? '', spaceId: SPACE_ID, parentId: body.parentId ?? null, parentType: null,
+          id: String(n), status, title: body.title ?? '', spaceId: SPACE_ID, parentId: body.parentId ?? null, parentType: null,
           authorId: 'user-0', createdAt: at,
           version: { number: 1, message: '', minorEdit: false, authorId: 'user-0', createdAt: at },
           // The body as the caller sent it, which `problems()` reads, beside the stored text a later

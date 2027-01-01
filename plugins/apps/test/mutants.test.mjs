@@ -1,7 +1,18 @@
 /** The host's broken copies of a bundle (src/mutants.ts): what each operator changes in a connector's code and in an app's screen, and how the kills are counted. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { closing, countKills, isScreen, killsEnough, killsText, mutantsOf, KILL_RATE } from '../lib/mutants.js'
+import { pageMarkers, closing, countKills, journeysForCopy, isScreen, killsEnough, killsText, mutantsOf, KILL_RATE } from '../lib/mutants.js'
+
+test('a broken control is exercised first without changing the original order or losing other checks', () => {
+  const written = { journeys: [
+    { example: 'E1', steps: [{ action: 'expect', text: 'Rows' }] },
+    { example: 'E2', steps: [{ action: 'click', text: 'Clear' }] },
+    { example: 'E3', steps: [{ action: 'click', text: 'Publish' }] },
+  ] }
+  const [copy] = mutantsOf([{ file: 'client.js', text: 'function App() { return h("button", { onClick: publish }, "Publish") }' }])
+  assert.deepEqual(journeysForCopy(written, copy).journeys.map(j => j.example), ['E3', 'E2', 'E1'])
+  assert.deepEqual(written.journeys.map(j => j.example), ['E1', 'E2', 'E3'])
+})
 
 const SOURCE = `import { defineTool } from '@deepseek-ai/dsh-tools'
 export async function listMessages(config, channel) {
@@ -37,6 +48,26 @@ test('each operator makes the one change it names, and the result still parses',
   assert.match(apply('drop-field').text, /map\(m => \(\{ id: m\.ts, text: m\.text\}\)\)/)
   assert.match(apply('drop-field').what, /the field user is left out/)
   assert.match(apply('swap-fields').text, /map\(m => \(\{ id: m\.text, text: m\.ts, user: m\.user \}\)\)/)
+})
+
+test('a recorded page link selects the paging loop ahead of retries and unrelated reads', () => {
+  const origin = 'http://127.0.0.1:5577'
+  const next = '/items?cursor=two'
+  const first = { origin, method: 'GET', url: '/items', status: 200, answer: Buffer.from(JSON.stringify({ '@odata.nextLink': origin + next })) }
+  const second = { ...first, url: next, answer: Buffer.from('{}') }
+  const source = [
+    'function retry() { for (let n = 0; n < 3; n++) { send() } }',
+    'function list() { while (url) { url = get(url)["@odata.nextLink"] } }',
+  ].join('\n')
+  const files = [{ file: 'index.js', text: source }]
+  const markers = pageMarkers([first, second])
+  assert.deepEqual(markers, ['@odata.nextLink'])
+  assert.equal(mutantsOf(files, 1, markers)[0].site, 'list:2')
+  assert.equal(mutantsOf(files, 1)[0].site, 'retry:1')
+  assert.deepEqual(pageMarkers([first, { ...second, url: '/other?cursor=two' }]), [])
+  assert.deepEqual(pageMarkers([first, { ...second, method: 'POST' }]), [])
+  assert.deepEqual(pageMarkers([first, { ...second, origin: 'http://127.0.0.1:9999' }]), [])
+  assert.deepEqual(pageMarkers([{ ...first, answer: Buffer.from('not JSON') }, second]), [])
 })
 
 test('a short list holds one of each kind before a second of any; a source with no such place makes none', () => {
@@ -129,4 +160,33 @@ test('a broken screen that passes every journey is a miss, never left out', asyn
   assert.deepEqual([k.killed, k.survived, k.equivalent], [1, 2, 0])
   assert.equal(k.rate, 1 / 3)
   assert.equal(k.missed.length, 2)
+})
+
+test('two isolated workers count all copies in the same order as one', async () => {
+  const copies = Array.from({ length: 5 }, (_, i) => ({ file: 'client.js', op: 'screen', what: String(i), seen: true }))
+  let busy = 0
+  let peak = 0
+  const run = async m => {
+    busy++
+    peak = Math.max(peak, busy)
+    await new Promise(resolve => setTimeout(resolve, m.what === '0' ? 10 : 1))
+    busy--
+    return { trace: m.what, passed: m.what !== '1', unloadable: false }
+  }
+  const one = await countKills(copies, { trace: 'baseline' }, run)
+  assert.equal(peak, 1)
+  const two = await countKills(copies, { trace: 'baseline' }, run, 2)
+  assert.equal(peak, 2)
+  assert.equal(two.made, copies.length)
+  assert.deepEqual(two, one)
+})
+
+test('a named sidebar panel mutates its result rather than the look kit', () => {
+  const text = `const loadKit = () => require.async('./client.kit.js')
+    const [k, setK] = React.useState(kit)
+    loadKit().then(x => setK(x))
+    function WordPanel() { setResult(answer) }`
+  const [m] = mutantsOf([{ file: 'client.js', text }])
+  assert.match(m.what, /^setResult/)
+  assert.ok(m.text.includes('setK(x)'))
 })

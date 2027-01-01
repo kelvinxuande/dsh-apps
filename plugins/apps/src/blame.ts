@@ -84,7 +84,8 @@ export function blameOf(r: TrialResult, seen: Seen = {}): Blame {
   // Other data explains a result that was looked for and not found. It does not explain a missing control or a failed call.
   const notFound = stopped ? /^expect /.test(stopped.step) : r.expectTextFound === false && r.expectToolCalled !== false && !r.toolErrors?.length
   if (notFound && seen.changed?.length) return STAND_IN_CHANGED(seen.changed)
-  if (!r.screen?.length && r.completed && r.expectTextFound === false && r.expectToolCalled !== false && !r.toolErrors?.length && r.passes && r.passes.passed > 0 && r.toolsSucceeded?.length) {
+  // With an expected tool the text is looked for in what the tool returned, which no model words.
+  if (!r.expectTool && !r.screen?.length && r.completed && r.expectTextFound === false && r.expectToolCalled !== false && !r.toolErrors?.length && r.passes && r.passes.passed > 0 && r.toolsSucceeded?.length) {
     return { by: 'model', why: `the same trial passed ${r.passes.passed} time${r.passes.passed === 1 ? '' : 's'}, every tool call returned a result, and only the words of the answer differed`, next: `${LEAVE} Look for a value the tool itself returns: give \`expect_tool\` with an \`expect_text\` copied from its result, not from how the model words the answer.` }
   }
   return { by: 'app' }

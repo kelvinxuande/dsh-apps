@@ -76,23 +76,19 @@ after(async () => {
 /** A stand-in that starts each reading of the app's page from `count` notes, the app reading once when it opens; `keeps`: one that keeps what it is sent; `drops`: one that takes a note and drops the line without an answer. */
 async function account(count, keeps = false, drops = false) {
   let added = 0
+  let writes = 0
   const server = createServer(async (req, res) => {
-    if (req.method === 'POST') { for await (const _ of req); added++; if (drops) return req.socket.destroy(); return res.end('{}') }
+    if (req.method === 'POST') { for await (const _ of req); added++; writes++; if (drops) return req.socket.destroy(); return res.end('{}') }
     const n = count + added
     if (!keeps) added = 0
     res.end(JSON.stringify(Array.from({ length: n }, (_, id) => ({ id }))))
   })
   await new Promise(r => server.listen(0, '127.0.0.1', r))
-  return { settings: { baseUrl: `http://127.0.0.1:${server.address().port}` }, close: () => { server.closeAllConnections(); server.close() } }
+  return { settings: { baseUrl: `http://127.0.0.1:${server.address().port}` }, writes: () => writes, close: () => { server.closeAllConnections(); server.close() } }
 }
 
-/** A session with an agreed plan and its app written; `answer` is what the evaluator's model writes. */
-async function session(id, answer) {
+async function notesApp(dir) {
   const { scaffold } = await import('../lib/scaffold.js')
-  const { readRecord, updateRecord } = await import('../lib/runs.js')
-  const { registerTools } = await import('../lib/tools.js')
-  const dir = join(home, id, 'notes')
-  await mkdir(join(home, id))
   await scaffold({ kind: 'app', name: 'notes', dir, title: 'Notes', description: 'Keeps notes.', dshVersion: '0.2.2-rc.1', icon: 'clock' })
   // The page is the fake dsh's own, so the app's host half has nothing to do.
   await writeFile(join(dir, 'index.js'), "export const name = 'notes'\nexport function apply() {}\n")
@@ -100,12 +96,80 @@ async function session(id, answer) {
   const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))
   for (const k of ['scripts', 'dependencies']) delete pkg[k]
   await writeFile(join(dir, 'package.json'), JSON.stringify(pkg, null, 2))
+}
+
+/** A session with an agreed plan and its app written; `answer` is what the evaluator's model writes. */
+async function session(id, answer) {
+  const { readRecord, updateRecord } = await import('../lib/runs.js')
+  const { registerTools } = await import('../lib/tools.js')
+  const dir = join(home, id, 'notes')
+  await mkdir(join(home, id))
+  await notesApp(dir)
   const at = new Date(Date.now() - 60_000).toISOString()
   await updateRecord(id, 'apps', r => { r.plan = { at, changedAt: at, approved: true, summary: 'A notes app with a field "New note" and a button "Add note".', bundles: [{ name: 'notes', role: 'app', build: true }], examples: EXAMPLES, next: 5 } })
   const tools = new Map()
   registerTools({ get: () => undefined, on: () => () => {}, effect: () => {}, tools: { register: t => { tools.set(t.name, t); return () => {} } } }, { unsandboxedTrials: true, evaluator: 'apps', ask: async () => answer })
   return { trial: (settings, more = {}) => tools.get('apps_trial').execute({ dir, evaluator: true, settings, ...more }, { agent: { id } }), trials: async () => (await readRecord(id)).trials }
 }
+
+test('a browser retry must survive a second transient status on the same read', { skip: !findChrome() }, async t => {
+  const { runTrial } = await import('../lib/trial.js')
+  const fixture = await mkdtemp(join(home, 'retry-fixture-'))
+  const dir = join(fixture, 'notes')
+  await notesApp(dir)
+  const first = FAKE_DSH
+    .replace('Add note</button>', 'Add note</button><button onclick="load()">Retry</button>')
+    .replace('const n = (await (await fetch(\'/notes\')).json()).length;', "const reply = await fetch('/notes'); if (!reply.ok) { count.textContent = 'Failed'; return }; const n = (await reply.json()).length;")
+    .replace('return res.end(r ? await r.text()', 'res.statusCode = r.status; return res.end(r ? await r.text()')
+  const dsh = join(fixture, 'dsh.mjs')
+  let calls = 0
+  let clicks = 0
+  let paced = false
+  let failureStatus = 500
+  const server = createServer((_req, res) => {
+    res.statusCode = ++calls % 2 === 1 ? failureStatus : 200
+    if (paced && res.statusCode === 500) res.setHeader('Retry-After', '1')
+    res.end('["a", "b"]')
+  })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  t.after(() => server.close())
+  const retry = { failure: 'Failed', button: 'Retry', recovery: '2 notes' }
+  const origin = 'http://127.0.0.1:' + server.address().port
+  const trial = async (source, repeats, settings = { baseUrl: origin }) => {
+    await writeFile(dsh, source, { mode: 0o755 })
+    return runTrial({
+      dir, dsh, kind: 'app', task: '', resolveKey: async () => undefined,
+      settings, tap: {}, userRetries: [retry], repeats,
+      beforeStep: step => { if (step.action === 'click' && step.text === retry.button) clicks++ },
+      screen: [{ action: 'expect', text: 'Failed', within: 2 }, { action: 'click', text: 'Retry' }, { action: 'expect', text: '2 notes' }],
+    })
+  }
+  const good = await trial(first, 3)
+  assert.equal(good.ok, true, good.setupError)
+  assert.deepEqual(good.attempts.map(a => a.phase), ['primary', 'retry-variant', 'repeat-replay'])
+  assert.equal(calls, 2, 'the retry checks reuse the recording without another visit to the service')
+  const silent = await trial(first.replace("if (!reply.ok)", "if (reply.status === 503) return load(); if (!reply.ok)"))
+  assert.equal(silent.ok, false)
+  assert.match(silent.setupError, /HTTP 503 instead of 500/)
+  assert.match(silent.issues.map(i => i.message).join(' '), /HTTP 503 instead of 500/)
+  assert.equal(calls, 4)
+  assert.equal(clicks, 2, 'only the original runs notify the stand-in of a click')
+  const canned = await trial(first, 3, { baseUrl: origin + '/data', trialSummaryUrl: origin + '/notes' })
+  assert.equal(canned.ok, false)
+  assert.match(canned.issues[0].message, /failed read from baseUrl/)
+  assert.equal(calls, 6, 'the canned failure is rejected before repeating the trial')
+  paced = false
+  failureStatus = 404
+  const absent = await trial(first)
+  assert.equal(absent.ok, true)
+  assert.deepEqual(absent.attempts.map(a => a.phase), ['primary', 'retry-variant'])
+  assert.equal(calls, 8, 'the transient refusal is replayed without an additional service call')
+  failureStatus = 500
+  paced = true
+  const limited = await trial(first)
+  assert.equal(limited.ok, false)
+  assert.match(limited.issues[0].message, /without Retry-After/)
+})
 
 // Neither waits for the other: each has a session, a bundle and stand-ins of its own.
 describe('an evaluator trial', { concurrency: true }, () => {
@@ -155,7 +219,10 @@ test('a stand-in that kept what an earlier run wrote is said to be at fault, not
   const kept = await account(2, true)
   try {
     const s = await session('kept', journeys())
-    await s.trial(kept.settings)
+    const first = await s.trial(kept.settings)
+    assert.equal(first.ok, true, JSON.stringify(first).slice(0, 1600))
+    assert.equal(first.evaluator.passed, 3, 'the joined journey sees the original two notes before adding one')
+    assert.equal(kept.writes(), 1, 'the joined journey and broken copies never write to the stand-in again')
     const again = await s.trial(kept.settings)
     assert.equal(again.ok, false)
     assert.equal(again.blame.by, 'stand-in', JSON.stringify(again).slice(0, 3000))

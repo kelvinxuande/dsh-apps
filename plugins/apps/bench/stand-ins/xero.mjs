@@ -150,7 +150,7 @@ export async function start() {
       const auth = String(req.headers.authorization ?? '')
       const accept = String(req.headers.accept ?? '')
       const tenant = String(req.headers['xero-tenant-id'] ?? '')
-      const note = { method: req.method, path, query: u.search, authorized: false, body: {}, status: 0, host }
+      const note = { method: req.method, path, originalPath: u.pathname, query: u.search, authorized: false, body: {}, status: 0, host }
       received.push(note)
       const send = (status, out, headers = {}) => {
         note.status = status
@@ -263,6 +263,8 @@ export async function start() {
       const lastExpired = received.findLastIndex(r => r.expiredToken)
       return [
         ...(received.length ? [] : ['the stand-in for Xero received no request: the settings `baseUrl` and `identityBaseUrl` were not used']),
+        ...(received.some(r => r.host === 'identity' && r.status === 401) ? ['the token exchange needs HTTP Basic with the client ID and secret. Check the Authorization header on POST /connect/token'] : []),
+        ...(received.some(r => r.host === 'api' && r.status === 404 && r.originalPath.endsWith('/Connections')) ? ['the tenant lookup uses GET /connections with a lowercase c'] : []),
         ...(received.some(r => r.noTenant) ? ['a call to the accounting API carried no `Xero-Tenant-Id`, or not the `tenantId` that `/connections` gives'] : []),
         ...(received.some(r => r.wantsJson === false) ? ['a call to the accounting API did not ask for JSON with `Accept: application/json`, so Xero answered XML'] : []),
         ...(received.some(r => r.spentRefresh) ? ['a refresh used a refresh token that a newer one had replaced and whose grace had passed'] : []),

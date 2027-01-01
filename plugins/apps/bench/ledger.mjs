@@ -23,6 +23,8 @@ export const COLUMNS = [
   'bundlesTried', 'firstTrialPassed', 'failedTrials', 'installMinutes',
   // What the harness got wrong or could have spared the agent (run-rules.mjs, buildFacts; refusals.mjs).
   'falseFailures', 'refusals', 'predictableRefusals',
+  'measurementVersion', 'summaryTokens', 'cacheRead', 'nestedTokens', 'trialMs', 'handoverInput',
+  'identicalRetries', 'changedCheck', 'changedBundle', 'indeterminate',
 ]
 
 /** A cell: one line, no tabs, and nothing for what a run did not measure. */
@@ -44,6 +46,11 @@ export function row(result, { stamp, suite, taskHash, commit, dirty, model, effo
     step: result.chain?.step,
     library: result.library?.commit,
     bundlesTried: result.bundlesTried, firstTrialPassed: result.firstTrialPassed, failedTrials: result.failedTrials, installMinutes: result.installMinutes,
+    measurementVersion: result.measurement?.version, summaryTokens: result.measurement?.summaries.total,
+    cacheRead: result.tokens?.cacheRead, nestedTokens: result.measurement?.nested?.total,
+    trialMs: result.measurement?.elapsed.apps_trial, handoverInput: result.measurement?.handover?.input,
+    identicalRetries: result.retries?.identical, changedCheck: result.retries?.changedCheck,
+    changedBundle: result.retries?.changedBundle, indeterminate: result.retries?.indeterminate,
     falseFailures: result.falseFailures, refusals: result.refusals, predictableRefusals: result.predictableRefusals,
   }
 }
@@ -53,6 +60,7 @@ export async function append(path, rows) {
   if (!rows.length) return 0
   const had = await readFile(path, 'utf8').catch(() => '')
   const head = had.trim() ? '' : `${COLUMNS.join('\t')}\n`
-  await appendFile(path, head + rows.map(r => COLUMNS.map(c => cell(r[c])).join('\t')).join('\n') + '\n')
+  const columns = had.trim() ? had.split(/\r?\n/, 1)[0].split('\t') : COLUMNS
+  await appendFile(path, head + rows.map(r => columns.map(c => cell(r[c])).join('\t')).join('\n') + '\n')
   return rows.length
 }

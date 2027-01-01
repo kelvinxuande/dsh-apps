@@ -142,6 +142,7 @@ export async function start({ expectSummaries = false, failStory = FAIL_STORY } 
   // the same comment, or switching from a tree to items, starts another pass.
   const comments = new Map()
   let refused = false
+  let repeatedBeforeClick = false
   const parentOf = new Map(all.filter(x => x.type === 'comment').map(x => [x.id, x.parent]))
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://x')
@@ -177,6 +178,14 @@ export async function start({ expectSummaries = false, failStory = FAIL_STORY } 
   const url = `http://127.0.0.1:${server.address().port}`
   // Each bundle is tried in turn against this one stand-in (`app-check.mjs`), so a trial must start
   // with nothing asked for and nothing yet refused.
-  const reset = () => { requests.length = 0; inputAsks.clear(); comments.clear(); refused = false }
-  return { url, settings: { baseUrl: url }, requests, reset, problems: () => problemsOf(requests, inputAsks, { expectSummaries, failStory }), close: () => new Promise(r => server.close(r)) }
+  const reset = () => { requests.length = 0; inputAsks.clear(); comments.clear(); refused = false; repeatedBeforeClick = false }
+  const beforeStep = step => {
+    // Parallel reads of different comments belong to the same pass. Only a repeated
+    // comment or a second tree read starts another pass (tracked by inputAsks).
+    if (step.action === 'click' && step.text === 'Retry summary' && (inputAsks.get(failStory) ?? 0) > 1) repeatedBeforeClick = true
+  }
+  return { url, settings: { baseUrl: url }, requests, reset, ...(expectSummaries ? { beforeStep } : {}),
+    problems: () => [...problemsOf(requests, inputAsks, { expectSummaries, failStory }),
+      ...(repeatedBeforeClick ? ['the failed comment read was retried before the user clicked Retry summary'] : [])],
+    close: () => new Promise(r => server.close(r)) }
 }

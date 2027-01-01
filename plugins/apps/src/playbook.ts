@@ -10,12 +10,33 @@
  * sources in place of a trial.
  */
 import { readFile } from 'node:fs/promises'
-import { relative, sep } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
 
 /** The playbook skill's folder: SKILL.md, entry-format.md, plan-form.md, patterns/, guides/, and templates/ once a build writes one. */
 export const playbookDir = () => fileURLToPath(new URL('../playbook/apps-playbook', import.meta.url))
+
+const guideRanges = {
+  research: ['### The pages to look for', "## Don't"],
+  design: ['### Plan the screen', '### Where it goes'],
+  screen: ['### One operation', '### Layout'],
+  layout: ['### Layout', "## Don't"],
+  review: ['## Prove it', ''],
+} as const
+
+/** Read the canonical guide in sections, so edits to a guide need no second copy. */
+export async function guideSection(section: keyof typeof guideRanges | 'recipes') {
+  const file = section === 'research' ? 'research' : section === 'recipes' ? 'recipes' : 'screens'
+  const path = join(playbookDir(), 'guides', file + '.md')
+  const text = await readFile(path, 'utf8')
+  if (section === 'recipes') return text.split('\n').filter(line => line.startsWith('### ')).join('\n') + '\nFull guide: ' + path
+  const [start, end] = guideRanges[section]
+  const from = text.indexOf(start)
+  const to = end ? text.indexOf(end, from) : text.length
+  if (from < 0 || to <= from) throw new Error('The guide changed. Read ' + path)
+  return text.slice(from, to).trim() + '\n\nFull guide: ' + path
+}
 
 export const HEADINGS = ['Plan', 'Choose', 'Do', "Don't", 'Fallback', 'Prove it']
 /** Entries that carry the plan of a build, in apps_plan's form. */

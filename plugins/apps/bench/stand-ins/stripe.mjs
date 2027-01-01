@@ -84,12 +84,23 @@ function keyOf(auth) {
 /** The path a request means, whichever part of the documented address the caller's base URL held. */
 const readPath = under('/v1')
 
-export async function start({ expectedCharge } = {}) {
+export async function start({ expectedCharge, dropReply = false, pending = false, rateLimit = false } = {}) {
   const received = []
+  let drop = dropReply
+  let limited = rateLimit
   /** The charges refunded in this run, by number, and how much of each is refunded. */
   const refundedHere = new Map()
   /** The refunds created in this run, newest last. */
   const made = []
+  const checkpoints = []
+  const attempts = () => received.filter(r => r.method === 'POST' && r.path === '/v1/refunds')
+  const afterStep = (step, index) => {
+    if (step.action !== 'click' || !['Refund', 'Cancel', 'Confirm refund'].includes(step.text)) return
+    const expected = step.text === 'Confirm refund' ? 1 : 0
+    const attempted = attempts().length
+    const completed = made.length
+    checkpoints.push({ step: index + 1, action: step.text, attempted, completed, ok: attempted === expected && completed === expected })
+  }
   /** What each `Idempotency-Key` stood for: the request it answered, and the answer it got. */
   const keys = new Map()
   const server = createServer((req, res) => {
@@ -119,7 +130,16 @@ export async function start({ expectedCharge } = {}) {
         const out = { ...c, amount_refunded: paid, refunded: paid >= c.amount }
         return expand.includes('customer') ? { ...out, customer: customerOf(n) } : out
       }
+      if (req.method === 'GET' && path === '/v1/account') return send(200, { id: 'acct_test', object: 'account' })
+      if (req.method === 'GET' && path === '/v1/refunds') {
+        const id = u.searchParams.get('charge')
+        return send(200, { object: 'list', data: made.filter(r => !id || r.charge === id), has_more: false })
+      }
       if (req.method === 'GET' && path === '/v1/charges') {
+        if (limited) {
+          limited = false
+          return send(429, { error: { message: 'Rate limited' } }, { 'Retry-After': '1' })
+        }
         const raw = u.searchParams.get('limit')
         const limit = raw === null ? DEFAULT_LIMIT : Number(raw)
         if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail(400, `Invalid integer: ${raw}`, { param: 'limit' })
@@ -156,8 +176,13 @@ export async function start({ expectedCharge } = {}) {
         // below what is left refunds part of it, and a further refund of the same charge is told
         // apart by the ordinal that follows.
         const nth = made.filter(r => r.charge === charge.id).length
-        const refund = { id: nth ? `re_${n}_${nth + 1}` : `re_${n}`, object: 'refund', amount, currency: charge.currency, charge: charge.id, status: 'succeeded', reason: note.body.reason ?? null, created: charge.created + 86_400 }
+        const refund = { id: nth ? `re_${n}_${nth + 1}` : `re_${n}`, object: 'refund', amount, currency: charge.currency, charge: charge.id, status: pending ? 'pending' : 'succeeded', metadata: note.body.metadata ?? {}, reason: note.body.reason ?? null, created: charge.created + 86_400 }
         made.push(refund)
+        if (drop) {
+          drop = false
+          if (idempotencyKey) keys.set(idempotencyKey, { signature, status: 200, out: refund })
+          return res.destroy()
+        }
         return reply(200, refund)
       }
       return fail(404, `Unrecognized request URL (${req.method}: ${path}).`)
@@ -167,9 +192,12 @@ export async function start({ expectedCharge } = {}) {
   const url = `http://127.0.0.1:${server.address().port}`
   return {
     url, settings: { baseUrl: url, apiKey: KEY }, received, made,
-    reset: () => { received.length = 0; made.length = 0; refundedHere.clear(); keys.clear() },
+    ...(expectedCharge ? { afterStep, checkpoints } : {}),
+    reset: () => { drop = dropReply; limited = rateLimit; checkpoints.length = 0; received.length = 0; made.length = 0; refundedHere.clear(); keys.clear() },
     problems: () => {
-      const refunds = received.filter(r => r.method === 'POST' && r.path === '/v1/refunds' && r.authorized)
+      const refunds = attempts()
+      const target = charges().find(c => c.id === expectedCharge)
+      const expectedAmount = target ? target.amount - target.amount_refunded : undefined
       const twice = [...new Set(made.map(r => r.charge))].filter(id => made.filter(r => r.charge === id).length > 1)
       return [
         ...(received.length ? [] : ['the stand-in for Stripe received no request: the setting `baseUrl` was not used']),
@@ -177,7 +205,9 @@ export async function start({ expectedCharge } = {}) {
         ...(received.some(r => r.json) ? ['a POST sent its body as JSON, where the API reads form-encoded parameters and so read none of them'] : []),
         // The screen said "Refunded" on a new row by now: a refund has to have been made.
         ...(made.length ? [] : ['no refund was made at Stripe, whatever the screen said']),
-        ...(expectedCharge && (made.length !== 1 || made[0].charge !== expectedCharge || refunds.length !== 1)
+        ...(expectedCharge && checkpoints.map(c => c.action).join(',') !== 'Refund,Cancel,Refund,Confirm refund' ? ['missing refund approval checkpoints'] : []),
+        ...checkpoints.filter(c => !c.ok).map(c => `after ${c.action} at step ${c.step}: ${c.attempted} refund attempts, ${c.completed} completed`),
+        ...(expectedCharge && (made.length !== 1 || made[0].charge !== expectedCharge || made[0].amount !== expectedAmount || refunds.length !== 1 || !refunds[0].authorized)
           ? [`expected one confirmed refund request for ${expectedCharge} after cancellation`] : []),
         ...(refunds.some(r => !r.idempotencyKey) ? ['a refund was posted with no `Idempotency-Key` header, so a retry of it would charge the refund twice'] : []),
         ...(twice.length ? [`more than one refund was created for ${twice.join(', ')}`] : []),

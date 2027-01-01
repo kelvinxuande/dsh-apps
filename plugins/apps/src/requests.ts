@@ -7,8 +7,37 @@
  * stand-in's log compares the requests with it.
  */
 
+import type { Brief } from './runs.js'
+import type { SentRequest } from './spec.js'
+
 /** An example request of a page that carries a body-sending method and values in its address. */
 export interface AddressExample { method: string; path: string; names: string[]; /** The address as the page shows it. */ shown: string }
+
+// Xero's OAuth guides describe the token exchange and tenant lookup separately from the accounting schema.
+// https://developer.xero.com/documentation/guides/oauth2/token-types/
+// https://developer.xero.com/documentation/best-practices/managing-connections/connections/
+export function xeroOAuth(brief: Brief | undefined): boolean {
+  if (!brief) return false
+  const hosts = [brief.service, brief.auth, ...brief.sources.map(s => s.at)].join(' ')
+  return /https:\/\/(?:api|identity|developer)\.xero\.com\b|https:\/\/raw\.githubusercontent\.com\/XeroAPI\/Xero-OpenAPI\//i.test(hosts)
+    && /refresh[ _-]?token/i.test(hosts) && /client[ _-]?secret/i.test(hosts)
+}
+
+export function xeroRequestFaults(requests: readonly SentRequest[]): string[] {
+  const faults = new Set<string>()
+  for (const r of requests) {
+    const path = r.url.split('?')[0]!
+    if (r.method === 'GET' && path.endsWith('/Connections')) faults.add('Use GET /connections on the API host. The Xero OAuth guide uses lowercase even though the identity schema shows /Connections.')
+    if (r.method !== 'POST' || !path.endsWith('/connect/token')) continue
+    const form = new URLSearchParams(r.body)
+    if (form.get('grant_type') !== 'refresh_token') continue
+    if (!/^Basic\s+\S+$/i.test(r.headers?.authorization ?? '') || form.has('client_secret')) {
+      faults.add('POST /connect/token needs HTTP Basic authentication with the client ID and secret. Send grant_type and refresh_token in the form. See https://developer.xero.com/documentation/guides/oauth2/token-types/.')
+    }
+    if (!form.get('refresh_token') || !r.headers?.['content-type']?.startsWith('application/x-www-form-urlencoded')) faults.add('Send the current refresh_token in a form-encoded token request.')
+  }
+  return [...faults]
+}
 
 const EXAMPLES_PER_PAGE = 20
 const SENDS = /^(POST|PUT|PATCH|DELETE)$/

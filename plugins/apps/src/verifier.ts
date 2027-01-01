@@ -181,10 +181,10 @@ export interface SpecRun { /** The plugin did not load, so the spec could not ru
 export interface Failure { example: string; task: string; expected: string[]; missing: string[]; actual: string; /** The held-out spec: the builder is told only that it failed. */ held?: boolean }
 export interface VerifierRun { specs: number; passed: number; failures: Failure[]; properties: number; held: number; unheld: string[]; /** Some spec could not run because the plugin did not load. */ unloadable: boolean; /** What the tools returned and what the service was sent, in a form two runs can be compared by (mutants.ts). */ trace: string }
 
-/** A stand-in's log as the calls it shows: method, address and credential, each once, in order of first sight. */
+/** A stand-in's log as the calls it shows: method, address, credential and body, each once, in order of first sight. */
 function callsIn(log: string): string[] {
   const calls = log.split('\n').filter(Boolean).map(line => {
-    try { const r = JSON.parse(line) as { method?: unknown; path?: unknown; query?: unknown; headers?: Record<string, unknown> }; return `${String(r.method ?? '')} ${String(r.path ?? '')}${String(r.query ?? '')} ${String(r.headers?.authorization ?? r.headers?.Authorization ?? '')}` } catch { return line }
+    try { const r = JSON.parse(line) as { method?: unknown; path?: unknown; query?: unknown; body?: unknown; headers?: Record<string, unknown> }; return `${String(r.method ?? '')} ${String(r.path ?? '')}${typeof r.query === 'string' ? r.query : JSON.stringify(r.query ?? '')} ${String(r.headers?.authorization ?? r.headers?.Authorization ?? '')}${r.body ? ` ${JSON.stringify(r.body)}` : ''}` } catch { return line }
   })
   return [...new Set(calls)]
 }
