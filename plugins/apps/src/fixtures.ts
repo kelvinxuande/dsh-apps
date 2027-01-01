@@ -2,7 +2,7 @@ import { parse } from 'graphql'
 import type { Journey } from './evaluator.js'
 import { replayOf } from './rerun.js'
 import type { ScreenStep } from './screen.js'
-import { localOrigins, type Exchange, type Replay } from './tap.js'
+import { localOrigins, type Exchange, type Received, type Replay } from './tap.js'
 
 /** Local image generation returns a new sample for each input. It does not edit a shared record.
  * Only recognize a successful, authenticated generation on a tapped stand-in. Broken copies
@@ -19,11 +19,30 @@ function generatedImage(request: Exchange) {
   } catch { return false }
 }
 
+/** What an OAuth token request sends, as a form or as JSON. */
+function tokenRequest(request: Pick<Exchange, 'method' | 'body'>): Record<string, unknown> | undefined {
+  if (request.method !== 'POST') return undefined
+  let sent: unknown
+  try { sent = JSON.parse(request.body) } catch { sent = Object.fromEntries(new URLSearchParams(request.body)) }
+  const fields = sent as Record<string, unknown> | null
+  return fields?.grant_type === 'refresh_token' || fields?.grant_type === 'client_credentials' ? fields : undefined
+}
+
+/** What a token request was granted. Undefined for any other request, and for one that was refused. */
+function granted(request: Exchange): Record<string, unknown> | undefined {
+  if (request.status !== 200 || !tokenRequest(request)) return undefined
+  try {
+    const answer = JSON.parse(request.answer.toString('utf8'))
+    return typeof answer?.access_token === 'string' ? answer : undefined
+  } catch { return undefined }
+}
+
 /** Only known independent operations can share an unchanged fixture. */
 function independent(request: Exchange) {
   if (/^(GET|HEAD|OPTIONS)$/.test(request.method)) return true
   if (request.method !== 'POST') return false
-  if (generatedImage(request)) return true
+  // A login changes no data. The refresh token it may spend is seen to by `forward`.
+  if (generatedImage(request) || granted(request)) return true
   // Notion queries use POST for filters and cursors. A path alone is insufficient to identify one.
   const path = request.url.split('?')[0]!
   if (request.headers['notion-version'] && /^\/(?:v1\/)?data_sources\/[^/]+\/query$/.test(path)) return true
@@ -41,6 +60,30 @@ function independent(request: Exchange) {
 export class JourneyFixtures {
   private readonly runs = new Map<Journey, Exchange[]>()
   private changed = false
+  /** For each refresh token a stand-in replaced, the one it gave instead. */
+  private readonly renewed = new Map<string, string>()
+
+  /**
+   * Each journey starts the app again with the refresh token of its settings, which an earlier journey
+   * may have spent. The first time a journey sends such a token, the newest one is passed on in its
+   * place. Any later time it goes as it is, so an app that does not keep its new token is still refused.
+   */
+  forward(): (request: Received) => string | undefined {
+    const spent = new Set(this.renewed.keys())
+    return request => {
+      const fields = tokenRequest(request)
+      const key = `${request.origin} ${fields?.refresh_token}`
+      if (fields?.grant_type !== 'refresh_token' || !spent.delete(key)) return undefined
+      const passed = new Set<string>()
+      let newest = String(fields.refresh_token)
+      for (let at = key; this.renewed.has(at) && !passed.has(at); at = `${request.origin} ${newest}`) {
+        passed.add(at)
+        newest = this.renewed.get(at)!
+      }
+      const body = { ...fields, refresh_token: newest }
+      return request.body.trimStart().startsWith('{') ? JSON.stringify(body) : new URLSearchParams(body as Record<string, string>).toString()
+    }
+  }
 
   replay(journey: Journey, copy: boolean): Replay | undefined {
     if (!copy && !this.changed) return undefined
@@ -72,6 +115,11 @@ export class JourneyFixtures {
 
   remember(journey: Journey, exchanges: Exchange[], lost: boolean) {
     if (lost || exchanges.some(e => !independent(e))) this.changed = true
+    for (const e of exchanges) {
+      const before = tokenRequest(e)?.refresh_token
+      const after = granted(e)?.refresh_token
+      if (typeof before === 'string' && typeof after === 'string' && after !== before) this.renewed.set(`${e.origin} ${before}`, after)
+    }
     if (!lost && !exchanges.some(e => /event-stream/i.test(String(e.answerHeaders['content-type'] ?? '')))) {
       this.runs.set(journey, exchanges)
     }

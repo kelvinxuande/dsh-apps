@@ -146,7 +146,7 @@ export interface TrialOptions {
    * name and something answers at: `keep` is told of every request and its answer. With `replay` the
    * answers come from an earlier run's, and the stand-in is not called.
    */
-  tap?: { keep?: (e: Exchange) => void; lost?: (e?: Received) => void; replay?: Replay }
+  tap?: { keep?: (e: Exchange) => void; lost?: (e?: Received) => void; replay?: Replay; forward?: (e: Received) => string | undefined }
   /** With `sandbox`: ports of this machine the trial may reach beside those its settings name. */
   sandboxPorts?: number[]
   /** With `sandbox`: the service's own hosts, in a trial the user agreed may call it. Such a trial holds their credential, so it is given these in place of the package registries (sandbox.ts, trialHosts). */

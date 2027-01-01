@@ -8,6 +8,7 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: every check of an app that logs in with a refresh token can run. The evaluator took the login for a change to the data, so the checks after the first were left to be run one by one and the held-out one was set aside.
 - **dsh-apps**: the held-out check that does one example and then another that changes something, such as a filter and then a new note, runs on the recordings of both and is no longer set aside.
 - **dsh-apps**: a plan whose example names no value to check, such as "type a status", goes back to the agent for one before you are asked to agree, so that the app's check of it can be written.
 - **dsh-apps**: an app's check that uploads a sample named without its folder finds the file, and is no longer set aside.

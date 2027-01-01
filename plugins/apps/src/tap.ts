@@ -92,7 +92,7 @@ function answers(origin: string, replay: Replay) {
  * Open a tap on one stand-in. `keep` is told of each exchange; with `replay` the stand-in is never
  * called.
  */
-export async function openTap(origin: string, o: { keep?: (e: Exchange) => void; /** A request that got no answer: what was sent, when the stand-in took it and dropped it, else nothing. */ lost?: (e?: Received) => void; replay?: Replay } = {}): Promise<Tap> {
+export async function openTap(origin: string, o: { keep?: (e: Exchange) => void; /** A request that got no answer: what was sent, when the stand-in took it and dropped it, else nothing. */ lost?: (e?: Received) => void; replay?: Replay; /** The body to pass on in place of the one sent, when it is another. `keep` is told of the one sent. */ forward?: (e: Received) => string | undefined } = {}): Promise<Tap> {
   const upstream = new URL(origin)
   const host = upstream.hostname.replace(/^\[|\]$/g, '')
   const port = Number(upstream.port)
@@ -128,8 +128,11 @@ export async function openTap(origin: string, o: { keep?: (e: Exchange) => void;
         o.keep?.({ ...found, ...sent, origin })
         return reply(found.status, found.answerHeaders, found.answer)
       }
-      const up = request({ host, port, method: sent.method, path: sent.url, headers: { ...without(req.headers as Record<string, string>, new Set(['connection', 'accept-encoding', 'transfer-encoding'])), ...(bytes.length || req.headers['content-length'] !== undefined ? { 'content-length': bytes.length } : {}), host: upstream.host } }, answer => {
-        const keep = (body: Buffer) => o.keep?.({ ...sent, sha256: createHash('sha256').update(bytes).digest('hex'), origin, status: answer.statusCode ?? 0, answerHeaders: answer.headers, answer: body })
+      const sha256 = createHash('sha256').update(bytes).digest('hex')
+      const instead = o.forward?.({ ...sent, origin, sha256 })
+      const passed = instead === undefined ? bytes : Buffer.from(instead)
+      const up = request({ host, port, method: sent.method, path: sent.url, headers: { ...without(req.headers as Record<string, string>, new Set(['connection', 'accept-encoding', 'transfer-encoding'])), ...(passed.length || req.headers['content-length'] !== undefined ? { 'content-length': passed.length } : {}), host: upstream.host } }, answer => {
+        const keep = (body: Buffer) => o.keep?.({ ...sent, sha256, origin, status: answer.statusCode ?? 0, answerHeaders: answer.headers, answer: body })
         // A stream of events is passed on as it comes: it may never end.
         if (/event-stream/i.test(String(answer.headers['content-type'] ?? ''))) {
           keep(Buffer.alloc(0))
@@ -145,9 +148,9 @@ export async function openTap(origin: string, o: { keep?: (e: Exchange) => void;
         answer.on('end', () => { const body = Buffer.concat(got); keep(body); reply(answer.statusCode ?? 502, answer.headers, body) })
       })
       // A stand-in that went away looks to the bundle as it would without the tap: a connection that fails.
-      up.on('error', (e: NodeJS.ErrnoException) => { o.lost?.(e.code === 'ECONNREFUSED' ? undefined : { ...sent, origin, sha256: createHash('sha256').update(bytes).digest('hex') }); res.destroy() })
+      up.on('error', (e: NodeJS.ErrnoException) => { o.lost?.(e.code === 'ECONNREFUSED' ? undefined : { ...sent, origin, sha256 }); res.destroy() })
       res.on('close', () => { if (!res.writableEnded) up.destroy() })
-      up.end(bytes)
+      up.end(passed)
     })
   })
   server.on('connection', s => { sockets.add(s); s.on('close', () => sockets.delete(s)) })

@@ -121,6 +121,81 @@ test('a held-out journey that filters and then writes is answered from the recor
   assert.equal((await run(held(['E1', 'E3']), [open, filter])).unknown, 1, 'an example with no recording joins nothing')
 })
 
+for (const [form, encode, decode] of [
+  ['a form', f => new URLSearchParams(f).toString(), b => Object.fromEntries(new URLSearchParams(b))],
+  ['JSON', JSON.stringify, JSON.parse],
+]) test(`journeys share a stand-in whose refresh tokens work once, sent as ${form}`, async t => {
+  const { JourneyFixtures } = await import('../lib/fixtures.js')
+  const { openTap } = await import('../lib/tap.js')
+  const { createServer } = await import('node:http')
+  // A refresh token works once, and an access token for two reads.
+  let refresh = 'first', made = 0
+  const left = new Map()
+  const service = createServer(async (req, res) => {
+    let body = ''
+    for await (const c of req) body += c
+    const say = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
+    if (req.url === '/token') {
+      if (decode(body).refresh_token !== refresh) return say(400, { error: 'invalid_grant' })
+      refresh = `refresh-${++made}`
+      left.set(`Bearer access-${made}`, 2)
+      return say(200, { access_token: `access-${made}`, refresh_token: refresh })
+    }
+    const uses = left.get(req.headers.authorization) ?? 0
+    if (!uses) return say(401, {})
+    left.set(req.headers.authorization, uses - 1)
+    say(200, { read: req.url })
+  })
+  await new Promise(r => service.listen(0, '127.0.0.1', r))
+  t.after(() => service.close())
+  const origin = `http://127.0.0.1:${service.address().port}`
+  // The app starts with the token of its settings each time, and logs in again when it is refused.
+  const app = async (url, reads, keeps = true) => {
+    let token = 'first', access
+    for (let i = 0; i < reads; i++) {
+      for (let tries = 0; ; tries++) {
+        const r = access && await fetch(`${url}/items?page=${i}`, { headers: { authorization: `Bearer ${access}` } })
+        if (r?.status === 200) break
+        if (tries > 1) return 'refused'
+        const login = await fetch(`${url}/token`, { method: 'POST', body: encode({ grant_type: 'refresh_token', refresh_token: token }) })
+        if (login.status !== 200) return 'refused'
+        const answer = await login.json()
+        access = answer.access_token
+        if (keeps) token = answer.refresh_token
+      }
+    }
+    return 'read'
+  }
+  const fixtures = new JourneyFixtures()
+  const run = async (journey, reads, { copy = false, keeps = true } = {}) => {
+    const replay = fixtures.replay(journey, copy)
+    const kept = []
+    const tap = await openTap(origin, { keep: e => kept.push(e), ...(replay ? { replay } : { forward: fixtures.forward() }) })
+    const said = await app(tap.url, reads, keeps)
+    await tap.close()
+    if (!replay) fixtures.remember(journey, kept, false)
+    return { said, live: !replay, unknown: replay?.seen.unknown ?? 0 }
+  }
+  const journeys = [[{ example: 'E1' }, 3], [{ example: 'E2' }, 5], [{ example: 'E3' }, 1], [{ example: 'E1', held: true, joins: ['E1', 'E2'] }, 6]]
+  for (const [journey, reads] of journeys) assert.deepEqual(await run(journey, reads), { said: 'read', live: true, unknown: 0 })
+  const logins = made
+  for (const [journey, reads] of journeys) assert.deepEqual(await run(journey, reads, { copy: true }), { said: 'read', live: false, unknown: 0 }, 'a broken copy is answered from the recording')
+  assert.equal(made, logins, 'and never logs in to the stand-in')
+  assert.equal((await run({ example: 'E4' }, 3, { keeps: false })).said, 'refused', 'an app that does not keep its new token is refused')
+})
+
+test('only a granted token request is a login that changes nothing', async () => {
+  const { JourneyFixtures } = await import('../lib/fixtures.js')
+  const login = { origin: 'http://127.0.0.1:4321', method: 'POST', url: '/token', headers: {}, body: 'grant_type=client_credentials', status: 200, answerHeaders: {}, answer: Buffer.from('{"access_token":"a"}') }
+  const isolates = change => {
+    const fixtures = new JourneyFixtures()
+    fixtures.remember({ example: 'E1' }, [{ ...login, ...change }], false)
+    return fixtures.replay({ example: 'E2' }, false) !== undefined
+  }
+  assert.equal(isolates({}), false)
+  for (const change of [{ status: 400 }, { answer: Buffer.from('{}') }, { answer: Buffer.from('null') }, { body: 'grant_type=authorization_code&code=c' }, { body: 'null' }, { body: '{"title":"a note"}' }]) assert.equal(isolates(change), true, JSON.stringify(change))
+})
+
 test('a starting count is checked only against a complete, unfiltered first page', async () => {
   const { startingCount } = await import('../lib/fixtures.js')
   const step = { action: 'expect', text: '520 products' }

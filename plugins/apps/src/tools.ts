@@ -1214,7 +1214,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
           const outside = 'The recording lacks a request this journey needed'
           const expectIssue = (step: ScreenStep) => replay?.seen.unknown ? outside : countIssue?.(step)
           const observe = {
-            ...(replay ? { replay } : tap),
+            ...(replay ? { replay } : { ...tap, forward: fixtures.forward() }),
             keep: (e: Exchange) => {
               requests.push(e)
               if (own && !replay) tap.keep(e)
