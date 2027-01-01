@@ -557,7 +557,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         protectedWrites: { type: 'array', items: { type: 'object', properties: {
           operation: { type: 'string', required: true }, resource: { type: 'string', required: true },
           preview: { type: 'array', items: { type: 'string' }, required: true }, approval: { type: 'string', required: true },
-        }, additionalProperties: false }, description: 'Required for Stripe refunds. Give [{operation:"stripe.refund",resource:"charge",preview:["charge","amount","currency"],approval:"host"}] on the app. The scaffold supplies the protected host, settings and screen. Name the three buttons Refund, Cancel and Confirm refund in that order.' },
+        }, additionalProperties: false }, description: 'Required for Stripe refunds. Give [{operation:"stripe.refund",resource:"charge",preview:["charge","amount","currency"],approval:"host"}] on the app. The scaffold supplies the protected host, settings and screen. Name the three buttons Refund, Cancel and Confirm refund in that order. Give Cancel an example of its own that confirms no refund.' },
         screen: { type: 'object', properties: {
           controls: { type: 'array', items: { type: 'object', properties: {
             label: { type: 'string', required: true, description: 'The label the user reads, or for a button the words on it, as the screen will show them.' },

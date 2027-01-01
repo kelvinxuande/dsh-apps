@@ -169,7 +169,7 @@ function deadControl(text: string): Change[] {
     let end = expressionEnd(text, start)
     while (end > start && /\s/.test(text[end - 1]!)) end--
     if (end <= start) continue
-    const label = /^\s*}\s*,\s*(?:Icon\([^)]*\)\s*,\s*)?['"]([^'"]+)['"]/.exec(text.slice(end))?.[1]
+    const label = /^\s*,?\s*}\s*,\s*(?:Icon\([^)]*\)\s*,\s*)?['"]([^'"]+)['"]/.exec(text.slice(end))?.[1]
     const control = { change: m[1] === 'onChange', ...(label ? { label } : {}) }
     out.push({ control, text: `${text.slice(0, start)}event => { event?.preventDefault?.() }${text.slice(end)}`, what: `the ${m[1]} handler at line ${lineOf(text, start)} does nothing` })
   }

@@ -191,6 +191,8 @@ test('a copy that could not be scored is neither caught, missed nor said not to 
   const click = { action: 'click', text: 'Retry summary' }
   const apart = { journeys: [{ example: 'E1', steps: [{ action: 'expect', text: '20 posts' }] }, { example: 'E2', setup: 'one summary fails', steps: [click] }] }
   assert.equal(onlyApart(apart, dead), true)
+  const trailing = mutantsOf([{ file: 'client.js', text: "function App() { return h('button', {\n  disabled: busy,\n  onClick: () => press('preview'),\n}, 'Refund') }" }], 9).find(m => m.op === 'dead-control')
+  assert.equal(trailing.control.label, 'Refund', 'a comma may end the button\'s properties')
   assert.equal(onlyApart({ journeys: [...apart.journeys, { example: 'E3', steps: [click] }] }, dead), false, 'a journey run on copies uses it')
   assert.equal(onlyApart({ journeys: [apart.journeys[0]] }, dead), false, 'a control no journey uses is a miss')
   const k = await countKills([dead, dead], { trace: '' }, async () => ({ unloadable: false, unscored: true, passed: true, trace: '' }))

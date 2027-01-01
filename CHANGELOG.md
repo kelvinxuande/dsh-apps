@@ -8,6 +8,8 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: a plan for Stripe refunds gives Cancel an example of its own, so its check runs with the others and can be part of the held-out one.
+- **Benchmark**: a broken button is known by its words when a comma ends its properties, so one that only checks run apart use is left unscored and no longer counted as missed.
 - **dsh-apps**: a button that only takes something away, such as Cancel, can be checked. A new screen step, `gone`, passes when the step before it took a text off the screen and the rest is still there; before, such a check was set aside and a dead button went unnoticed.
 - **dsh-apps**: an app whose examples list long values without quotes, such as email subjects, gets its checks. The evaluator's whole answer used to be refused for expecting such a value; now only that step is left out when another checks the same moment.
 - **dsh-apps**: the held-out check that joins two examples which only read, such as two filters, is no longer set aside when the app reads the same data again for each.
