@@ -84,6 +84,43 @@ test('a Jira search and a Dropbox listing leave the fixture as it was; a comment
   for (const url of ['/rest/api/3/issue/HSP-1/comment', '/rest/api/3/issue', '/2/files/upload', '/2/files/list_folder/longpoll']) assert.equal(after(url)?.strict, true, url)
 })
 
+test('a held-out journey that filters and then writes is answered from the recordings of both examples', async t => {
+  const { JourneyFixtures } = await import('../lib/fixtures.js')
+  const { openTap } = await import('../lib/tap.js')
+  const { createServer } = await import('node:http')
+  const notes = ['a', 'b']
+  const service = createServer(async (req, res) => {
+    let body = ''
+    for await (const c of req) body += c
+    if (req.method === 'POST') notes.push(body)
+    res.end(String(req.url === '/notes?q=a' ? notes.filter(n => n === 'a').length : notes.length))
+  })
+  await new Promise(r => service.listen(0, '127.0.0.1', r))
+  t.after(() => service.close())
+  const origin = `http://127.0.0.1:${service.address().port}`
+  const fixtures = new JourneyFixtures()
+  const run = async (journey, calls) => {
+    const replay = fixtures.replay(journey, false)
+    const kept = []
+    const tap = await openTap(origin, { keep: e => kept.push(e), ...(replay ? { replay } : {}) })
+    const said = []
+    for (const [url, body] of calls) said.push(await (await fetch(tap.url + url, body ? { method: 'POST', body } : {})).text())
+    await tap.close()
+    if (!replay) fixtures.remember(journey, kept, false)
+    return { said, unknown: replay?.seen.unknown }
+  }
+  const open = ['/notes']
+  const filter = ['/notes?q=a']
+  const add = ['/notes', 'c']
+  await run({ example: 'E1' }, [open, filter])
+  await run({ example: 'E2' }, [open, add, open])
+  const held = joins => ({ example: joins[0], held: true, joins })
+  assert.deepEqual(await run(held(['E1', 'E2']), [open, filter, add, open]), { said: ['2', '1', '3', '3'], unknown: 0 }, 'the last read shows the note, and not the count from before it')
+  assert.equal(notes.length, 3, 'the service was not written to again')
+  assert.equal((await run(held(['E2', 'E1']), [open, add, open, filter])).unknown, 1, 'what the filter shows after the write was never recorded')
+  assert.equal((await run(held(['E1', 'E3']), [open, filter])).unknown, 1, 'an example with no recording joins nothing')
+})
+
 test('a starting count is checked only against a complete, unfiltered first page', async () => {
   const { startingCount } = await import('../lib/fixtures.js')
   const step = { action: 'expect', text: '520 products' }

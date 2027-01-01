@@ -46,8 +46,28 @@ export class JourneyFixtures {
     if (!copy && !this.changed) return undefined
     const own = this.runs.get(journey)
     // A combined journey opens once, so it starts with the first read of the journey that wrote.
-    const exchanges = own ?? [...this.runs.values()].find(run => run.some(e => !independent(e))) ?? []
+    const exchanges = own ?? this.joined(journey) ?? [...this.runs.values()].find(run => run.some(e => !independent(e))) ?? []
     return { ...replayOf(exchanges), strict: true }
+  }
+
+  /**
+   * The recordings of the two examples a held-out journey does, as one. Only when the first changes
+   * nothing: what the second recorded would otherwise lack the first one's change. What the second read
+   * before it wrote is the same unchanged data, so a read the first also made is given once.
+   */
+  private joined(journey: Journey): Exchange[] | undefined {
+    if (!journey.held || journey.joins?.length !== 2) return undefined
+    const [first, second] = journey.joins.map(id => [...this.runs].findLast(([j]) => !j.held && j.example === id)?.[1])
+    if (!first || !second || !first.every(independent)) return undefined
+    const wrote = second.findIndex(e => !independent(e))
+    const left = [...first]
+    const rest = second.filter((e, i) => {
+      if (wrote >= 0 && i >= wrote) return true
+      const at = left.findIndex(x => x.origin === e.origin && x.method === e.method && x.url === e.url && x.sha256 === e.sha256)
+      if (at >= 0) left.splice(at, 1)
+      return at < 0
+    })
+    return [...first, ...rest]
   }
 
   remember(journey: Journey, exchanges: Exchange[], lost: boolean) {
