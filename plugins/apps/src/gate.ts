@@ -564,7 +564,10 @@ export async function installGate(input: {
     // trials defines no tools and is not asked.
     // A bundle that needs a mode trial and also defines tools is held to it too: a mode trial with
     // no task opens a session and calls no tool, and noted none.
-    const noted = matching.filter(t => t.toolsReturned)
+    // Where the folder needs an app trial, for its screen or its key's form, a task trial of it shows
+    // its tools as well. A bundle that adds a mode does not load in one, so none of it passes.
+    const ran = need === 'app' && !protectedApp ? trials.filter(t => t.ok && t.fingerprint === current && (fits(t) || t.kind === 'task') && compatible(t)) : matching
+    const noted = ran.filter(t => t.toolsReturned)
     if (noted.length || matching.some(t => t.kind === 'task') || need === 'mode' || need === 'app' || matching.some(t => t.kind === 'app')) {
       const declared = await (input.declaredTools ?? (async d => declaredToolNames(await bundleSources(d))))(dir)
       const shown = new Set(noted.flatMap(t => t.toolsReturned ?? []))

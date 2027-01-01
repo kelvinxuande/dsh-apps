@@ -8,6 +8,7 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: a connector with its own key form, or an app, is installed when its tools were shown by trials of kind `task`; the gate used to refuse it again and again, counting only trials of kind `app`.
 - **dsh-apps**: a trial reads its stand-in's answers right when they are compressed or a file such as .docx, reaches one on `localhost` or `[::1]`, accepts list parameters sent with commas or brackets, sees a plugin that fails to load late, and stops when approval is simulated with no local stand-in.
 - **dsh-apps**: an `expect` with a `row` passes only on what the step changed in that row, and a dropped check on the connectors an app is trialled with is now caught for evaluator runs.
 - **dsh-apps**: trials made before a restart still count at install; a bundle already installed before the session counts as installed in the handover; what Apps Agent sends itself is no longer recorded as the user's words.

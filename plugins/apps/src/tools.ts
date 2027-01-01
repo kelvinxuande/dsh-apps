@@ -984,7 +984,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       if (kind === 'task' && !args.task?.trim()) throw new Error('kind "task" needs a task; use kind "mode" for an agent mode, "app" for a screen a user acts on, "boot" for a decoration or configuration-only bundle')
       const refusal = args.expect_error?.trim()
       const deterministic = args.expect_result?.trim()
-      if (args.expect_result !== undefined && (!deterministic || !args.expect_tool?.trim() || !args.task?.trim() || args.expect_text || refusal)) throw new Error('Give expect_result with task and expect_tool for a deterministic tool. Use one result check.')
+      if (args.expect_result !== undefined && (!deterministic || !args.expect_tool?.trim() || !args.task?.trim() || args.expect_text || refusal)) throw new Error(args.expect_text && deterministic ? 'A trial takes one of `expect_result` and `expect_text`, not both: keep `expect_result` for a value the tool returns, or `expect_text` for words the model writes' : 'Give expect_result with task and expect_tool for a deterministic tool. Use one result check.')
       const expected = deterministic || args.expect_text
       if (refusal && (!args.expect_tool?.trim() || args.expect_text?.trim() || !args.task?.trim())) throw new Error('`expect_error` is the text a refused call must fail with: give it with a `task` and the `expect_tool` whose error it is, and without `expect_text`')
       const dir = await absolute(ctx, exec, args.dir)
@@ -1586,7 +1586,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
       }
       if ((kind === 'mode' || kind === 'app') && !ranTask && result.ok && unchanged) {
         const tools = declaredToolNames(await bundleSources(dir))
-        if (tools.length) result.hints = [...(result.hints ?? []), `this trial passed, but the bundle also defines tools (${tools.join(', ')}), and a ${kind} trial with no task calls none. Installing needs each of them to have returned a result in a passing ${kind} trial of the bundle as it is now that was given a task (with expect_tool and expect_text).`]
+        if (tools.length) result.hints = [...(result.hints ?? []), `this trial passed, but the bundle also defines tools (${tools.join(', ')}), and a ${kind} trial with no task calls none. Installing needs each of them to have returned a result in a passing ${kind} trial of the bundle as it is now that was given a task (with expect_tool and expect_result or expect_text).`]
       }
       // A warning of apps_check is shown with the trial's result too: the trial runs the check itself, and shows it only when it fails.
       const warned = checked.checks.filter(c => c.ok && c.warn).map(c => `apps_check warns: ${c.warn}`)

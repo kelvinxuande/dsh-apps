@@ -575,6 +575,21 @@ test('acceptance examples: a check one example\'s trial asked does not bind the 
   assert.equal((await go()).kind, 'deny')
 })
 
+test('a connector with a key form: a task trial shows its tools, and the form still needs an app trial', async () => {
+  const { cwd, dir } = await workspace()
+  const fp = await bundleFingerprint(dir)
+  const r = emptyRecord('s', 'apps')
+  const go = () => installGate({ tool: 'plugin_manager', args: install('./word-count'), cwd, record: r, fingerprint: bundleFingerprint, requiredKind: async () => 'app', declaredTools: async () => ['list_files', 'upload_file'] })
+  const trial = (kind, tool, more) => r.trials.push({ at: '', dir, ok: true, folder: '', kind, fingerprint: fp, toolsReturned: [tool], ...more })
+  trial('task', 'list_files')
+  trial('task', 'upload_file', { fingerprint: 'older' })
+  assert.equal((await go()).kind, 'deny', 'no app trial opened the form')
+  trial('app', 'list_files')
+  assert.match((await go()).reason, /not returned a result in a passing trial of the bundle as it is now: upload_file/)
+  trial('task', 'upload_file')
+  assert.equal((await go()).kind, 'allow')
+})
+
 test('a bundle that calls the Harness\'s model is installed only after a passing trial given no settings', async () => {
   const { usesModel } = await import('../lib/gate.js')
   assert.equal(usesModel(["const llm = ctx.get('llm')"]), true)
