@@ -8,6 +8,7 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: a trial that must pass three times makes its second and third run at the same time.
 - **dsh-apps**: a check that an app keeps what it saved can run. A new screen step, `reopen`, leaves the app and opens it again; before, the check waited for saved data that a fresh trial never has.
 - **dsh-apps**: a check of an app whose own model call writes the result waits up to 120 seconds when it names no time, and no longer fails after 10.
 - **dsh-apps**: a plan whose retry example describes the result in place of quoting what the screen shows is refused at once. It used to be agreed, and then no check of it could be written.

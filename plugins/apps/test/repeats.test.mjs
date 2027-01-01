@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runTrial } from '../lib/trial.js'
@@ -12,26 +12,26 @@ import { trialText } from '../lib/tools.js'
 import { createServer } from 'node:http'
 
 /** A stand-in for the dsh CLI whose n-th task run answers `answers[n]` (the last one from then on). */
-async function fakeDsh(answers) {
+async function fakeDsh(answers, together = false) {
   const root = await mkdtemp(join(tmpdir(), 'apps-repeats-'))
   const dsh = join(root, 'dsh.mjs')
   await writeFile(dsh, `#!${process.execPath}
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 const args = process.argv.slice(2)
 if (args.includes('--help')) { mkdirSync(join(process.env.DSH_HOME, 'profiles', 'trial'), { recursive: true }); process.exit(0) }
 if (args[0] === 'plugin') process.exit(0)
 const counter = ${JSON.stringify(join(root, 'runs'))}
-let n = 0; try { n = Number(readFileSync(counter, 'utf8')) } catch {}
-writeFileSync(counter, String(n + 1))
+let n = 0; for (;; n++) try { mkdirSync(counter + '-' + n); break } catch {}
 const answers = ${JSON.stringify(answers)}
+${together ? "if (n) for (let i = 0; i < 100 && !existsSync(counter + '-2'); i++) await new Promise(r => setTimeout(r, 100))\nif (n && !existsSync(counter + '-2')) answers.fill('alone')" : ''}
 console.log(JSON.stringify({ type: 'session', sessionId: 's' + n }))
 console.log(JSON.stringify({ type: 'final', reason: { kind: 'completed' }, text: answers[Math.min(n, answers.length - 1)] }))
 `, { mode: 0o755 })
   const dir = join(root, 'word-count')
   await mkdir(dir)
   await writeFile(join(dir, 'package.json'), '{"name":"word-count"}')
-  const runs = async () => Number(await readFile(join(root, 'runs'), 'utf8'))
+  const runs = async () => (await readdir(root)).filter(f => f.startsWith('runs-')).length
   const trial = (more = {}) => runTrial({ dir, dsh, resolveKey: async () => undefined, sourceProfileDir: root, task: 'count', expectText: 'twelve', evidenceDir: join(root, 'trials', '1'), ...more })
   return { root, trial, runs }
 }
@@ -58,7 +58,7 @@ test('with repeats, a pass counts only when every run passes; a failure is not r
     assert.equal(some.ok, false)
     assert.deepEqual(some.passes, { of: 3, passed: 2 })
     assert.equal(some.expectTextFound, false, 'what is reported is the run that failed')
-    assert.match(trialText(some), /^Trial FAILED \(passed 2\/3\)[\s\S]*passed 2 times and then failed \(run 3 of 3[\s\S]*A pass that does not repeat is chance/)
+    assert.match(trialText(some), /^Trial FAILED \(passed 2\/3\)[\s\S]*passed the first time and then failed \(run [23] of 3[\s\S]*A pass that does not repeat is chance/)
     assert.equal(some.evidence, join(flaky.root, 'trials', '1'))
 
     const none = await never.trial({ repeats: 3 })
@@ -68,19 +68,26 @@ test('with repeats, a pass counts only when every run passes; a failure is not r
   } finally { for (const f of [always, flaky, never]) await rm(f.root, { recursive: true, force: true }) }
 })
 
+test('the runs after the first go together', async () => {
+  // Each of the two answers only once the other has started.
+  const pair = await fakeDsh(['It is twelve.'], true)
+  try {
+    assert.deepEqual((await pair.trial({ repeats: 3 })).passes, { of: 3, passed: 3 })
+  } finally { await rm(pair.root, { recursive: true, force: true }) }
+})
+
 /** A dsh whose model reads the count from the stand-in the task names, then writes to it: what a mail app that marks a message read does. `say(n)` is the path its n-th run writes to. */
 async function writingDsh(paths) {
   const root = await mkdtemp(join(tmpdir(), 'apps-repeats-'))
   const dsh = join(root, 'dsh.mjs')
   await writeFile(dsh, `#!${process.execPath}
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 const args = process.argv.slice(2)
 if (args.includes('--help')) { mkdirSync(join(process.env.DSH_HOME, 'profiles', 'trial'), { recursive: true }); process.exit(0) }
 if (args[0] === 'plugin') process.exit(0)
 const counter = ${JSON.stringify(join(root, 'runs'))}
-let n = 0; try { n = Number(readFileSync(counter, 'utf8')) } catch {}
-writeFileSync(counter, String(n + 1))
+let n = 0; for (;; n++) try { mkdirSync(counter + '-' + n); break } catch {}
 const paths = ${JSON.stringify(paths)}
 const at = args.join(' ').match(/http:[/][/]127.0.0.1:[0-9]+/)[0]
 const unread = await (await fetch(at + '/unread')).text()

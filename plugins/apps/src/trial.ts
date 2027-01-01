@@ -134,7 +134,7 @@ export interface TrialOptions {
   /**
    * How many times the trial must pass, each run in a new trial home. For a trial whose pass
    * rests on what a model wrote (the answer's text, a screen the app's model filled): one pass can
-   * be chance, so a pass counts only when every run passes. The runs stop at the first failure.
+   * be chance, so a pass counts only when every run passes. The others run together once the first has passed.
    * Where the first run wrote to its stand-in, the others are answered from what it recorded
    * (rerun.ts), so each starts from the same data.
    */
@@ -567,7 +567,9 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
     // A one-shot error may already be exhausted, even for a read-only service.
     const recorded = failures.length > 0 || repeatsFromRecording(heard)
     // Only a pass is run again: a failure is a failure, and a broken twin fails on its first run.
-    for (let n = 2; n <= of && result.ok && !options.signal?.aborted; n++) {
+    // The other runs go together, since each has a home, a recording and a sandbox of its own.
+    const others = result.ok && !options.signal?.aborted ? await Promise.all(Array.from({ length: of - 1 }, async (_, i) => {
+      const n = i + 2
       const again: { box?: TrialSandbox } = {}
       const alternate = n === 2 ? variant : undefined
       const replay = alternate?.replay ?? (recorded ? replayOf(heard) : undefined)
@@ -577,7 +579,11 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
         // The stand-in's callbacks see only the original run. The checks observe the replay itself.
         ...(replay && (variant || failures.length) ? { beforeStep: undefined, afterStep: undefined } : {}),
         ...(options.evidenceDir ? { evidenceDir: join(options.evidenceDir, `run-${n}`) } : {}),
+        ...(options.screensDir ? { screensDir: join(options.screensDir, `run-${n}`) } : {}),
       }, again)
+      return { n, again, alternate, replay, next }
+    })) : []
+    for (const { n, again, alternate, replay, next } of others) {
       attempts.push(trialAttempt(alternate?.phase ?? (replay ? 'repeat-replay' : 'repeat'), next))
       for (const h of again.box?.refused() ?? []) refusedHosts.add(h)
       // A write may carry a value of its own each time (a date): the changed answer to it says nothing when the recording cannot answer.
@@ -594,10 +600,11 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
         next.issues.push({ tool: 'service', level: 'error', message })
         if (next.setupError) next.setupError = `${message} ${next.setupError}`
       }
-      // What failed is what the caller reads; the trial's folder stays the first run's.
+      // What failed first is what the caller reads; the trial's folder stays the first run's.
+      if (!result.ok) continue
       const hint = alternate
         ? alternate.hint
-        : `the same trial passed ${passed} time${passed === 1 ? '' : 's'} and then failed (run ${n} of ${of}). A pass that does not repeat is chance: make the behaviour hold every time, or make the check one the behaviour decides (a value the tool returns, not a phrase the model may or may not write).`
+        : `the same trial passed the first time and then failed (run ${n} of ${of}). A pass that does not repeat is chance: make the behaviour hold every time, or make the check one the behaviour decides (a value the tool returns, not a phrase the model may or may not write).`
       result = { ...next, ok: false, ...(result.evidence ? { evidence: result.evidence } : {}), hints: [hint, ...(next.hints ?? [])] }
     }
     result.passes = { of: of - unclear, passed, ...(unclear ? { unclear } : {}) }
