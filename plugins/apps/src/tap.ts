@@ -63,7 +63,20 @@ const pathOf = (url: string) => url.split('?')[0]!
 /** What lets a call in: a recorded answer is given again only to a request that carries the same. */
 const credentials = (h: Record<string, string>) => JSON.stringify(Object.entries(h).filter(([k]) => /auth|key|token|secret/i.test(k) && !/idempoten/i.test(k)).sort())
 
-/** The recorded answers as a queue for each request: given in the order recorded, the last again when a request comes more often. */
+const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi
+const uuids = (text: string) => (text.match(UUID) ?? []).map(id => id.toLowerCase())
+/** A body with each id that is not in `known` put out of it, or undefined when it has none, or is not text. */
+const withoutIds = (body: string, known: ReadonlySet<string>): string | undefined => {
+  if (body.includes('\uFFFD')) return undefined
+  const out = body.replace(UUID, id => known.has(id.toLowerCase()) ? id : '<id>')
+  return out === body ? undefined : out
+}
+
+/** The recorded answers as a queue for each request: given in the order recorded, the last again when a request comes more often.
+ *
+ * A random id (a UUID) that a bundle makes when it starts is another each run, so a request is also matched
+ * with such ids left out of its body: a recorded one that no answer gave, and a sent one the recording has
+ * nowhere. An id the service gave, or one sent in the place of another that is known, still has to match. */
 function answers(origin: string, replay: Replay) {
   const queues = new Map<string, Exchange[]>()
   const put = (k: string, e: Exchange) => {
@@ -72,11 +85,23 @@ function answers(origin: string, replay: Replay) {
     queues.set(k, queue)
   }
   const same = (e: SentRequest & { sha256?: string }) => `= ${e.method} ${e.url}\n${replay.strict ? e.sha256 : e.body ?? ''}`
+  const given = new Set(replay.exchanges.flatMap(e => uuids(`${e.answer.toString('latin1')} ${Object.values(e.answerHeaders).join(' ')}`)))
+  const known = new Set([...given, ...replay.exchanges.flatMap(e => uuids(`${e.url} ${e.body}`))])
+  const made = (e: SentRequest, ids: ReadonlySet<string>) => { const body = withoutIds(e.body ?? '', ids); return body === undefined ? undefined : `@ ${e.method} ${e.url}\n${body}` }
+  const used = new Set<Exchange>()
   const like = (e: SentRequest) => `~ ${e.method} ${pathOf(e.url)}`
-  for (const e of replay.exchanges) if (e.origin === origin) { put(same(e), e); if (!replay.strict) put(like(e), e) }
-  const take = (k: string) => { const q = queues.get(k); return q && (replay.strict || q.length > 1) ? q.shift() : q?.[0] }
+  for (const e of replay.exchanges) if (e.origin === origin) { put(same(e), e); const m = made(e, given); if (m) put(m, e); if (!replay.strict) put(like(e), e) }
+  const take = (k: string | undefined) => {
+    const q = k === undefined ? undefined : queues.get(k)
+    if (!replay.strict) return q && q.length > 1 ? q.shift() : q?.[0]
+    // One recorded answer may stand in two queues, and is given once.
+    let e = q?.shift()
+    while (e && used.has(e)) e = q!.shift()
+    if (e) used.add(e)
+    return e
+  }
   return (r: SentRequest & { sha256?: string }): Exchange | 'refused' | undefined => {
-    const exact = take(same(r))
+    const exact = take(same(r)) ?? take(made(r, known))
     const found = exact ?? (replay.strict ? undefined : take(like(r)))
     if (!found) { replay.seen.unknown++; return undefined }
     if (credentials(r.headers ?? {}) !== credentials(found.headers)) {

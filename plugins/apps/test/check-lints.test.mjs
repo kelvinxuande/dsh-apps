@@ -1,4 +1,4 @@
-import { runsToolsDirectly } from '../lib/lint.js'
+import { misspeltService, runsToolsDirectly } from '../lib/lint.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
@@ -459,4 +459,13 @@ test('a turn that ends with the plan unasked, or with the build installed and no
   const failing = { ...done, trials: [...done.trials, { at: '2026-11-25T08:07:00.000Z', dir: '/w/notes', ok: false, folder: '', kind: 'app' }] }
   assert.equal(continuation(failing).reason, 'build')
   assert.equal(continuation({ ...failing, continued: { at: 'x', why: 'y' } }), undefined)
+})
+
+test('a service asked for with other capital letters than the connector provides is named', () => {
+  const connector = ["export const SERVICE = 'byteplusModelark'\nctx.provide(SERVICE, { generate })"]
+  const app = name => [`const CONNECTOR_SERVICE = '${name}'\nctx.inject([CONNECTOR_SERVICE], scoped => {})`]
+  const wrong = { asked: 'byteplusModelArk', provided: 'byteplusModelark' }
+  assert.deepEqual(misspeltService(app('byteplusModelArk'), connector), wrong)
+  assert.deepEqual(misspeltService(["ctx.inject(['webServer', 'byteplusModelArk'], scoped => {})"], connector), wrong)
+  for (const fine of [app('byteplusModelark'), app('modelark'), ["const label = 'ByteplusModelark'"], ["// ctx.inject(['byteplusModelArk'], …)\nconst a = 1"], ["ctx.inject(['byteplusModelark'], use)\nctx.inject(['ByteplusModelark'], use)"]]) assert.equal(misspeltService(fine, connector), undefined)
 })

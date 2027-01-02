@@ -8,6 +8,9 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: an app that asks for its connector's service with the wrong capital letters is told so before its trial runs. The screen used to say only that the connector is not installed.
+- **dsh-apps**: no plan or check expects the exact wording of a text a model writes, which passes only on a canned answer. A plan sent back for a missing value changes only the examples named.
+- **dsh-apps**: the checks of an app that puts a random id of its own in what it sends can be answered from the recording, so the held-out one is no longer set aside.
 - **dsh-apps**: a plan whose example gives a message the screen shows, and neither quotes it nor lists it among the screen's wording, is refused at once. It used to be agreed, and the check of that message was then lost.
 - **dsh-apps**: a plan that names no item of a list goes back to the agent for one before you are asked to agree. Its check found only the count, which a screen that lists nothing passes too.
 - **Benchmark**: the Microsoft Graph stand-in answers `/me/drive` and the same drive by its id, `/drives/{drive-id}/…`, as Graph does, so an app that uses those addresses is no longer failed.

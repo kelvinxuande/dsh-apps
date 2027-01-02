@@ -297,6 +297,36 @@ export function runsToolsDirectly(sources: readonly string[]): boolean {
 }
 export const RUNS_TOOLS_DIRECTLY = 'this bundle looks a tool up in dsh\'s tool registry and runs it itself. The registry is there for the model\'s calls: its shape changes between dsh versions, and a call made this way has no approval and no record. Use the connector through a service instead: the connector provides one beside its tool (`ctx.provide`), both calling one function, and this bundle asks for it with `ctx.inject([...], scoped => …)` and calls it.'
 
+/** The service names a bundle's code gives to `ctx.inject([...])` or `ctx.provide(...)`: written there, or in a constant named there. */
+function serviceNames(sources: readonly string[], call: 'inject' | 'provide'): Set<string> {
+  const out = new Set<string>()
+  for (const s of sources.map(withoutComments)) {
+    const constants = new Map([...s.matchAll(/\bconst\s+(\w+)\s*=\s*(['"])([\w.-]+)\2/g)].map(m => [m[1]!, m[3]!]))
+    for (const m of s.matchAll(call === 'inject' ? /\.inject\(\s*\[([^\]]*)\]/g : /\.provide\(\s*([^,)]+)/g)) {
+      for (const part of m[1]!.split(',')) {
+        const name = /^\s*(['"])([\w.-]+)\1\s*$/.exec(part)?.[2] ?? constants.get(part.trim())
+        if (name) out.add(name)
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * A service a bundle asks for by a name that differs from the one a connector beside it provides only in
+ * its capital letters, when it asks for that one nowhere. Cordis takes them for two services, so the bundle
+ * finds the connector missing and nothing says why.
+ */
+export function misspeltService(app: readonly string[], connector: readonly string[]): { asked: string; provided: string } | undefined {
+  const asks = serviceNames(app, 'inject')
+  for (const provided of serviceNames(connector, 'provide')) {
+    if (asks.has(provided)) continue
+    const asked = [...asks].find(a => a.toLowerCase() === provided.toLowerCase())
+    if (asked) return { asked, provided }
+  }
+  return undefined
+}
+
 /** Text with its comments taken out, line for line, so a rule reads code and not prose. */
 export function withoutComments(source: string): string {
   // `image/*` and '/*' in a string open no comment.

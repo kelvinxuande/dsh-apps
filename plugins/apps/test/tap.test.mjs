@@ -59,6 +59,29 @@ test('a strict snapshot refuses a different body and an extra write without cont
   } finally { await tap.close(); await service.close() }
 })
 
+test('an id the app made itself may differ in a replay, and one the service knows may not', async () => {
+  const kept = []
+  const [a, b, mine, again, page, other] = [1, 2, 3, 4, 5, 6].map(n => `${n}0000000-0000-4000-8000-000000000000`)
+  const service = await standIn((_req, res) => res.end(JSON.stringify({ id: page })))
+  const send = async (tap, body) => (await fetch(`${tap.url}/ask`, { method: 'POST', body: JSON.stringify(body) })).status
+  const live = await openTap(service.origin, { keep: e => kept.push(e) })
+  for (const body of [{ n: 1, run: mine }, { n: 2, run: mine }, { n: 3, page }, { n: 4, set: a }, { n: 5, set: b }]) await send(live, body)
+  await live.close()
+  const seen = { limited: false, loose: 0, unknown: 0 }
+  const tap = await openTap(service.origin, { replay: { exchanges: kept, strict: true, seen } })
+  try {
+    assert.equal(await send(tap, { n: 2, run: again }), 200)
+    assert.equal(await send(tap, { n: 1, run: again }), 200)
+    assert.equal(await send(tap, { n: 1, run: again }), 404, 'given once')
+    assert.equal(await send(tap, { n: 1, run: mine }), 404, 'whichever id asks')
+    assert.equal(await send(tap, { n: 1 }), 404, 'left out is not another')
+    assert.equal(await send(tap, { n: 3, page: other }), 404, 'the service gave that one')
+    assert.equal(await send(tap, { n: 4, set: b }), 404, 'sent in the place of another')
+    assert.equal(await send(tap, { n: 4, set: a }), 200)
+    assert.equal(seen.unknown, 5)
+  } finally { await tap.close(); await service.close() }
+})
+
 test('a replay answers from the recording alone: one refusal, a wrong credential and an unknown request', async () => {
   const kept = []
   const service = await standIn((req, res) => res.end(`page ${new URL(req.url, 'http://x').searchParams.get('p')}`))

@@ -161,6 +161,8 @@ The app is already open when a journey starts: the host opens it from its tile. 
 
    An example about what is still there once the app is closed and opened again is one journey with no "setup": nothing is saved when a journey starts, so do what makes the app save it, expect it, then give the step {"action": "reopen"}, and expect it again. Leave "within" out of the expects after a "reopen": what was saved shows at once.
 
+   Never expect the wording of a text a model writes (a summary, a reply, a description it makes), even where the plan quotes one: it is another each time, and an app passes such a check only on a canned answer. Expect what the app itself decides: the item's title, a count, a status such as "20 of 20 summarised".
+
    An "expect" waits 10 seconds for its text. Where the plan says the result takes longer (a model writes it, a service is called), add "within": the seconds to wait, up to 180.
 
 2. One more journey, marked "held": true, that does what two of the examples do in one run, one after the other. It adds nothing the examples do not already ask for. Its builder never sees it, so it tells an app that works from one that was fitted to the other journeys: a screen that loses the first example's result when the second is done fails it.
