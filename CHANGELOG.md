@@ -8,6 +8,8 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: a plan whose example gives a message the screen shows, and neither quotes it nor lists it among the screen's wording, is refused at once. It used to be agreed, and the check of that message was then lost.
+- **dsh-apps**: a plan that names no item of a list goes back to the agent for one before you are asked to agree. Its check found only the count, which a screen that lists nothing passes too.
 - **Benchmark**: the Microsoft Graph stand-in answers `/me/drive` and the same drive by its id, `/drives/{drive-id}/…`, as Graph does, so an app that uses those addresses is no longer failed.
 - **dsh-apps**: a plan for Stripe refunds gives Cancel an example of its own, so its check runs with the others and can be part of the held-out one.
 - **Benchmark**: a broken button is known by its words when a comma ends its properties, so one that only checks run apart use is left unscored and no longer counted as missed.

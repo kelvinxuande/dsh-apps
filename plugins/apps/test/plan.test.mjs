@@ -797,7 +797,7 @@ test('apps_plan holds back an app\'s plan with no example of its screen, and tak
     const turn = () => updateRecord('plan-apps', 'apps', r => { (r.turnEnds ??= []).push(new Date(Date.now() + 1000).toISOString()) })
     await turn()
     await assert.rejects(plan({ approved: true }), /agreement is not recorded: no example of this plan is seen on the screen of work-week/)
-    const shown = (await plan({ examples: [{ input: 'open Work Week', expect: '"12 events" above the list' }] })).summary
+    const shown = (await plan({ examples: [{ input: 'open Work Week', expect: '"12 events" at the top' }] })).summary
     assert.ok(shown.includes(FOR_USER_OPEN), 'with one example on the screen the plan goes to the user')
     await turn()
     assert.equal((await plan({ approved: true })).plan.approved, true)

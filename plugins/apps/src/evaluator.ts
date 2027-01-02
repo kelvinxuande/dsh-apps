@@ -151,6 +151,8 @@ The app is already open when a journey starts: the host opens it from its tile. 
 
    To choose from a list (a dropdown), use "type" with the list's label and the option's words as "text". To tick a box, "click" its label. To give a file, use "upload" with the path of a sample file the plan names (such as test/sample.png). For a single selection of several files, give "file" as an ordered array of the paths named in the example or its sent values: never type a file's name into a field, and when the plan names no sample file for an example that needs one, leave that journey out and say so in "questions".
 
+   Where an example is about a list (rows, files, messages), expect one of its items too, by the text that tells it from the others, such as its title or number: a count alone also passes a screen that lists nothing. When the plan names no item that example shows, write its journey without one and name the example in "unclear" as well, with "one item the list then shows".
+
    An example about what the app shows as soon as it is opened needs no click or typing: its journey is the "expect" steps alone.
 
    Every step happens inside the app's own panel. Some examples are not about that panel at all: one where the user asks the agent in the chat, and the agent answers through a tool, is shown by the chat and not by a field of the app. Write no journey for such an example; name its id in "questions" and say the example is not one the panel shows. The journeys run against one and the same account with the same data in it, so write most of them for the starting point most examples share. An example that starts from another one (exactly one item where the rest have twelve, or none; a wrong, missing or refused key; a service that is down or slow) gets a journey too, with "setup": what must be in place before the app is opened, in one sentence, from what the plan says of that example ("the space holds exactly one page", "the service refuses the token"). The host runs it apart, on that starting point, so its steps begin with the app open there and are often "expect" steps alone. Give "setup" only to an example that cannot start where the rest do, and never to all of them. Where no journey could show an example even so (nothing of it is seen on the panel), write none, name its id in "questions" with the reason, and name it in "outside" too. Never type into a field the panel does not have, the chat's own box least of all. One example may be left to a question for any other reason and no more: write a journey for every other one, from what the plan does say.
@@ -166,7 +168,7 @@ The app is already open when a journey starts: the host opens it from its tile. 
    End it on text only the second part puts there. Where the plan names something that counts or adds up what is on the screen, and the second part changes that value, expect the new value: it is new text, and it is wrong unless the first part's result is still there. The expects after the second part's last step may also name the first part's result, still shown, but at least one must name what only the second part put there: never only a value the second part leaves as it was, which is what an example that is refused does. Where the second part is refused, expect the words the plan says it answers with and nothing else. Join two examples whose second part changes what the screen shows; never two that end on the same text. It may join an example you left to a question for want of text to expect, as the first of the two, and never one named in "outside" or one with a "setup". When fewer than two examples have a journey of their own and you can join no two, leave it out. The screen refuses a step whose expects show nothing it changed, and the steps after it never run, so one such step fails the journey however good the app is.
 
 Answer with one JSON object and nothing else:
-{"journeys": [{"example": "<the example's id>", "steps": [...]}, {"example": "<the id of one that starts elsewhere>", "setup": "<what must be in place first>", "steps": [...]}, {"example": "<the first of the two>", "held": true, "joins": ["<id>", "<id>"], "steps": [...]}], "questions": ["<anything the plan leaves unsaid>"], "outside": ["<the id of an example nothing on the panel shows>"], "unclear": [{"example": "<the id of an example left out for want of a value>", "needs": "<the value the plan must give>"}]}`
+{"journeys": [{"example": "<the example's id>", "steps": [...]}, {"example": "<the id of one that starts elsewhere>", "setup": "<what must be in place first>", "steps": [...]}, {"example": "<the first of the two>", "held": true, "joins": ["<id>", "<id>"], "steps": [...]}], "questions": ["<anything the plan leaves unsaid>"], "outside": ["<the id of an example nothing on the panel shows>"], "unclear": [{"example": "<the id of an example left out for want of a value, or about a list with no item named>", "needs": "<the value the plan must give>"}]}`
 
 /** One failed read, one user action, and a distinct result after the action. */
 export function showsRetry(steps: readonly ScreenStep[], retry: NonNullable<Plan['examples'][number]['retry']>): boolean {
@@ -339,6 +341,30 @@ export function unquotedRetry(example: Plan['examples'][number]): string | undef
   return prose && `${example.id}: retry.${prose[0]} is looked for on the screen word for word, and \`expect\` does not quote it: ${JSON.stringify(prose[1].slice(0, 120))}. Give only the words the screen shows, such as a count or an error's wording, and quote the same words in \`expect\`.`
 }
 
+/**
+ * Why a check could not expect a message an example gives, or undefined: the example says the screen shows a
+ * sentence without quoting it, and the screen's `shows` has no such wording, so it reads as a description
+ * (describesScreen). One with a comma or a joining word is left alone: that is a description.
+ */
+export function unlistedWording(example: Plan['examples'][number], screen: ScreenContract): string | undefined {
+  for (const m of example.expect.matchAll(/\b(?:shows?|says?|reads?|displays?)(?: the (?:message|words|text))?:? +(\p{Lu}[^"“”‘\n.!?:;,]*)(?:[.!?]|$)/gu)) {
+    const text = m[1]!.trim()
+    if (text.split(/\s+/).length < SENTENCE_WORDS || /\b(?:and|with|while|but|for|in place of)\b/i.test(text)) continue
+    if (!screenWording(screen).includes(text.toLowerCase().replace(/\s+/g, ' '))) return text
+  }
+  return undefined
+}
+
+/** An example about a list, in the words plans use for one. */
+const LISTS = /\b(?:rows?|lists?|listed|table)\b/i
+
+/** Whether the checks of these journeys find only wording the screen always has: what its `shows` lists, whatever the number in it. A `row` names an item, and so does a name that ends in a number ("Part 101"). */
+const namesNoItem = (journeys: readonly Journey[], screen: ScreenContract): boolean => {
+  const plain = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').replace(/\d+/g, '0').trim()
+  const wording = plain(screenWording(screen))
+  return journeys.length > 0 && journeys.every(j => j.steps.every(s => !isCheck(s) || (!s.row && !/\p{L}.*\d$/u.test(s.text ?? '') && wording.includes(plain(s.text ?? '')))))
+}
+
 /** The words of a step that must come from the plan: a label, a button's words, the text expected. */
 const grounds = (s: ScreenStep): string[] => (s.action === 'type' ? [s.label ?? ''] : s.action === 'upload' ? [s.label ?? '', ...filesOf(s)] : [s.label ?? '', s.text ?? '']).filter(Boolean)
 
@@ -435,7 +461,13 @@ export function parseWritten(text: string, plan: Pick<Plan, 'summary' | 'example
   const uncovered = [...ids].filter(id => !shown.some(j => j.example === id))
   const missing = uncovered.filter(id => !asked(id))
   const away = new Set((Array.isArray(v.outside) ? v.outside as unknown[] : []).map(str))
-  const vague = (Array.isArray(v.unclear) ? v.unclear as Record<string, unknown>[] : []).map(u => ({ example: str(u?.example), needs: str(u?.needs).slice(0, 300) })).filter(u => uncovered.includes(u.example) && !away.has(u.example) && u.needs)
+  const vague = (Array.isArray(v.unclear) ? v.unclear as Record<string, unknown>[] : []).map(u => ({ example: str(u?.example), needs: str(u?.needs).slice(0, 300) })).filter(u => ids.has(u.example) && !away.has(u.example) && u.needs && (uncovered.includes(u.example) || (screen !== undefined && namesNoItem(shown.filter(j => j.example === u.example), screen))))
+  // One with a journey counts too when the journey finds only such wording as a count: a list that shows no row passes it.
+  // The evaluator does not always say so, and where a journey only opens the app and looks, its steps and the example settle it.
+  for (const e of plan.examples) {
+    const own = shown.filter(j => j.example === e.id)
+    if (screen && LISTS.test(e.expect) && !vague.some(u => u.example === e.id) && own.every(j => !j.setup && j.steps.every(isCheck)) && namesNoItem(own, screen)) vague.push({ example: e.id, needs: 'one item the list then shows' })
+  }
   const unclear = vague.length ? { unclear: vague } : {}
   const reasons = (Array.isArray(v.questions) ? v.questions as unknown[] : []).map(str).filter(Boolean)
   const unseen = !raw.length && ids.size > 0 && [...ids].every(id => reasons.some(q => new RegExp(`\\b${id}\\b`).test(q))) ? reasons : undefined

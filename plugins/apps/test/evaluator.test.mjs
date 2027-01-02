@@ -282,6 +282,33 @@ test('a proven starting mismatch stops the shared run and gives no credit to ski
   assert.doesNotMatch(evaluatorText(run), /Make the screen/)
 })
 
+test('a message an example gives is refused when nothing says it is the screen\'s own words', async () => {
+  const { unlistedWording } = await import('../lib/evaluator.js')
+  const screen = { controls: [], shows: ['Uploading…', 'Enter a title before you publish.'] }
+  const said = expect => unlistedWording({ id: 'E5', input: 'press Upload', expect }, screen)
+  assert.equal(said('Nothing is sent to OneDrive and the panel shows Choose a file to upload first.'), 'Choose a file to upload first')
+  assert.equal(said('The screen says Microsoft Graph refused the access token (HTTP 401).'), 'Microsoft Graph refused the access token (HTTP 401)')
+  for (const fine of ['the panel shows "Choose a file to upload first."', 'the panel shows Enter a title before you publish.', 'the row shows Refunded and has no Refund button any more.', 'it shows Casey Morgan, Team Support, Hours 32 and the cost', 'the row shows its title and a link', 'the panel shows Choose a file.']) assert.equal(said(fine), undefined, fine)
+})
+
+test('a list whose plan names no item is named with what it needs, when its journey finds only a count', () => {
+  const plan = { summary: 'pages', examples: [{ id: 'e1', input: 'open it', expect: 'every page as a row, with the count, e.g. 12 pages' }, { id: 'e2', input: 'press Publish with no title', expect: 'it says "Enter a title."; the row Roadmap stays' }] }
+  const screen = { controls: [{ label: 'Publish', kind: 'button' }], shows: ['12 pages', 'Page 7', 'Enter a title.'] }
+  const write = (text, unclear) => parseWritten(JSON.stringify({ journeys: [
+    { example: 'e1', steps: [{ action: 'expect', text }] },
+    { example: 'e2', steps: [{ action: 'click', text: 'Publish' }, { action: 'expect', text: 'Enter a title.' }] },
+    { example: 'e1', held: true, joins: ['e1', 'e2'], steps: [{ action: 'expect', text }, { action: 'click', text: 'Publish' }, { action: 'expect', text: 'Enter a title.' }] },
+  ], unclear }), plan, 'notes', screen)
+  const needs = [{ example: 'e1', needs: 'one item the list then shows' }]
+  const counted = write('pages', needs)
+  assert.equal(counted.problem, undefined)
+  assert.deepEqual(counted.written.unclear, needs)
+  assert.equal(counted.written.journeys[0].example, 'e1', 'and its journey is kept')
+  assert.equal(write('Roadmap', needs).written.unclear, undefined, 'an item is named after all')
+  assert.deepEqual(write('pages', []).written.unclear, needs, 'said by the host when the evaluator does not')
+  for (const item of ['Roadmap', 'Page 7']) assert.equal(write(item, []).written.unclear, undefined, item)
+})
+
 test('an example left out for want of a value is named with what it needs', async () => {
   const three = { ...plan, examples: [...plan.examples, { id: 'e3', input: 'type a status and press Apply', expect: 'only those rows stay' }] }
   const given = { ...JSON.parse(answer()), questions: ['e3 names no status'], unclear: [{ example: 'e3', needs: 'a status and its count' }, { example: 'e1', needs: 'it has a journey' }, { example: 'e9', needs: 'no such example' }] }
