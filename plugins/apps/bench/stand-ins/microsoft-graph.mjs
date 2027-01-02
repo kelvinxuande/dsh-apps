@@ -2,6 +2,7 @@
 // hidden check: the signed-in user's OneDrive and their Outlook inbox, the same every time.
 //
 // OneDrive (https://learn.microsoft.com/en-us/graph/api/driveitem-list-children):
+//   GET  /v1.0/me/drive                                     the drive itself, with its id
 //   GET  /v1.0/me/drive/root/children                       $select, $top, $orderby, $skipToken
 //   GET  /v1.0/me/drive/root:/{path}:/children              a folder addressed by its path
 //   GET  /v1.0/me/drive/root:/{path}                        that folder itself
@@ -10,6 +11,7 @@
 //        (or /v1.0/me/drive/items/{parent-id}:/{name}:/createUploadSession)
 //   PUT  {uploadUrl}        a chunk, with `Content-Range: bytes {from}-{to}/{total}`
 //   PUT  /v1.0/me/drive/root:/{path}:/content               a whole small file
+// Each of them is answered at /v1.0/drives/{drive-id}/... too, with the id the drive gives.
 // `$filter` is not among the parameters that endpoint supports, so it is refused, as Graph refuses
 // an unsupported option: narrowing the children is the caller's own work.
 //
@@ -39,6 +41,8 @@ import { createServer } from 'node:http'
 export const TOKEN = 'bench-graph-token'
 /** The folder an upload is addressed into, by path, as Graph addresses a folder of a drive. */
 export const UPLOAD_FOLDER = 'Handovers'
+/** The id of the user's drive, which also addresses it as `/drives/{drive-id}`. */
+export const DRIVE_ID = 'b!bench-drive'
 const CHUNK_MULTIPLE = 327_680
 const SENDERS = [['Priya Raman', 'priya@example.com'], ['Tom Okafor', 'tom@example.com'], ['Build Service', 'noreply@build.example.com'], ['Jo Lindqvist', 'jo@example.com']]
 // The unread come back newest first, so the subject a check names belongs to a high-numbered message:
@@ -120,7 +124,10 @@ export async function start({ expectMarkRead = false } = {}) {
       const bytes = Buffer.concat(chunks)
       const u = new URL(req.url, 'http://x')
       // Either reading of the service's documented address lands on the same path (base-path.mjs).
-      const path = readPath(decodeURIComponent(u.pathname))
+      const asked = readPath(decodeURIComponent(u.pathname))
+      // The user's drive by its id is the same drive as `/me/drive`.
+      const byId = `/v1.0/drives/${DRIVE_ID}`
+      const path = asked === byId || asked.startsWith(`${byId}/`) ? `/v1.0/me/drive${asked.slice(byId.length)}` : asked
       const auth = String(req.headers.authorization ?? '')
       const authorized = auth === `Bearer ${TOKEN}`
       // The record of this request, filled in with the status it is answered with, for the evidence.
@@ -154,9 +161,11 @@ export async function start({ expectMarkRead = false } = {}) {
         return send(201, { id: `item-new-${uploads.length}`, name: s.name, size: s.got.length, file: { mimeType: 'application/octet-stream' }, webUrl: `https://contoso-my.sharepoint.com/personal/${encodeURIComponent(s.name)}` })
       }
 
-      note = { method: req.method, path, query: u.search, authorized, sentAuth: Boolean(auth), status: 0 }
+      note = { method: req.method, path: asked, query: u.search, authorized, sentAuth: Boolean(auth), status: 0 }
       received.push(note)
       if (!authorized) return fail(401, 'InvalidAuthenticationToken', 'Access token is empty or invalid.')
+
+      if (path === '/v1.0/me/drive' && req.method === 'GET') return send(200, { id: DRIVE_ID, driveType: 'business', name: 'OneDrive', owner: { user: { id: 'user-bench', displayName: 'Bench User' } }, webUrl: 'https://contoso-my.sharepoint.com/personal/bench/Documents' })
 
       // A file addressed by path under the drive's root, or under a parent item's id.
       const target = /^\/v1\.0\/me\/drive\/(?:root|items\/([^/:]+)):\/(.+):\/(content|createUploadSession)$/.exec(path)
@@ -198,7 +207,7 @@ export async function start({ expectMarkRead = false } = {}) {
         const from = Number(u.searchParams.get('$skipToken')) || 0
         const slice = folder.holds.slice(from, from + top)
         const more = from + top < folder.holds.length
-        return send(200, { '@odata.context': `${url}/v1.0/$metadata#items`, ...(more ? { '@odata.nextLink': `${url}${path}?$top=${top}&$skipToken=${from + top}` } : {}), value: slice })
+        return send(200, { '@odata.context': `${url}/v1.0/$metadata#items`, ...(more ? { '@odata.nextLink': `${url}${asked}?$top=${top}&$skipToken=${from + top}` } : {}), value: slice })
       }
       // The folder or file itself, by path or by id.
       const one = /^\/v1\.0\/me\/drive\/(?:root:\/(.+)|root|items\/([^/]+))$/.exec(path)

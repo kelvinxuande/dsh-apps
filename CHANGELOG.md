@@ -8,6 +8,7 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **Benchmark**: the Microsoft Graph stand-in answers `/me/drive` and the same drive by its id, `/drives/{drive-id}/…`, as Graph does, so an app that uses those addresses is no longer failed.
 - **dsh-apps**: a plan for Stripe refunds gives Cancel an example of its own, so its check runs with the others and can be part of the held-out one.
 - **Benchmark**: a broken button is known by its words when a comma ends its properties, so one that only checks run apart use is left unscored and no longer counted as missed.
 - **dsh-apps**: a button that only takes something away, such as Cancel, can be checked. A new screen step, `gone`, passes when the step before it took a text off the screen and the rest is still there; before, such a check was set aside and a dead button went unnoticed.

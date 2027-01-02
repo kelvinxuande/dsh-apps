@@ -378,6 +378,29 @@ test('the Graph stand-in throttles the first listing, holds $orderby to $filter,
 
 // The triage app's screen says "42 unread" and drops the row; an app that only dropped the row and
 // counted down for itself never told Outlook, and must not pass for it.
+test('the Graph stand-in gives the drive and answers the same drive by its id', async () => {
+  const s = await graph.start()
+  const head = { authorization: `Bearer ${graph.TOKEN}` }
+  const get = async url => { const r = await fetch(url, { headers: head }); return { status: r.status, body: await r.json() } }
+  try {
+    const drive = await get(`${s.url}/v1.0/me/drive`)
+    assert.equal(drive.status, 200)
+    const byId = `${s.url}/v1.0/drives/${encodeURIComponent(drive.body.id)}`
+    assert.equal((await get(byId)).body.id, drive.body.id)
+    const first = (await get(`${byId}/root/children?$top=1`)).body
+    assert.match(first['@odata.nextLink'], /\/drives\//, 'the next page is under the address the caller used')
+    const rest = (await get(first['@odata.nextLink'])).body
+    assert.ok([...first.value, ...rest.value].some(x => x.id === 'folder-handovers'))
+    assert.equal((await get(`${byId}/items/folder-handovers/children`)).status, 200)
+    assert.equal((await get(`${s.url}/v1.0/drives/another/root/children`)).status, 404)
+
+    const session = await (await fetch(`${byId}/items/folder-handovers:/a.bin:/createUploadSession`, { method: 'POST', headers: { ...head, 'content-type': 'application/json' }, body: '{}' })).json()
+    assert.equal((await fetch(session.uploadUrl, { method: 'PUT', headers: { 'content-range': 'bytes 0-9/10' }, body: Buffer.alloc(10) })).status, 201)
+    assert.equal(s.uploads[0].into, graph.UPLOAD_FOLDER)
+    assert.deepEqual(s.problems(), [])
+  } finally { await s.close() }
+})
+
 test('the Graph stand-in holds a build that claims a message was marked read to the write reaching Graph', async () => {
   const head = { authorization: `Bearer ${graph.TOKEN}` }
   const patch = (s, id, isRead = true) => fetch(`${s.url}/v1.0/me/messages/${id}`, { method: 'PATCH', headers: { ...head, 'content-type': 'application/json' }, body: JSON.stringify({ isRead }) })
