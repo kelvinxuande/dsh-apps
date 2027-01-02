@@ -651,6 +651,12 @@ test('a run is the journeys the screen answered; the builder is told the step th
   // Nothing of the held-out journey's own steps or words.
   assert.doesNotMatch(text.split('held-out journey failed')[1], /call the bank/)
   assert.match(text, /Do not fit the screen to the words above/)
+  // The row the held-out journey looked in is its own too: the builder is told only what the screen showed.
+  const inRow = await runJourneys(written, async j => j.held
+    ? { ok: false, steps: [{ step: 'expect "Refunded" in the row "Pro plan"', ok: false, detail: 'not shown within 10 s: no row on the screen (of a table or a list) shows "Pro plan" once, in those words. Shown instead: Starter' }] }
+    : { ok: true, steps: [] })
+  assert.match(evaluatorText(inRow), /The screen showed: Starter\./)
+  assert.doesNotMatch(evaluatorText(inRow), /Pro plan|Refunded/)
   // A trace two runs can be compared by (mutants.ts), and not for the builder.
   assert.match(run.trace, /e1: ✓ expect "1 note"/)
   assert.match(run.trace, /\(held\)/)

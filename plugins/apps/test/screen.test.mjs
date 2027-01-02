@@ -482,6 +482,19 @@ test('a screen that shows the wanted text only inside a longer word fails, and t
   } finally { await new Promise(r => server.close(r)) }
 })
 
+test('an "expect" in a row that is not there, or not the only one, says so and names the row', { skip: !findChrome() }, async () => {
+  const site = await serve('<!doctype html><html><body><table><tr><td>131</td><td>Rollback steps</td></tr><tr><td>7</td><td>Login loops</td></tr><tr><td>8</td><td>Login fails</td></tr></table></body></html>')
+  try {
+    const run = row => driveScreen({ chrome: findChrome(), url: site.url, stepMs: 800, steps: [{ action: 'expect', text: 'Rollback steps', row }] })
+    const [right, none, two, other] = await Promise.all(['131', '#131', 'Login', '7'].map(run))
+    assert.equal(right.ok, true, JSON.stringify(right.steps))
+    assert.equal(none.steps[0].step, 'expect "Rollback steps" in the row "#131"')
+    assert.match(none.steps[0].detail, /^not shown within 0\.8 s: no row on the screen \(of a table or a list\) shows "#131" once, in those words\. Shown instead: .*131.*Rollback steps/)
+    assert.match(other.steps[0].detail, /^not shown within 0\.8 s\. Shown instead: 7\s+Login loops$/)
+    assert.match(two.steps[0].detail, /^not shown within 0\.8 s: 2 rows on the screen show "Login", so it does not say which\. Shown instead: /)
+  } finally { await site.close() }
+})
+
 test('a "gone" step follows an act, names only text, and is followed by what the screen still shows', () => {
   const cancel = [{ action: 'click', text: 'Refund' }, { action: 'expect', text: 'Charge ID' }, { action: 'click', text: 'Cancel' }]
   const gone = { action: 'gone', text: 'Charge ID' }, still = { action: 'expect', text: '12 charges' }

@@ -8,6 +8,7 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: a check that looks for a text in one row of a list names the row, and says when no row shows it or several do. It used to say only that the text was not shown, and the agent changed an app that was showing it.
 - **Benchmark**: a broken copy no longer leaves out a message that only says to wait, such as "Preparing the preview…", which no check can count on seeing. It was counted as a break the checks missed.
 - **dsh-apps**: the held-out check puts an example that changes something in a service second, and joins two that both do only when no other pair is left. Joined the other way it could not be answered from the recordings and was set aside.
 - **dsh-apps**: an app that asks for its connector's service with the wrong capital letters is told so before its trial runs. The screen used to say only that the connector is not installed.

@@ -140,7 +140,7 @@ export const describeStep = (s: ScreenStep) => s.says ? s.says : s.action === 'o
   : s.action === 'type' ? (s.text ? `type "${s.text.slice(0, 60)}" into ` : 'clear ') + (s.selector ?? `the field "${s.label ?? ''}"`)
   : s.action === 'click' ? `click ${s.selector ?? `"${s.text ?? s.label ?? ''}"`}${s.row ? ` in the row "${s.row}"` : ''}`
   : s.action === 'upload' ? `upload ${filesOf(s).map(f => basename(f)).join(', ')} to ${s.selector ?? (s.label ? `the file field "${s.label}"` : 'the file field')}`
-  : `${s.action} "${(s.text ?? '').slice(0, 80)}"${s.selector ? ` in ${s.selector}` : ''}${s.within ? ` within ${s.within} s` : ''}`
+  : `${s.action} "${(s.text ?? '').slice(0, 80)}"${s.row ? ` in the row "${s.row}"` : ''}${s.selector ? ` in ${s.selector}` : ''}${s.within ? ` within ${s.within} s` : ''}`
 
 /**
  * Why a list of steps cannot be a screen trial, or undefined when it can.
@@ -583,11 +583,12 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
       else if (s.action === 'expect') {
         const want = JSON.stringify(s.text!.trim().toLowerCase())
         const row = s.row ? JSON.stringify(s.row) : undefined
-        const where = row ? `(() => {
+        const inRows = (then: string) => `(() => {
           const shown = ${SHOWN}
           const rows = (${ROW_OF})([...document.querySelectorAll(${JSON.stringify(ROWS)})].filter(shown).map(el => [el, el.innerText]), ${row})
-          return rows.length === 1 ? rows[0].innerText : ''
-        })()` : s.selector ? `[...document.querySelectorAll(${JSON.stringify(s.selector)})].map(e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) ? String(e.value ?? '') : (e.innerText ?? e.textContent ?? '')).join('\\n')` : 'document.body.innerText'
+          return ${then}
+        })()`
+        const where = row ? inRows(`rows.length === 1 ? rows[0].innerText : ''`) : s.selector ? `[...document.querySelectorAll(${JSON.stringify(s.selector)})].map(e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) ? String(e.value ?? '') : (e.innerText ?? e.textContent ?? '')).join('\\n')` : 'document.body.innerText'
         const waitMs = s.within ? Math.min(s.within, MAX_WITHIN) * 1000 : stepMs
         const present = `(${timesShown})(${where}, ${want}) > 0`
         const changed = `(${CHANGED})(${want}, ${row ?? 'undefined'})`
@@ -595,6 +596,9 @@ async function drive(options: DriveOptions, flags: readonly string[]): Promise<S
         const owed = acted && !s.selector && !shownSince
         const last = !options.steps[i + 1] || !isCheck(options.steps[i + 1]!)
         const notShown = async () => {
+          // Without the one row there is nothing of it to show, so it is the row that is said to be missing.
+          const rows = row ? Number(await evaluate(inRows('rows.length')).catch(() => 1)) : 1
+          if (rows !== 1) return `not shown within ${waitMs / 1000} s: ${rows ? `${rows} rows on the screen show "${s.row}", so it does not say which` : `no row on the screen (of a table or a list) shows "${s.row}" once, in those words`}. Shown instead: ${String(await evaluate(`document.body.innerText.trim().split(/\\s*\\n\\s*/).filter(Boolean).join(' | ').slice(-400)`).catch(() => '') ?? '') || '(nothing)'}`
           const shown = String(await evaluate(`(${where}).trim().split(/\\s*\\n\\s*/).filter(Boolean).join(' | ').slice(-400)`).catch(() => '') ?? '')
           return s.selector && !await evaluate(`!!document.querySelector(${JSON.stringify(s.selector)})`).catch(() => false) ? `nothing on the page matches ${s.selector}` : `not shown within ${waitMs / 1000} s${await evaluate(`!(${present}) && (${where}).toLowerCase().includes(${want})`).catch(() => false) ? ' as words of its own: the page has it only as part of a longer word or number' : ''}. Shown instead: ${shown || '(nothing)'}`
         }
