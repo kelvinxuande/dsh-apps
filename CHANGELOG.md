@@ -8,6 +8,7 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: the held-out check puts an example that changes something in a service second, and joins two that both do only when no other pair is left. Joined the other way it could not be answered from the recordings and was set aside.
 - **dsh-apps**: an app that asks for its connector's service with the wrong capital letters is told so before its trial runs. The screen used to say only that the connector is not installed.
 - **dsh-apps**: no plan or check expects the exact wording of a text a model writes, which passes only on a canned answer. A plan sent back for a missing value changes only the examples named.
 - **dsh-apps**: the checks of an app that puts a random id of its own in what it sends can be answered from the recording, so the held-out one is no longer set aside.
