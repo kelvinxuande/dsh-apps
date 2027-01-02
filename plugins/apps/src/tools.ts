@@ -581,6 +581,8 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
     async execute(args, exec) {
       const id = sessionOf(exec)
       if (!id) throw new Error('no session to record the plan for')
+      // Left unread it would leave the app without its protected host, and nothing said until a trial refunds.
+      if ('protectedWrites' in args) throw new Error('`protectedWrites` goes on the app in `bundles`, not beside it: give that bundle again, whole, with `protectedWrites` in it.')
       if (args.guide) {
         if (Object.keys(args).some(k => k !== 'guide' && k !== 'full')) throw new Error('Give guide alone or with full: true.')
         const section = await guideSection(args.guide)
@@ -1138,7 +1140,7 @@ export function registerTools(ctx: Context, options: { library?: string; unsandb
         const refund = [...heard, ...dropped].some(r => r.method === 'POST' && /\/refunds\/?(?:[?#]|$)/.test(r.url))
         if (refund && !planned?.protectedWrites?.length) {
           result.ok = false
-          result.issues.push({ tool: 'service', level: 'error', message: 'The service received a refund request. Add the Stripe refund to protectedWrites in apps_plan, obtain agreement and trial the protected host.' })
+          result.issues.push({ tool: 'service', level: 'error', message: 'The service received a refund request. Add the Stripe refund to `protectedWrites` on the app in `bundles` in apps_plan, obtain agreement and trial the protected host.' })
         }
         const oauth = xeroRequestFaults(heard.filter(e => xeroOrigins.includes(e.origin)))
         if (oauth.length) {

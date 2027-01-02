@@ -147,11 +147,12 @@ test('a reopen shows what the app saved, and not what it only held on the screen
 
 test('a row click selects its own control and refuses missing or ambiguous identifiers', { skip: !findChrome() }, async () => {
   const site = await serve(`<table><tr><td>cus_1390</td><td><button onclick="out.textContent='wrong'">Refund</button></td></tr>
-    <tr><td>cus_139</td><td><button onclick="out.textContent='right'">Refund</button></td></tr></table><p id="out"></p>`)
+    <tr><td>Team</td><td>cus_139</td><td><button onclick="out.textContent='right'">Refund</button></td></tr></table><p id="out"></p>`)
   try {
     const run = row => driveScreen({ chrome: findChrome(), url: site.url, stepMs: 800,
       steps: [{ action: 'click', text: 'Refund', row }, { action: 'expect', text: 'right' }] })
     assert.equal((await run('cus_139')).ok, true)
+    assert.equal((await run('Team cus_139')).ok, true, 'an identifier may be taken from two cells')
     for (const row of ['cus_13', 'cus_']) assert.match((await run(row)).steps[0].detail, /expected one visible/)
   } finally { await site.close() }
 })
@@ -483,11 +484,13 @@ test('a screen that shows the wanted text only inside a longer word fails, and t
 })
 
 test('an "expect" in a row that is not there, or not the only one, says so and names the row', { skip: !findChrome() }, async () => {
-  const site = await serve('<!doctype html><html><body><table><tr><td>131</td><td>Rollback steps</td></tr><tr><td>7</td><td>Login loops</td></tr><tr><td>8</td><td>Login fails</td></tr></table></body></html>')
+  const site = await serve('<!doctype html><html><body><table><tr><td>131</td> <td>Rollback steps</td></tr><tr><td>7</td><td>Login loops</td></tr><tr><td>8</td><td>Login fails</td></tr></table></body></html>')
   try {
     const run = row => driveScreen({ chrome: findChrome(), url: site.url, stepMs: 800, steps: [{ action: 'expect', text: 'Rollback steps', row }] })
-    const [right, none, two, other] = await Promise.all(['131', '#131', 'Login', '7'].map(run))
+    const [right, none, two, other, cells, turned] = await Promise.all(['131', '#131', 'Login', '7', '131 Rollback steps', 'Rollback steps 131'].map(run))
     assert.equal(right.ok, true, JSON.stringify(right.steps))
+    assert.equal(cells.ok, true, 'an identifier may be taken from two cells')
+    assert.equal(turned.ok, false, 'in the order the row has them')
     assert.equal(none.steps[0].step, 'expect "Rollback steps" in the row "#131"')
     assert.match(none.steps[0].detail, /^not shown within 0\.8 s: no row on the screen \(of a table or a list\) shows "#131" once, in those words\. Shown instead: .*131.*Rollback steps/)
     assert.match(other.steps[0].detail, /^not shown within 0\.8 s\. Shown instead: 7\s+Login loops$/)

@@ -206,7 +206,7 @@ const FIND = `(sel, label, text, row) => {
     const matches = controls.filter(el => {
       for (let parent = el.parentElement; parent; parent = parent.parentElement) {
         if (controls.some(other => other !== el && parent.contains(other))) return false
-        if ((${timesShown})(parent.innerText ?? '', row) === 1) return true
+        if ((${timesShown})((parent.innerText ?? '').replace(/\\s+/g, ' '), row.replace(/\\s+/g, ' ')) === 1) return true
         if (parent === root) break
       }
       return false
@@ -275,10 +275,11 @@ const SETTLE_MS = 5_000
 /** What counts as a row of a list or a table. */
 const ROWS = 'tr, [role=row], li, article, [role=listitem]'
 
-/** In the page: the rows that hold an identifier once, among some elements with their texts. A row inside another is the one meant. */
+/** In the page: the rows that hold an identifier once, among some elements with their texts. A row inside another is the one meant. The page puts a tab between two cells, where an identifier taken from both has a space. */
 const ROW_OF = `(pairs, row) => {
   const times = ${timesShown.toString()}
-  const held = pairs.filter(([el, t]) => el.matches(${JSON.stringify(ROWS)}) && times(t, row) === 1).map(([el]) => el)
+  const spaced = v => v.replace(/\\s+/g, ' ')
+  const held = pairs.filter(([el, t]) => el.matches(${JSON.stringify(ROWS)}) && times(spaced(t), spaced(row)) === 1).map(([el]) => el)
   return held.filter(el => !held.some(other => other !== el && el.contains(other)))
 }`
 

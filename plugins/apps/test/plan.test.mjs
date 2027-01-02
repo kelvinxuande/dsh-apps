@@ -63,6 +63,7 @@ test('the planning tool scopes examples, rejects ambiguity and gives a new id wh
   const bundles = ['alpha', 'beta', 'gamma'].map(name => ({ name, role: 'plugin' }))
   const example = { input: 'a request', expect: 'a result' }
   await assert.rejects(plan({ bundles, examples: [example] }), /owner/)
+  await assert.rejects(plan({ bundles, examples: [{ ...example, owner: 'alpha' }], protectedWrites: [] }), /`protectedWrites` goes on the app in `bundles`/)
   await assert.rejects(plan({ bundles, examples: [{ ...example, owner: 'missing' }] }), /owner/)
   await plan({ bundles, examples: [{ ...example, owner: 'alpha' }] })
   assert.equal((await readRecord(id)).plan.examples[0].owner, 'alpha')
