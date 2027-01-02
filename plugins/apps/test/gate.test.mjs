@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -434,6 +434,25 @@ test('a trial that dropped `with` alone does not open the gate', async () => {
   r.trials.push({ at: '1', dir, ok: false, folder: '', kind: 'task', fingerprint: fp, with: [{ dir: hub, fingerprint: await bundleFingerprint(hub) }] })
   r.trials.push({ at: '2', dir, ok: true, folder: '', kind: 'task', fingerprint: fp })
   assert.match((await gate(r, cwd, install('./word-count'))).reason, /stopped checking the bundle .*hubspot in `with`/)
+  // deleted since, it is still what the trial named
+  await rm(hub, { recursive: true })
+  assert.match((await gate(r, cwd, install('./word-count'))).reason, /stopped checking the bundle .*hubspot in `with`/)
+})
+
+test('a mistyped folder in `with` is not asked of later trials, and a folder that is there but cannot be hashed is', async () => {
+  const { cwd, dir } = await workspace()
+  const fp = await bundleFingerprint(dir)
+  const beside = async hub => {
+    const r = emptyRecord('s', 'apps')
+    r.trials.push({ at: '1', dir, ok: true, folder: '', kind: 'task', fingerprint: fp })
+    r.trials.push({ at: '2', dir, ok: false, folder: '', kind: 'task', fingerprint: fp, with: [{ dir: hub, fingerprint: await bundleFingerprint(hub) }] })
+    return gate(r, cwd, install('./word-count'))
+  }
+  assert.equal((await beside(join(cwd, 'hubspt'))).kind, 'allow')
+  const hub = join(cwd, 'hubspot')
+  await mkdir(hub)
+  await symlink(join(cwd, 'elsewhere'), join(hub, 'index.js'))
+  assert.match((await beside(hub)).reason, /stopped checking the bundle .*hubspot in `with`/)
 })
 
 test('a settings screen proves its connector only, and the app needs its own example with the current connector', async () => {

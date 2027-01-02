@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { hasApproval } from './approval-check.js'
+import { fingerprintProblem } from './fingerprint.js'
 import { appsHome } from './runtime.js'
 import { readRecord, runsRoot, writeJson, type KillCount, type RunRecord, type TrialEntry } from './runs.js'
 
@@ -44,7 +45,8 @@ const ranTask = (t: Pick<TrialEntry, 'kind' | 'toolsReturned'>) => t.kind === 't
  * tool, a forbidden one, expect_tool or a connector beside it until the trial passes, nor stop
  * checking the answer. `trials` are the trials of the same folder. Empty when it dropped nothing.
  *
- * - A connector a trial ran beside (`with`) stays part of what is tried.
+ * - A connector a trial ran beside (`with`) stays part of what is tried. A folder that was not there to read, as a
+ *   mistyped one is not, was never part of it.
  * - A mode trial is held to the require_tools and forbid_tools mode trials asked.
  * - A trial that ran a task is held to the expect_tool and expect_text such trials asked. Any
  *   expect_text will do: its value belongs to the trial's task. A check asked by a trial that was
@@ -61,7 +63,7 @@ export function droppedChecks(t: TrialEntry, trials: readonly TrialEntry[], forE
   // Whether what trial `a` asked of the answer binds `t`: not when both name examples and share none.
   const binds = (a: TrialEntry) => !a.examples?.length || !mine.size || a.examples.some(id => mine.has(id))
   const modeTrials = trials.filter(opensMode)
-  const withAsked = new Set(trials.flatMap(x => (x.with ?? []).map(w => resolve(w.dir))))
+  const withAsked = new Set(trials.flatMap(x => (x.with ?? []).filter(w => fingerprintProblem(w.fingerprint) !== `${w.dir} cannot be read`).map(w => resolve(w.dir))))
   const require = new Set(modeTrials.flatMap(x => x.requireTools ?? [])), forbid = new Set(modeTrials.flatMap(x => x.forbidTools ?? []))
   const expect = new Set(trials.flatMap(x => ranTask(x) && x.expectTool && binds(x) ? [x.expectTool] : []))
   const textAsked = trials.some(x => x.expectText && binds(x))

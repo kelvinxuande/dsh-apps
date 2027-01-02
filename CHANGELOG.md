@@ -8,6 +8,7 @@ It runs on DeepSeek Harness `>=0.2.2-rc.3 <0.3.0 || >=0.3.0-0 <0.4.0`, on an App
 
 ### Fixed
 
+- **dsh-apps**: a trial given a mistyped connector folder no longer stops the app's other trials from counting. The folder could not be taken back, and the app had to be built again under another name.
 - **dsh-apps**: a check finds a row of a table by text from two of its cells, such as a plan's name and a customer's id. It never could, so the app's checks failed whatever it showed.
 - **dsh-apps**: a plan that gives the protection of Stripe refunds beside the app in place of on it is refused and told where it goes. It used to be left out without a word, and the app could then never be installed.
 - **dsh-apps**: a check that looks for a text in one row of a list names the row, and says when no row shows it or several do. It used to say only that the text was not shown, and the agent changed an app that was showing it.
