@@ -250,7 +250,7 @@ The agent that builds an app also writes the `screen` steps its own trial does, 
   | Operator | The change |
   |---|---|
   | `dead-control` | a click, submit or change handler does nothing |
-  | `stale-screen` | a call that puts into the screen's state what it was given is left out; one that shows a failure is tried last, and state the screen never reads is no place for it |
+  | `stale-screen` | a call that puts into the screen's state what it was given is left out; one that shows a failure is tried last, and state the screen never reads, or a fixed text that says to wait (it ends in `…`), is no place for it |
   | `unsent-field` | the last field is left out of an object the screen sends as JSON |
 
   A broken screen that passes every journey is counted as a miss, since a user would meet the break. Two kinds of copy load and are counted apart as not scored: one that sends a request the recording lacks, and one whose broken control, or the field it sends, is used only by journeys with a `setup`, which are not run on copies. The count is reported and nothing is held to it: a journey does only what the plan's examples do, so a break in a part of the screen no example uses is a miss that says nothing against the journeys.

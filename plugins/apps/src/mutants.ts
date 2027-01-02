@@ -179,6 +179,9 @@ function deadControl(text: string): Change[] {
 /** A value that only empties or resets a piece of state: not something the screen was given. */
 const RESET = /^\s*(?:''|""|``|true|false|null|undefined|\[\s*\]|\{\s*\}|-?\d+)\s*$/
 
+/** A fixed text that says to wait: the answer takes its place, so no check can count on seeing it. */
+const WAITING = /^\s*(['"`])[^'"`]*(?:…|\.\.\.)\1\s*$/
+
 /** A call that puts into the screen's state what it was given (an answer, a list, a count) is left out. */
 function staleScreen(text: string): Change[] {
   const out: Change[] = []
@@ -194,7 +197,7 @@ function staleScreen(text: string): Change[] {
     if (close < 0 || text[close] !== ')') continue
     const given = text.slice(open + 1, close)
     // What the user typed is the field's own doing (dead-control); a reset shows nothing new.
-    if (RESET.test(given) || /\.target\.(?:value|checked|files)\b/.test(given)) continue
+    if (RESET.test(given) || WAITING.test(given) || /\.target\.(?:value|checked|files)\b/.test(given)) continue
     const failure = /\berror\s*:(?!\s*(?:''|""|null\b|undefined\b))/.test(given)
     out.push({ ...(failure ? { failure } : {}), text: `${text.slice(0, from + m.index)}void 0${text.slice(close + 1)}`, what: `${m[0].slice(0, -1)} at line ${lineOf(text, open)} no longer puts on the screen what it was given` })
   }

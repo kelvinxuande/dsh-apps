@@ -169,6 +169,8 @@ test('a break no user would meet is not made, and one that shows a failure comes
 }`
   const stale = mutantsOf([{ file: 'client.js', text }], 9).filter(x => x.op === 'stale-screen').map(x => x.what.split(' no longer')[0])
   assert.deepEqual(stale, ['setView at line 7', 'setView at line 6'], 'state the screen never reads is no site')
+  const waits = mutantsOf([{ file: 'client.js', text: text.replace('    if (!body.ok)', "    setView('Loading the rows…'); setView('Loading...')\n    if (!body.ok)") }], 9).filter(x => x.op === 'stale-screen').map(x => x.what.split(' no longer')[0])
+  assert.deepEqual(waits, ['setView at line 8', 'setView at line 7'], 'a text that says to wait is no site')
   assert.match(mutantsOf([{ file: 'client.js', text: text.replace('view.rows.length', 'values.name') }], 9).find(x => x.op === 'stale-screen').what, /^setValues at line 4/)
 })
 
